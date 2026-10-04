@@ -43,13 +43,9 @@ class SslvClient:
             try:
                 response = await self.__client.get(url, follow_redirects=False)
             except httpx.TransportError as exc:
-                raise SslvError(
-                    f"transport error: {exc}", url=url, retryable=True, exc=exc
-                ) from exc
+                raise SslvError("transport error", url=url, retryable=True) from exc
             except httpx.RequestError as exc:
-                raise SslvError(
-                    f"request failed: {exc}", url=url, retryable=False, exc=exc
-                ) from exc
+                raise SslvError("request failed", url=url, retryable=False) from exc
             finally:
                 self.__last_request_ended_at = self.__clock()
                 self.__client.cookies.clear()

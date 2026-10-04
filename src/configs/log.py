@@ -1,4 +1,4 @@
-"""Process-wide logging configuration. Call configure_logging() once at startup."""
+"""Process-wide logging configuration, installed by configure_logging() from main()."""
 
 import logging
 from typing import ClassVar
@@ -34,7 +34,7 @@ class LoggingFormatter(logging.Formatter):
 
 
 def configure_logging(*, level: str) -> None:
-    """Install the single root handler and set levels. Call once, from main()."""
+    """Install the single root handler (replacing any existing ones) and set levels."""
     handler = logging.StreamHandler()
     handler.setFormatter(LoggingFormatter())
 

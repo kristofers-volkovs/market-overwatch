@@ -62,13 +62,12 @@ Parsers (ss.lv HTML → Pydantic) and mappers (Pydantic → ORM) are pure functi
 
 All in `src.configs.exceptions` unless noted.
 
-- `BaseAppError(msg, *, exc=None)` — root; fields `msg`, `exc`, `trace`; calls `super().__init__(msg)`. `compose_message()` → `"{ClassName}: {msg}"`.
-- `AppContext` — label-only frame added by `error_context`; not a typed error.
-- `error_context(message)` — context manager; re-raises any exception as `AppContext(message, exc=exc) from exc`.
+- `BaseAppError(msg)` — root; field `msg`; calls `super().__init__(msg)`. `compose_message()` → `"{ClassName}: {msg}"`.
+- `error_context(message, **fields)` — context manager; on any `Exception` adds note `message | key=value ...` (`add_note`) and re-raises the same exception. Never wraps: type, identity and traceback kept, `except SslvError` still works. `CancelledError`/`KeyboardInterrupt` pass untouched.
 - `collect_chain(exc)` — walks `__cause__`, falls back to `__context__` unless `__suppress_context__`; dedupes by `id()`.
-- `handle_app_error(exc)` — logs head at ERROR, each further link as `caused by [n] ...`, trace at DEBUG.
+- `handle_error(exc)` — single renderer for any exception. Per chain link one ERROR line (head, then `  caused by [n] ...`), each followed by its notes outermost first as `while ...`; every line reports the link's raise site as `(file:line)`. Then `Trace:` with full traceback: DEBUG when head is `BaseAppError`, ERROR otherwise (likely bug).
 - Package errors subclass `BaseAppError` in that package's `exceptions.py`: `db` → `StorageError`, `MigrationError`; `sslv` → `SslvError`.
-- Raise with cause: `raise StorageError("...", exc=exc) from exc`.
+- Raise with cause: `raise StorageError("...") from exc`. Do not repeat the cause's text in the message; it is logged as the next `caused by` link.
 
 `SslvError` adds keyword-only `url`, `status_code`, `retryable`; `compose_message()` pipe-joined.
 
@@ -79,7 +78,7 @@ All in `src.configs.exceptions` unless noted.
 
 ## Logging
 
-- `src.configs.log.configure_logging(*, level)` called exactly once, from `main()`. One stream handler on root logger, coloured per-level formatter.
+- `src.configs.log.configure_logging(*, level)` called only from `main()`: first at bootstrap level `INFO` (so settings failures are logged), again with `LOGGING_LEVEL` once settings load. Replaces existing root handlers: one stream handler on root logger, coloured per-level formatter.
 - Modules: `logger = logging.getLogger(__name__)`. No `get_logger` helper, no per-logger handlers. Never name a module `logging.py`.
 - `discord` and `httpx` loggers at WARNING unless level is DEBUG.
 

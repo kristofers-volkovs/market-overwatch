@@ -6,7 +6,7 @@ All under `src/`.
 
 | Package | Responsibility |
 |---------|---------------|
-| `__main__` | Entry point `main()`: build `Settings`, `configure_logging`, run event loop, top-level error guard |
+| `__main__` | Entry point `main()`: `configure_logging`, build `Settings`, run event loop, top-level error guard |
 | `composition` | Composition root `build_app()`: wires everything, owns resource lifetimes |
 | `configs` | Configuration and the like, set up once and used throughout: `Settings`, `configure_logging`, `BaseAppError` and helpers. Imports nothing from `src` |
 | `db` | PostgreSQL: engine + session factory, migrations, ORM models (`db/models/`), repositories (`db/repositories/`) |
@@ -51,9 +51,9 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 `src.__main__.main()` (`make run`, `python -m src`, script `ss-overwatch`):
 
-1. Build `Settings()`; call `configure_logging(level=...)` exactly once.
+1. `configure_logging(level=BOOTSTRAP_LOGGING_LEVEL)` (`INFO`); build `Settings()` inside `error_context("loading settings")`; `configure_logging(level=settings.LOGGING_LEVEL)`.
 2. `asyncio.run(...)` a coroutine that enters `build_app(settings=settings)` and runs the bot.
-3. Top-level guard: `BaseAppError` → `handle_app_error` + `sys.exit(1)`; bare `Exception` → `logger.exception` + `sys.exit(1)`; `KeyboardInterrupt` exits quietly.
+3. Top-level guard: any `Exception` → `handle_error` + `sys.exit(1)`; `KeyboardInterrupt` exits quietly.
 
 ## Dependency Injection
 
@@ -80,7 +80,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 ## Discord Surface
 
 - Cog command = call service, format DTO, reply. No logic, sessions, ORM, or HTTP in cogs.
-- Commands that can fail handle errors at cog edge: `BaseAppError` → `handle_app_error`, other `Exception` → `logger.exception`; reply with short ephemeral message. Never send tracebacks or internals to Discord. `/ping` needs none — `StatusService.get_status` never raises.
+- Commands that can fail handle errors at cog edge: any `Exception` → `handle_error`; reply with short ephemeral message. Never send tracebacks or internals to Discord. `/ping` needs none — `StatusService.get_status` never raises.
 - Slash commands sync to `DISCORD_GUILD_ID` when set (instant), globally otherwise.
 
 ## Change-Placement Guide

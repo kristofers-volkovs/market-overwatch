@@ -48,5 +48,5 @@ async def wait_for_database(
             logger.info("Database is reachable")
             return
     raise StorageError(
-        f"Database unreachable after {attempts} attempts", exc=last_error
+        f"Database unreachable after {attempts} attempts"
     ) from last_error

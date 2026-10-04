@@ -7,14 +7,15 @@ import sys
 
 from src.composition import build_app
 from src.configs import (
-    BaseAppError,
     Settings,
     configure_logging,
     error_context,
-    handle_app_error,
+    handle_error,
 )
 
 logger = logging.getLogger(__name__)
+
+BOOTSTRAP_LOGGING_LEVEL = "INFO"
 
 
 async def run(*, settings: Settings) -> None:
@@ -25,6 +26,8 @@ async def run(*, settings: Settings) -> None:
 
 def main() -> None:
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    # Logging works before settings load, so a settings failure is logged too.
+    configure_logging(level=BOOTSTRAP_LOGGING_LEVEL)
     try:
         with error_context("loading settings"):
             settings = Settings()
@@ -32,11 +35,8 @@ def main() -> None:
         asyncio.run(run(settings=settings))
     except KeyboardInterrupt:
         logger.info("Interrupted; shut down cleanly")
-    except BaseAppError as exc:
-        handle_app_error(exc)
-        sys.exit(1)
-    except Exception:
-        logger.exception("Unhandled exception")
+    except Exception as exc:
+        handle_error(exc)
         sys.exit(1)
 
 

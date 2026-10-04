@@ -148,8 +148,22 @@ class TestFetch:
         with pytest.raises(SslvError) as exc_info:
             await sslv_client.fetch(url=LIST_URL)
 
+        assert str(exc_info.value) == "transport error"
         assert exc_info.value.retryable is True
         assert exc_info.value.status_code is None
+        assert isinstance(exc_info.value.__cause__, httpx.ConnectError)
+
+    async def test_other_request_error_is_not_retryable(
+        self, sslv_client: SslvClient, fake_sslv: FakeSsLv
+    ) -> None:
+        fake_sslv.queue(httpx.DecodingError("bad gzip"))
+
+        with pytest.raises(SslvError) as exc_info:
+            await sslv_client.fetch(url=LIST_URL)
+
+        assert str(exc_info.value) == "request failed"
+        assert exc_info.value.retryable is False
+        assert isinstance(exc_info.value.__cause__, httpx.DecodingError)
 
     async def test_rejects_redirect_without_following_it(
         self, sslv_client: SslvClient, fake_sslv: FakeSsLv

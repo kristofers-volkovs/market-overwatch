@@ -1,21 +1,19 @@
 import pytest
 
-from src.configs import AppContext, collect_chain, error_context
+from src.configs import collect_chain, error_context
 
 
 class TestCollectChain:
-    def test_orders_outermost_context_first_and_root_cause_last(self) -> None:
+    def test_context_layers_add_no_links(self) -> None:
+        cause = ValueError("root")
         with (
-            pytest.raises(AppContext) as exc_info,
+            pytest.raises(RuntimeError) as exc_info,
             error_context("outer"),
             error_context("inner"),
         ):
-            raise ValueError("root")
+            raise RuntimeError("head") from cause
 
-        chain = collect_chain(exc_info.value)
-
-        assert [type(link) for link in chain] == [AppContext, AppContext, ValueError]
-        assert [str(link) for link in chain] == ["outer", "inner", "root"]
+        assert collect_chain(exc_info.value) == [exc_info.value, cause]
 
     def test_follows_implicit_context_when_there_is_no_cause(self) -> None:
         first = KeyError("first")

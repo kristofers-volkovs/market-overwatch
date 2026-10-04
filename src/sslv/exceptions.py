@@ -13,9 +13,8 @@ class SslvError(BaseAppError):
         url: str,
         status_code: int | None = None,
         retryable: bool = False,
-        exc: Exception | None = None,
     ) -> None:
-        super().__init__(msg, exc=exc)
+        super().__init__(msg)
         self.url = url
         self.status_code = status_code
         self.retryable = retryable

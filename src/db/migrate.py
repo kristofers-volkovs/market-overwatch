@@ -34,5 +34,5 @@ async def run_migrations(*, engine: AsyncEngine) -> None:
         async with engine.begin() as connection:
             await connection.run_sync(upgrade_to_head)
     except Exception as exc:  # migration scripts may raise anything
-        raise MigrationError("Could not apply database migrations", exc=exc) from exc
+        raise MigrationError("Could not apply database migrations") from exc
     logger.info("Database schema is at head")

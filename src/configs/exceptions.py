@@ -1,4 +1,4 @@
-"""Application error hierarchy and anyhow-style error context."""
+"""Application error hierarchy, error-context notes and the single error renderer."""
 
 import logging
 import traceback
@@ -11,30 +11,23 @@ logger = logging.getLogger(__name__)
 class BaseAppError(Exception):
     """Root of every error the application raises deliberately."""
 
-    def __init__(self, msg: str, *, exc: Exception | None = None) -> None:
+    def __init__(self, msg: str) -> None:
         super().__init__(msg)
         self.msg = msg
-        self.exc = exc
-        if exc is not None:
-            self.trace = "".join(traceback.format_exception(exc))
-        else:
-            self.trace = "".join(traceback.format_stack()[:-1])
 
     def compose_message(self) -> str:
         return f"{type(self).__name__}: {self.msg}"
 
 
-class AppContext(BaseAppError):
-    """Context frame added by error_context(); a label, never caught specifically."""
-
-
 @contextmanager
-def error_context(message: str) -> Generator[None]:
-    """Re-raise any Exception from the block as `AppContext(message)` chained to it."""
+def error_context(message: str, **fields: object) -> Generator[None]:
+    """Note `message | key=value ...` on any Exception leaving the block, then re-raise it."""
     try:
         yield
     except Exception as exc:
-        raise AppContext(message, exc=exc) from exc
+        field_parts = [f"{key}={value}" for key, value in fields.items()]
+        exc.add_note(" | ".join([message, *field_parts]))
+        raise
 
 
 def collect_chain(exc: BaseException) -> list[BaseException]:
@@ -59,10 +52,39 @@ def describe_exception(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def handle_app_error(exc: BaseAppError) -> None:
-    """Log the error chain (head and numbered causes at ERROR, trace at DEBUG)."""
-    chain = collect_chain(exc)
-    logger.error("%s", describe_exception(chain[0]))
-    for index, link in enumerate(chain[1:], start=1):
-        logger.error("  caused by [%d] %s", index, describe_exception(link))
-    logger.debug("Trace:\n%s", exc.trace)
+def log_error_at_raise_site(*, link: BaseException, message: str) -> None:
+    """Log `message` at ERROR with the record's location set to where `link` was raised."""
+    if link.__traceback__ is None:
+        logger.error("%s", message)
+        return
+    if not logger.isEnabledFor(logging.ERROR):
+        return
+    raise_site = traceback.extract_tb(link.__traceback__)[-1]
+    record = logger.makeRecord(
+        name=logger.name,
+        level=logging.ERROR,
+        fn=raise_site.filename,
+        lno=raise_site.lineno or 0,
+        msg="%s",
+        args=(message,),
+        exc_info=None,
+        func=raise_site.name,
+    )
+    logger.handle(record)
+
+
+def handle_error(exc: Exception) -> None:
+    """Log the chain and its context notes at ERROR, then the trace (DEBUG if expected)."""
+    for index, link in enumerate(collect_chain(exc)):
+        if index == 0:
+            heading = describe_exception(link)
+            note_indent = "  "
+        else:
+            heading = f"  caused by [{index}] {describe_exception(link)}"
+            note_indent = "    "
+        log_error_at_raise_site(link=link, message=heading)
+        notes: list[str] = getattr(link, "__notes__", [])
+        for note in reversed(notes):
+            log_error_at_raise_site(link=link, message=f"{note_indent}while {note}")
+    trace_level = logging.DEBUG if isinstance(exc, BaseAppError) else logging.ERROR
+    logger.log(trace_level, "Trace:", exc_info=exc)
