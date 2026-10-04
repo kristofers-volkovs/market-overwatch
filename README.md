@@ -1,0 +1,91 @@
+# SS Overwatch
+
+Personal ss.lv classifieds watcher: crawls listings, stores them in PostgreSQL, alerts through a Discord bot.
+
+## What it is
+
+A personal, single-user, non-commercial tool. It watches ss.lv listings, keeps what it finds in PostgreSQL, and talks to its one user through a Discord bot, which is its only interface. The whole thing runs as two containers, the app and its database, under Docker Compose.
+
+## Requirements
+
+- Docker, with Compose v2
+- Make
+- [uv](https://docs.astral.sh/uv/)
+
+uv installs Python 3.14 itself; no system Python is needed.
+
+## Setup
+
+```bash
+cp .env.template .env      # then fill in POSTGRES_PASSWORD and DISCORD_BOT_TOKEN
+uv sync
+uv run pre-commit install
+make run-db
+make run
+```
+
+## Commands
+
+| Target | Does |
+| --- | --- |
+| `make run` | Runs the app on the host. Start the database first with `make run-db`. |
+| `make run-db` | Starts only PostgreSQL and waits until it is healthy. |
+| `make stop-db` | Stops the PostgreSQL container, keeping its data. |
+| `make check` | Fixes and formats code, then type-checks and checks import rules. Changes files. |
+| `make lint` | The same checks without changing any file. Used by pre-commit. |
+| `make test` | Starts PostgreSQL if needed and runs the tests against a throwaway test database. |
+| `make migrations title="..."` | Brings the dev database to head, then autogenerates the next numbered revision. |
+| `make build` | Builds the Docker images. |
+| `make prod` | Builds and starts the full stack (app and database) in the background. |
+| `make stop` | Stops and removes the containers. The data volume is kept. |
+
+## Discord bot
+
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. On its Bot page, reset the token and copy it into `DISCORD_BOT_TOKEN` in `.env`. No privileged intents are needed.
+3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes.
+4. For instant command sync during development, enable Developer Mode in Discord, right-click the server, copy its ID, and set `DISCORD_GUILD_ID` to it in `.env`. Without it, commands sync globally, which can take a while to appear.
+
+## Migrations
+
+After adding or changing a model, create the next numbered revision from the model changes:
+
+```bash
+make migrations title="add listings table"
+```
+
+Review the generated file and fix anything autogenerate got wrong, then run `make check`.
+
+There is no separate command to apply migrations: the app brings the database to the latest revision every time it starts, and `make migrations` does the same before generating a new revision.
+
+## Deployment
+
+The app and the database run together under Docker Compose on any machine that has Docker. Copy the repository there, create `.env` as in Setup, then build and start both:
+
+```bash
+make prod
+```
+
+Both containers restart on their own after a crash or a reboot. The app waits for the database and applies pending migrations at every start, so updating is pulling the new code and running `make prod` again.
+
+Follow the bot's log with:
+
+```bash
+docker compose logs -f app
+```
+
+Stop and remove the containers with:
+
+```bash
+make stop
+```
+
+The data is kept in the named volume `ss-overwatch_postgres-data` and is there again at the next `make prod`.
+
+Do not run `make run` while the `make prod` stack is up with the same token: two processes would be logged in as the same bot and both would answer.
+
+## Inspecting the database
+
+```bash
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```

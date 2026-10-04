@@ -1,0 +1,41 @@
+.PHONY: run run-db stop-db check lint test migrations build prod stop
+
+MIGRATION_VERSIONS := src/db/migrations/versions
+
+run:
+	uv run python -m src
+
+run-db:
+	docker compose up -d --wait db
+
+stop-db:
+	docker compose stop db
+
+check:
+	uv run ruff check src tests --fix
+	uv run ruff format src tests
+	uv run mypy
+	uv run lint-imports
+
+lint:
+	uv run ruff format --check src tests
+	uv run ruff check src tests
+	uv run mypy
+	uv run lint-imports
+
+test: run-db
+	uv run pytest
+
+migrations: run-db
+	@test -n "$(title)" || { echo 'title is required: make migrations title="add listings table"' >&2; exit 1; }
+	uv run alembic upgrade head
+	uv run alembic revision --autogenerate --rev-id "$$(ls $(MIGRATION_VERSIONS) | awk -F_ '/^[0-9][0-9][0-9][0-9]_/ { n = $$1 + 0; if (n > max) max = n } END { printf "%04d", max + 1 }')" -m "$(title)"
+
+build:
+	docker compose build
+
+prod:
+	docker compose up -d --build
+
+stop:
+	docker compose down

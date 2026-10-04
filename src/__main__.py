@@ -1,0 +1,44 @@
+"""Entry point: `python -m src` or the `ss-overwatch` script."""
+
+import asyncio
+import logging
+import signal
+import sys
+
+from src.composition import build_app
+from src.configs import (
+    BaseAppError,
+    Settings,
+    configure_logging,
+    error_context,
+    handle_app_error,
+)
+
+logger = logging.getLogger(__name__)
+
+
+async def run(*, settings: Settings) -> None:
+    async with build_app(settings=settings) as app, app.bot:
+        with error_context("running the Discord bot"):
+            await app.bot.start(app.settings.DISCORD_BOT_TOKEN.get_secret_value())
+
+
+def main() -> None:
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        with error_context("loading settings"):
+            settings = Settings()
+        configure_logging(level=settings.LOGGING_LEVEL)
+        asyncio.run(run(settings=settings))
+    except KeyboardInterrupt:
+        logger.info("Interrupted; shut down cleanly")
+    except BaseAppError as exc:
+        handle_app_error(exc)
+        sys.exit(1)
+    except Exception:
+        logger.exception("Unhandled exception")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
