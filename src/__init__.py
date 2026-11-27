@@ -1,1 +1,1 @@
-"""SS Overwatch: personal ss.lv classifieds watcher (crawl, store in PostgreSQL, alert via Discord)."""
+"""Market Overwatch: personal ss.lv classifieds watcher (crawl, store in PostgreSQL, alert via Discord)."""

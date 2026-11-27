@@ -1,4 +1,4 @@
-# SS Overwatch
+# Market Overwatch
 
 Personal ss.lv classifieds watcher: crawls listings, stores them in PostgreSQL, alerts through a Discord bot.
 
@@ -80,7 +80,7 @@ Stop and remove the containers with:
 make stop
 ```
 
-The data is kept in the named volume `ss-overwatch_postgres-data` and is there again at the next `make prod`.
+The data is kept in the named volume `market-overwatch_postgres-data` and is there again at the next `make prod`.
 
 Do not run `make run` while the `make prod` stack is up with the same token: two processes would be logged in as the same bot and both would answer.
 

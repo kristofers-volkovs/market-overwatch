@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-SS Overwatch: personal ss.lv classifieds watcher. Crawls listings, stores them in PostgreSQL, alerts through a Discord bot. Single user, runs via Docker Compose.
+Market Overwatch: personal ss.lv classifieds watcher. Crawls listings, stores them in PostgreSQL, alerts through a Discord bot. Single user, runs via Docker Compose.
 
 ## Stack
 

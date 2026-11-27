@@ -16,13 +16,13 @@ In `tests/conftest.py`:
 | Fixture | Scope | Provides |
 |---------|-------|----------|
 | `settings` | session | `Settings(_env_file=None, ...)` from explicit values; only PostgreSQL host/port/user/password read from env/`.env`. Dummy Discord token — never a real one |
-| `engine` | session | Drops leftover `ss_overwatch_test`, creates it, async engine on it (`NullPool`), runs real migrations via `run_migrations`. At end: dispose engine, DROP database |
+| `engine` | session | Drops leftover `market_overwatch_test`, creates it, async engine on it (`NullPool`), runs real migrations via `run_migrations`. At end: dispose engine, DROP database |
 | `head_revision` | session | Alembic head revision id (`str`) read from migration scripts on disk |
 | `connection` | function | One `AsyncConnection` with outer transaction begun; rolled back and closed after test |
 | `session_factory` | function | `async_sessionmaker` bound to one connection inside an outer transaction — what services receive |
 | `session` | function | `AsyncSession` from same factory, for direct repository/SQL use |
 
-- Test database is `ss_overwatch_test`. Development database never touched.
+- Test database is `market_overwatch_test`. Development database never touched.
 - Migrations exercised on every run — no `create_all`.
 - PostgreSQL unreachable → fixture fails telling reader to run `make run-db`.
 

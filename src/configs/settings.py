@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 DEFAULT_SSLV_USER_AGENT = (
-    "SS-Overwatch/0.1 (personal non-commercial classifieds watcher; "
+    "Market-Overwatch/0.1 (personal non-commercial classifieds watcher; "
     "one request every few seconds)"
 )
 
@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 54329
-    POSTGRES_DB: str = "ss_overwatch"
+    POSTGRES_DB: str = "market_overwatch"
     POSTGRES_USER: str
     POSTGRES_PASSWORD: SecretStr
 

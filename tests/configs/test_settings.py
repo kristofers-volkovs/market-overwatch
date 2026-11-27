@@ -16,7 +16,7 @@ def explicit_settings() -> Settings:
         DISCORD_BOT_TOKEN=SecretStr("token"),
         POSTGRES_HOST="db.internal",
         POSTGRES_PORT=5432,
-        POSTGRES_DB="ss_overwatch",
+        POSTGRES_DB="market_overwatch",
     )
 
 
@@ -42,7 +42,7 @@ class TestSettings:
         assert (url.host, url.port, url.database) == (
             "db.internal",
             5432,
-            "ss_overwatch",
+            "market_overwatch",
         )
         assert url.password == "p@ss/word"
         assert "p%40ss%2Fword" in url.render_as_string(hide_password=False)

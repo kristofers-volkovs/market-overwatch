@@ -1,5 +1,5 @@
 [project]
-name = "ss-overwatch"
+name = "market-overwatch"
 version = "0.1.0"
 description = "Personal ss.lv classifieds watcher: crawls listings, stores them in PostgreSQL, alerts through a Discord bot."
 readme = "README.md"
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-ss-overwatch = "src.__main__:main"
+market-overwatch = "src.__main__:main"
 
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]

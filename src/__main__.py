@@ -1,4 +1,4 @@
-"""Entry point: `python -m src` or the `ss-overwatch` script."""
+"""Entry point: `python -m src` or the `market-overwatch` script."""
 
 import asyncio
 import logging

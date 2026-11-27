@@ -1,4 +1,4 @@
-name: ss-overwatch
+name: market-overwatch
 
 services:
   db:

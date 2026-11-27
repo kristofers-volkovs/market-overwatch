@@ -49,7 +49,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 ## Entry Point
 
-`src.__main__.main()` (`make run`, `python -m src`, script `ss-overwatch`):
+`src.__main__.main()` (`make run`, `python -m src`, script `market-overwatch`):
 
 1. `configure_logging(level=BOOTSTRAP_LOGGING_LEVEL)` (`INFO`); build `Settings()` inside `error_context("loading settings")`; `configure_logging(level=settings.LOGGING_LEVEL)`.
 2. `asyncio.run(...)` a coroutine that enters `build_app(settings=settings)` and runs the bot.

@@ -25,7 +25,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = REPOSITORY_ROOT / ".env"
 MIGRATIONS_DIRECTORY = Path(src.db.__file__).resolve().parent / "migrations"
 
-TEST_DATABASE_NAME = "ss_overwatch_test"
+TEST_DATABASE_NAME = "market_overwatch_test"
 MAINTENANCE_DATABASE_NAME = "postgres"
 DROP_TEST_DATABASE = f'DROP DATABASE IF EXISTS "{TEST_DATABASE_NAME}" WITH (FORCE)'
 CREATE_TEST_DATABASE = f'CREATE DATABASE "{TEST_DATABASE_NAME}"'
@@ -65,13 +65,13 @@ def settings() -> Settings:
         DISCORD_BOT_TOKEN=SecretStr("test-token-never-sent"),
         DISCORD_GUILD_ID=None,
         SSLV_REQUEST_DELAY_SECONDS=0.0,
-        SSLV_USER_AGENT="ss-overwatch-tests",
+        SSLV_USER_AGENT="market-overwatch-tests",
     )
 
 
 @pytest.fixture(scope="session")
 async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
-    """Create, migrate and finally drop `ss_overwatch_test`; yield an engine bound to it."""
+    """Create, migrate and finally drop `market_overwatch_test`; yield an engine bound to it."""
     maintenance_engine = create_async_engine(
         settings.database_url(database=MAINTENANCE_DATABASE_NAME),
         # CREATE/DROP DATABASE cannot run inside a transaction.
