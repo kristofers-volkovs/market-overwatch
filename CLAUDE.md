@@ -14,6 +14,7 @@ Python 3.14, uv, asyncio, discord.py, httpx, SQLAlchemy 2 (async) + asyncpg + Al
 - `make run` — run app on host (needs `run-db`)
 - `make check` — lint-fix + format + type-check on `src/` and `tests/`, import contracts on `src`. Must pass before work done.
 - `make test` — run test suite (starts db first)
+- `make scenarios` — run whole-application scenario tests against a fake Discord (starts db first)
 - `make migrations title="..."` — autogenerate migration; app applies pending migrations at start
 - `make prod` — full stack (app + db) in Docker
 
