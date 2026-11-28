@@ -1,18 +1,23 @@
+import aiohttp
 import discord
 import discord.http
 import discord.webhook.async_
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from src.app import StatusService
 from src.configs import Settings
+from tests.scenarios.harness import step
 from tests.scenarios.harness.app import (
     MAINTENANCE_DATABASE_NAME,
     ScenarioApp,
     run_scenario_app,
 )
 from tests.scenarios.harness.errors import ScenarioHarnessError
+from tests.scenarios.harness.fake_discord import FakeDiscordServer
 from tests.scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME
 
 pytestmark = pytest.mark.scenario
@@ -131,3 +136,60 @@ class TestIsolation:
                     await app.bot.http.request(
                         discord.http.Route("GET", "/scenario/unknown")
                     )
+
+
+class TestFakeDiscordServer:
+    async def test_records_empty_json_body_on_unknown_route(self) -> None:
+        server = FakeDiscordServer()
+        await server.start()
+        try:
+            async with (
+                aiohttp.ClientSession() as client,
+                client.post(
+                    f"{server.base_url}/scenario/empty",
+                    data=b"",
+                    headers={"content-type": "application/json"},
+                ) as response,
+            ):
+                assert response.status == 404
+            [recorded] = server.unknown_requests
+            assert recorded.path == "/api/v10/scenario/empty"
+            assert recorded.body is None
+        finally:
+            await server.stop()
+
+
+class TestInvoke:
+    async def test_returns_the_recorded_reply(self, app: ScenarioApp) -> None:
+        reply = await app.discord.invoke("ping")
+        assert reply.type == 4
+        assert reply.ephemeral is True
+        assert reply.content is not None and reply.content.startswith("Pong!")
+        assert reply.payload["data"]["content"] == reply.content
+
+    async def test_unknown_command_lists_synced_names(self, app: ScenarioApp) -> None:
+        with pytest.raises(ScenarioHarnessError, match=r"'nope'.*ping"):
+            await app.discord.invoke("nope")
+
+    async def test_command_that_raises_reports_the_error(
+        self, app: ScenarioApp, mocker: MockerFixture
+    ) -> None:
+        mocker.patch.object(
+            StatusService, "get_status", side_effect=RuntimeError("boom")
+        )
+        with pytest.raises(ScenarioHarnessError, match=r"ping.*RuntimeError.*boom"):
+            await app.discord.invoke("ping")
+
+    async def test_registered_commands_expose_the_sync(self, app: ScenarioApp) -> None:
+        assert [c["name"] for c in app.discord.registered_commands] == ["ping"]
+
+
+class TestStep:
+    def test_failure_carries_the_step_title(self) -> None:
+        with pytest.raises(AssertionError) as raised, step("2. /ping replies"):
+            raise AssertionError("wrong content")
+        assert "scenario step failed: 2. /ping replies" in raised.value.__notes__
+
+    def test_passing_step_is_silent(self) -> None:
+        with step("1. boot"):
+            pass

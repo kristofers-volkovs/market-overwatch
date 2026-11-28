@@ -14,6 +14,7 @@ from sqlalchemy.pool import NullPool
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
+from tests.scenarios.harness.driver import DiscordDriver
 from tests.scenarios.harness.errors import ScenarioHarnessError
 from tests.scenarios.harness.fake_discord import FakeDiscordServer
 from tests.scenarios.harness.ids import SCENARIO_DATABASE_NAME
@@ -31,6 +32,7 @@ class ScenarioApp:
     server: FakeDiscordServer
     settings: Settings
     session_factory: async_sessionmaker[AsyncSession]
+    discord: DiscordDriver
 
 
 async def recreate_scenario_database(*, settings: Settings) -> None:
@@ -78,6 +80,9 @@ async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
             f"scenario settings must use database {SCENARIO_DATABASE_NAME!r}, "
             f"not {settings.POSTGRES_DB!r}"
         )
+    guild_id = settings.DISCORD_GUILD_ID
+    if guild_id is None:
+        raise ScenarioHarnessError("scenario settings must set DISCORD_GUILD_ID")
     async with AsyncExitStack() as teardown:
         await recreate_scenario_database(settings=settings)
         teardown.push_async_callback(drop_scenario_database, settings=settings)
@@ -110,6 +115,7 @@ async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
             server=server,
             settings=settings,
             session_factory=async_sessionmaker(engine, expire_on_commit=False),
+            discord=DiscordDriver(bot=bot, server=server, guild_id=guild_id),
         )
 
         if server.unknown_requests:

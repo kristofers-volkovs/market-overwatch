@@ -1,6 +1,7 @@
 """Local stand-in for the Discord REST API: answers what the bot needs, records everything."""
 
 import asyncio
+import contextlib
 import itertools
 import json
 import socket
@@ -114,10 +115,12 @@ class FakeDiscordServer:
     async def __record(self, request: web.Request) -> RecordedRequest:
         raw_body = await request.text()
         body: Any = None
-        if request.content_type == JSON_CONTENT_TYPE:
-            body = json.loads(raw_body)
-        elif raw_body:
+        if raw_body:
             body = raw_body
+            if request.content_type == JSON_CONTENT_TYPE:
+                # A decode error here would answer 500, which discord.py retries.
+                with contextlib.suppress(json.JSONDecodeError):
+                    body = json.loads(raw_body)
         recorded = RecordedRequest(
             method=request.method,
             path=request.path,
