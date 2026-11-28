@@ -1,4 +1,4 @@
-.PHONY: run run-db stop-db check lint test migrations build prod stop
+.PHONY: run run-db stop-db check lint test scenarios migrations build prod stop
 
 MIGRATION_VERSIONS := src/db/migrations/versions
 
@@ -25,6 +25,9 @@ lint:
 
 test: run-db
 	uv run pytest
+
+scenarios: run-db
+	uv run pytest -m scenario
 
 migrations: run-db
 	@test -n "$(title)" || { echo 'title is required: make migrations title="add listings table"' >&2; exit 1; }
