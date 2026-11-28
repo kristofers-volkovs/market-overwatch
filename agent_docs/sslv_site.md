@@ -1,17 +1,18 @@
 # ss.lv Site
 
-How www.ss.lv behaves, as observed. Each section carries its verification date. Items not directly observed are under **Unverified** — check before building on them. Markup drifts: re-check selectors against a freshly saved page before changing a parser.
+How www.ss.lv behaves, as observed. Each section carries its verification date. Everything here was observed directly unless a line says "unknown" or "seen only as a tendency". Markup drifts: re-check selectors against a freshly saved page before changing a parser.
 
 ## Data Rules
 
 - Store only ad data (ad ID, URL, category, text, columns, price, region, date). Never store seller names or phone numbers. Never republish.
 - Never fetch phone numbers. HTML shows only a masked number (`span#ph_td_1`, e.g. `27-78-***`); reveal runs `_show_phone()` JS that loads a script with click coordinates and references reCAPTCHA — bot-protected, personal data.
 
-## Access and Transport (verified 2026-09-30; search 2026-10-03)
+## Access and Transport (verified 2026-09-30; search 2026-10-03, 2026-11-28)
 
 - No bot protection: no Cloudflare/Akamai/DataDome, no captcha, no tokens. Self-hosted, `server: SS/2021`.
 - List pages fetched with no User-Agent, curl default UA and a browser UA returned byte-identical bodies.
-- No 429 or 503 observed. Rate limit threshold unknown — never probe it.
+- Search with the project's own User-Agent returned the same ad IDs in the same order as with a browser User-Agent (verified 2026-11-28).
+- No 429 or 503 observed in about 130 requests spaced 2–3 seconds apart. The rate the site tolerates is unknown and must stay unknown: never probe it.
 - Pages are server-rendered UTF-8 HTML. All content in initial HTML; no XHR/JSON data endpoints. Plain HTTP client suffices.
 - Sizes: list page ~53 KB raw / ~12 KB gzip; detail page ~39 KB. Request gzip.
 
@@ -32,21 +33,27 @@ How www.ss.lv behaves, as observed. Each section carries its verification date. 
 | `hand_over/` | rent out |
 | `remove/` | rent |
 | `change/` | exchange |
+| `-other/` | various (seen on flats, 2026-11-28) |
+
+Which actions exist depends on the category: video cards offer only all and `sell/` (verified 2026-11-28). There, bare and `sell/` lists were identical (same 3 pages, pages 1 and 3 compared row by row), so `sell/` hid nothing; this says nothing about categories with more deal types.
 
 Period segments: `today/`, `today-2/`, `today-5/`.
 
 Pagination:
 
-- First page = bare path; next pages append `pageN.html`. 30 rows per page.
-- Nav links `a.navi` with `rel="next"` / `rel="prev"`.
-- Request past last page → redirect to page 1, no 404.
-- "Iepriekšējie" (previous) on page 1 wraps to last page. Do not detect the end via 404 or `rel="prev"`.
+- First page = bare path; next pages append `pageN.html`. Usually 30 rows per page, but a small overflow is merged: a 39-row result came back as one page with no nav links (verified 2026-11-28). Never assume 30.
+- Nav links `a.navi` with `rel="next"` / `rel="prev"`; the current page is `button.navia`. No nav links = one page.
+- Page numbers are windowed: page 1 shows only 1–9, a late page shows `1` and the eight before it. Never read the total from the numbers (verified 2026-11-28).
+- Total pages: on page 1, "Iepriekšējie" (`rel="prev"`) wraps to the last page; the `N` in its `pageN.html` href is the total (flats centre: `page30.html`; a search: `page50.html`). On the last page "Nākamie" wraps to page 1.
+- Past the last page: a category list redirects to page 1 (verified 2026-09-30); a search returns 200 with no rows and the text "netika atrasts neviens sludinājums" (verified 2026-11-28). No 404 either way.
+
+`/ru/` mirrors `/lv/` one to one: `/ru/{same path}/sell/` returned the same ads in the same order, detail links are `/msg/ru/{same path}/{same slug}.html` (verified 2026-11-28).
 
 Detail URL: `/msg/lv/{category path}/{slug}.html`. Contains no numeric ad ID.
 
 Language: use `/lv/`. `/en/` is robots-disallowed. Russian-language ads appear under `/lv/` (verified 2026-10-03).
 
-## Search (verified 2026-10-03)
+## Search (verified 2026-10-03; matching, cap, period, sell 2026-11-28)
 
 Stateless GET — no cookie, POST or token needed. Cookieless request returned same IDs in same order as browser session.
 
@@ -54,15 +61,23 @@ Stateless GET — no cookie, POST or token needed. Cookieless request returned s
 |-------|-----|
 | Site-wide | `/lv/search-result/?q=<words>` |
 | Category | `/lv/{category path}/search-result/?q=<words>` |
+| Site-wide, sell only | `/lv/search-result/sell/?q=<words>` — title "Meklēšanas rezultāti, Pārdod"; rents, services and job ads drop out |
 | Category + deal type | `/lv/{category path}/search-result/sell/?q=<words>` |
 | Page N | `pageN.html` before `?q=`: `.../search-result/page10.html?q=Ryzen` |
 
 - 30 rows per page, `a.navi` links, same pagination as lists. No cookie needed for later pages.
+- Capped at 50 pages (1,500 results): a broad query showed `page50.html` as its last page, page 50 was full, page 51 was empty.
 - Words space-separated (`q=RTX+3060`). Multiple words = AND, not phrase; words need not be adjacent.
+- Quotes do nothing: `"rtx 12gb"` and `rtx 12gb` returned the same ads in the same order, the words not adjacent in any of them.
+- A word matches whole tokens, not substrings, and text is split where letters meet digits: `rtx` matches `Rtx3060` and `Rtx4070Ti`, while `060` and `rtx30` match nothing. So `3070` also finds `3070 Ti` and `Rtx3070`.
+- Order follows the ad's date, newest first, not its ID — seen only as a tendency: rows 1, 15 and 30 of one page were dated 22:21, 22:08 and 22:02 the same day, the last with an old ID.
 - Diacritics ignored (`spēļu` = `spelu`).
 - Matches full ad description, not only the visible row snippet.
 - Search form at `/lv/search/` POSTs, then 302s to the GET URL. Use the GET URL directly; form not needed.
-- No price field in search. Region search uses `*_f/` paths — robots-disallowed. Period: no URL form known (see Unverified). Filter price, region and age locally.
+- A search result page has a `#filter_frm` with no action and no filter fields (it only wraps the rows). Category filters cannot be applied to a search (verified 2026-11-28).
+- No price field in search. Region search uses `*_f/` paths — robots-disallowed.
+- Period has no URL form: `/lv/search-result/today-5/?q=...` returns the homepage as a soft 200, and `/lv/{category path}/search-result/today-5/?q=...` returns the category's 5-day list with `q` ignored.
+- Filter price, region and age locally.
 
 ## List and Search Rows (verified 2026-09-30; search and electronics leaf 2026-10-03)
 
@@ -83,85 +98,129 @@ Columns by page type:
 | Page type | Columns |
 |-----------|---------|
 | Category list (leaf) | Category-specific, from `tr#head_line`. Video cards: Sludinājumi, Marka, Apjoms Mb, Slots, Stāv., Cena (5 `td.msga2-o` per row) |
-| Leaf-category search | Same structured columns as the leaf list, plus region line under ad text (e.g. `Rīga`, `Rīgas rajons`) |
+| Leaf-category search | Same structured columns as the leaf list |
 | Site-wide search | Checkbox, thumbnail, text cell, one price cell. Categories mixed; labelled in `div.ads_cat_names` (full path site-wide, leaf name in category search) |
 
+- Region line `div.ads_region` (e.g. `Rīga`) under the ad text: present on every video card row, list and search alike; absent on flats rows, where the path already names the district (verified 2026-11-28). Treat it as optional.
 - Row text truncated: video-card list ~74–76 chars cut mid-word, no ellipsis; site-wide search ~95 chars. Full text only on detail page.
 - Video-card "Marka" cell: brand and second line split by `<br>`; second line is seller free text (`3070`, `Rtx`, `Suprim x`) — not a reliable model field.
 
-## Detail Page (verified 2026-09-30)
+## Detail Page (verified 2026-09-30; video card 2026-11-28)
 
 | Field | Selector |
 |-------|----------|
 | Attribute table | `table.options_list`; label `td.ads_opt_name`, value `td.ads_opt#tdo_N` |
-| Price | `#tdo_8` |
+| Price | `td.ads_price#tdo_8`, label `td.ads_opt_name_big`; sits outside `table.options_list` |
 | Ad text | `#msg_div_msg` |
 | Date | `td.msg_footer`, text `Datums: 30.09.2026 20:27` |
 | Views | `#show_cnt_stat` |
-| Coordinates | gmap link `onclick`, `c=<lat>, <lon>, <zoom>` |
-| Ad ID | `onclick="af('58034844','lv')"` |
+| Coordinates | gmap link `onclick`, `c=<lat>, <lon>, <zoom>`; absent on video cards, not universal |
+| Ad ID | `onclick="af('58034844','lv')"` on `#add-to-favorites-lnk` |
+| Deal type | last part of the h2 breadcrumb (`/ Pārdod`) |
+| Location | `td.ads_contacts` in the last row of `table.contacts_table`, label `Vieta:` |
 
 Flats `tdo_N`: `20` city, `856` district, `11` street, `1` rooms, `3` area, `4` floor, `6` series, `2` house type, `1734` amenities. Other categories use other `N`; read labels from `td.ads_opt_name`.
 
-## Prices (verified 2026-09-30)
+Video cards `tdo_N`: `127` brand and model joined by a space (list row splits them with `<br>`; no separate model row), `41` memory Mb, `131` slot, `352` condition. List columns map to the same numbers.
+
+Personal data, never parse or store: everything in `table.contacts_table` except the `Vieta:` row — `#ph_td_N`, `#phone_td_N`, `#ptd2_N`, `#phdivz_N`, `#phtd`, `#phtd2`, `#send-mail`, `#emtd`, `#mail_tr`.
+
+## Prices (verified 2026-09-30; cell shapes 2026-11-28)
 
 | Where | Format |
 |-------|--------|
 | List / search row | `429,000  €` — comma thousands, two spaces before `€` |
-| Detail `#tdo_8` | `429 000 € (3 698.28 €/m²)` — space thousands, per-unit price in parentheses |
+| Detail `#tdo_8` | `429 000 € (3 698.28 €/m²)` — space thousands, per-unit price in parentheses; video cards plain `290 €` |
 
 Normalise both to one numeric value.
+
+List price cell is markup, not plain text (verified 2026-11-28): `<span class="green bold">1,725</span>  €`; highlighted rows wrap every cell in `<b>`. Flats have an extra `Cena, m2` column (`974 €`, no span). Take the cell's text, never match on the span.
+
+Price cell shapes seen in list and search rows:
+
+| Shape | Where |
+|-------|-------|
+| `290  €`, `1,725  €` | Normal sell rows |
+| `46.03 €` | Decimals use a dot |
+| `1.10 €/m²`, `320 €/t.`, `€/mēn.`, `€/dienā` | Unit suffix: per area, per tonne, per month, per day. `€/t.` was seen in a site-wide `sell/` search |
+| `pērku` | Every row of a `buy/` list |
+| `maiņai` | Exchange rows without a price |
+| `63,000  €<br>maiņai` | Price plus exchange |
+| `-` | No price (site-wide search); buy and change rows also use `-` for empty data cells |
+
+No `sell/` category list page seen so far had a row without a number in its price cell (about 250 rows of video cards and flats).
 
 ## Ad Identity and Bumping (verified 2026-10-03)
 
 - Category lists show newest first.
 - Old ads get re-dated and return to the top of the list with their old ID (e.g. ID 56021162 on top among 58,14x,xxx IDs).
 - Ad ID is not a proxy for age. Position on page 1 does not mean new — new = ID not seen before.
+- What causes a re-date (an edit, a paid raise, a renewal) is unknown and cannot be seen from outside. The rules page (`/lv/rules/`) only says the placement term is chosen by the poster, 1 day to 8 weeks (read 2026-11-28).
 
 ## Soft 200s and Redirects (verified 2026-10-03)
 
 - Wrong URLs often return 200 with unrelated content: `rss/page2.html` → site homepage (`text/html`); `search-result/rss/?q=...` → HTML search results; `filter/rss/` → unfiltered feed.
 - Never trust status code alone. Check `Content-Type` and that the page has the expected structure (`tr#head_line`).
-- Past-last-page → redirect to page 1 (see Pagination).
+- Past-last-page: lists redirect to page 1, searches return an empty 200 (see Pagination).
+- A period segment in a search URL: homepage, or the category list with the query dropped (see Search).
 
-## Sessions and Cookies (verified 2026-09-30; leak behaviour 2026-10-03)
+## Category Filters (verified 2026-11-28)
 
-- Cookies: `PHPSESSID` (HttpOnly), `LG=lv`; `sid` appears after a filter POST.
-- Each cookieless request starts a new `PHPSESSID`.
-- Category filters (form `#filter_frm`, POST to `.../filter/` → 302 → GET `.../filter/` with no query string) live only in the session. Same `/filter/` URL without the cookie returns unfiltered results; GET `/filter/` with no stored filter → 302 to the unfiltered category.
-- Search form region choice produces `*_f/` paths (robots-disallowed). Search form period appears session-held (see Unverified).
+Form `#filter_frm` on a category list page, `method=post`. Action = the page's own path plus `filter/`, keeping the action segment: `/lv/.../video/sell/filter/`.
+
+- The form wraps the whole result table and nav. Scope field lookups to `#filter_tbl`, or the row checkboxes (`mid[]`) are picked up.
+- No hidden inputs. Submit button has no name.
+
+| Field shape | Name | Example |
+|-------------|------|---------|
+| Range, free text | `topt[N][min]`, `topt[N][max]` | price `topt[8]`, memory `topt[41]`, area `topt[3]` |
+| Range, selects | `topt[N][min]`, `topt[N][max]` (both share one `id`) | flats rooms `topt[1]`: 1–6, `Citi` |
+| Single text | `topt[N]` | video card model `topt[24]` |
+| Single select | `opt[N]`, option values are numeric ids | brand `opt[127]`, series `opt[6]`, street `opt[11]` (115 options) |
+| Deal type | `sid` select, option values are URLs | navigates by JS; choose by path segment instead |
+
+- `N` equals the detail page `tdo_N`.
+- Selects in the form that are navigation, not filters (values are URLs, no name): Režīms (list / `photo/` album), Rajons, Sadaļa. Period select `#today_cnt_sl` sits outside the form.
+- Rajons on flats: plain district paths `/lv/real-estate/flats/riga/<district>/sell/` (allowed). On video cards: `#region_select`, filled by JS from a list inside `/w_inc/js/main.lv.ss.js`; `ch_reg()` builds `{list path}{value}/` and all 30 values are `*_f` names, so every URL it produces is robots-disallowed. Never use it.
+
+Applying a filter needs a cookie jar and three steps:
+
+1. GET `.../filter/` with the empty jar → 302 to the category; this sets `PHPSESSID`. A POST that does not already carry a session cookie is accepted (302) but stores nothing.
+2. POST every form field (empty string for unused ones) to `.../filter/` → 302 to `.../filter/`; this sets `sid`.
+3. GET `.../filter/` → 200, filtered. Later pages: `.../filter/pageN.html` with the same jar.
+
+- Three requests is the minimum. Reproduced on two fresh jars, 2026-11-28: POST first stored nothing; GET, POST, GET was filtered at once.
+- Applied values are echoed in the form: `<input name="topt[8][max]" value="400">`. Check them before trusting the rows.
+- Range maximum is inclusive.
+- Filter not stored, or no cookie: GET `.../filter/` → 302 to the unfiltered category.
+
+## Sessions and Cookies (verified 2026-09-30; leak behaviour 2026-10-03; corrected 2026-11-28)
+
+- Cookies: `PHPSESSID` (HttpOnly), `LG=lv`, `sid`.
+- Plain category list GETs set no cookies. Detail pages, search pages and `/filter/` requests set `PHPSESSID` when none is sent. `sid` is set by the first `/filter/` request that arrives with a `PHPSESSID`.
+- Category filters live only in the session (see Category Filters).
+- Search form region choice produces `*_f/` paths (robots-disallowed). Search form period is session-held; it has no URL form (see Search).
 - Session-held filters silently apply to later requests on the same cookie.
-- Therefore: send every request without cookies. Every needed path (category lists, search, detail) is stateless.
+- Therefore: send every request without cookies, except a filtered scan, which uses its own throwaway jar for the filter steps and its list pages only. Detail pages and search stay cookieless.
 
 ## robots.txt (verified 2026-09-30 and 2026-10-03)
 
-Allowed: category paths, `/lv/search/`, `/lv/search-result/` (with category, `sell/` and `pageN.html`), `/msg/lv/...`, `/rss/`, `/filter/`.
+Re-read `https://www.ss.lv/robots.txt` before adding a new URL shape.
 
-Disallowed — never request:
+Allowed: `/ru/` (apart from the subpaths below), category paths, `/lv/search/`, `/lv/search-result/` (with category, `sell/` and `pageN.html`), `/msg/lv/...`, `/rss/`, `/filter/` (with `sell/` and `pageN.html`).
+
+Disallowed — never request (full list read 2026-11-28):
 
 | Pattern | What |
 |---------|------|
-| `/*/fDgSeF4*.html` | Sort links ("datums", "Cena"); opaque tokens, `rel="nofollow"` — sort locally |
-| `/*/riga_f/` and other `*_f/` | Region filter paths |
-| `/*/photo/` | Album view |
+| `/fDgSeF4*.html`, `/fDgTeF4*.html`, `/*/fDgSeF4*.html`, `/*/fDgReF4S.html`, `/*/fTgTeF4...html` | Sort and "show selected" links; opaque tokens — sort locally. Treat any opaque `fD...`/`fT...` token page as off limits (flats map view `fDgQeF4S.html` is one) |
+| `/*/<region>_f/` | Region filter paths; 30 explicit names (`riga_f`, `yurmala_f`, `riga_region_f`, ... `lithuania_f`, `estonia_f`) |
+| `/photo/`, `/*/photo/`, `/nophoto/`, `/*/nophoto/` | Album view |
 | `/en/` | English site |
-| `/go/`, `/c/`, `/*/eur/`, `/*/ls/`, `/*/frame/`, `/w_inc/chk.php` | Misc |
+| `/lv/contacts/`, `/ru/contacts/` | Target of the detail page "send mail" link |
+| `/inbox/`, `/*/inbox/`, `/*/abuse/`, `/*/reminder/`, `/*/add-confirm/`, `/*/add_confirm/`, `/lv/*/new-step-N/`, `/lv/*/new_step_N/`, `/lv/delete/`, `/lv/octa/` (and `/ru/` twins) | Account and posting flows |
+| `/go/`, `/c/`, `/eur/`, `/*/eur/`, `/ls/`, `/*/ls/`, `/frame/`, `/*/frame/`, `/test-frame/`, `/*/stripper/`, `/*/feedback/63.html`, `/*/feedback/9.html`, `/w_inc/chk.php`, `/w_inc/calc/`, `/w_inc/reklama*.php`, `/w_inc/adsbygoogle.js` | Misc |
 
 ## RSS (verified 2026-10-03) — not used
 
 Exists per category at every level (`{category path}/rss/`), RSS 2.0, 20 newest items, parents aggregate children. Items have no `guid` and no ad ID; no paging (`?limit=`/`page2.html` ignored or soft-200); ignores session filters; no feed for search results. Search and list pages cover everything RSS would.
-
-## Unverified
-
-- Search results capped at 50 pages (1,500 results): one query stopped at page 50 with a full page.
-- Search result order is newest first: looks so, not proven.
-- Search with non-browser User-Agent: untested (list pages were tested with curl UA and none).
-- Search period has no URL form: inferred, not proven.
-- Single search term is substring or token match: `q=3070` also returned `3070 Ti` ads.
-- Quoted phrase search: `"RTX 3060"` gave the same results as unquoted; effect of quotes unknown.
-- Region line under ad text on plain category lists (not `search-result/`): probably absent (video-card list has only the 5 data cells).
-- URL produced by the "Rajons" dropdown on a category page: `riga_f/` (disallowed) or plain `riga/`.
-- What re-dates an ad (edit, paid raise, renewal): unknown.
-- `/ru/` paths mirror `/lv/` paths one to one: assumed, not tested.
-- robots.txt disallow list above may be incomplete (part of the sort-link list was lost). Re-read `https://www.ss.lv/robots.txt` before adding a new URL shape.
-- Request rate the site tolerates: unknown.
