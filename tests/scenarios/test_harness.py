@@ -25,6 +25,8 @@ from tests.scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME
 pytestmark = pytest.mark.scenario
 
 REAL_DISCORD_BASE = "https://discord.com/api/v10"
+# Fixed, not the patched driver constant: the late reply needs real I/O.
+LATE_REPLY_TIMEOUT_SECONDS = 5.0
 
 
 async def create_leftover_scenario_database(
@@ -203,7 +205,8 @@ class TestInvoke:
             await app.discord.invoke("ping")
         # Let the command finish so no task is left pending at teardown.
         release.set()
-        async with asyncio.timeout(driver.REPLY_TIMEOUT_SECONDS):
+        async with asyncio.timeout(LATE_REPLY_TIMEOUT_SECONDS):
+            # First id holds because `app` is function-scoped: fresh driver per test.
             await app.server.wait_for_callback(
                 interaction_id=driver.FIRST_INTERACTION_ID
             )

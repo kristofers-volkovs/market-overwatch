@@ -41,7 +41,7 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 | ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/sslv/`). Sleep injected/patched — tests never really sleep |
 | Protocol deps in service tests | `mocker.AsyncMock(spec=<Protocol>)` (pytest-mock) |
 | Database in service tests | Real — `session_factory` fixture |
-| Discord | Call cog command callback directly with mocked `Interaction` and mocked service returning fixed DTO |
+| Discord | Call cog command callback directly with mocked `Interaction` and mocked service returning fixed DTO; scenarios use `FakeDiscordServer` |
 
 Parser tests (later) run against saved ss.lv pages in `tests/sslv/fixtures/`, never live pages. Save a fresh page when markup drifts.
 
@@ -50,7 +50,8 @@ Parser tests (later) run against saved ss.lv pages in `tests/sslv/fixtures/`, ne
 Cover what unit tests do not: real `build_app()`, migrations at start, command sync, command routing, real service on a real database, the reply payload.
 
 - `make scenarios` runs only them (marker `scenario`); `make test` skips them.
-- Contact neither Discord nor ss.lv: discord.py pointed at local `FakeDiscordServer`, `bot.login()` without the gateway.
+- Never contact Discord: discord.py pointed at local `FakeDiscordServer`, `bot.login()` without the gateway.
+- ss.lv is not faked: `build_app` wires the real `SslvClient`. No current scenario reaches it.
 - Database `market_overwatch_scenario`: created and dropped per scenario, migrated by `build_app` itself.
 - `pytestmark = pytest.mark.scenario` at the top of every module.
 - One test function per scenario. Docstring lists numbered prose steps; body has one `with step("..."):` block per step, so a failure names the step.
