@@ -59,7 +59,7 @@ files = ["src", "tests"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-# Scenario harness repoints the webhook module's Route.BASE, which that module imports from discord.http.
+# Scenario harness checks that the webhook module's Route, imported from discord.http, is that same class.
 module = ["discord.webhook.async_"]
 implicit_reexport = true
 

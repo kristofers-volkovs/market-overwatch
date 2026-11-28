@@ -91,17 +91,20 @@ async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
         await server.start()
         teardown.push_async_callback(server.stop)
 
-        real_http_base = discord.http.Route.BASE
-        real_webhook_base = discord.webhook.async_.Route.BASE
+        # Interaction replies are sent by the webhook module, which imports this
+        # same Route; one BASE covers both, as long as that stays true.
+        if discord.webhook.async_.Route is not discord.http.Route:
+            raise ScenarioHarnessError(
+                "discord.webhook.async_.Route is not discord.http.Route: "
+                "interaction replies would bypass the fake Discord server"
+            )
+        real_base = discord.http.Route.BASE
         discord.http.Route.BASE = server.base_url
-        # Interaction replies go through the webhook module's Route.
-        discord.webhook.async_.Route.BASE = server.base_url
 
-        def restore_discord_routes() -> None:
-            discord.http.Route.BASE = real_http_base
-            discord.webhook.async_.Route.BASE = real_webhook_base
+        def restore_discord_route() -> None:
+            discord.http.Route.BASE = real_base
 
-        teardown.callback(restore_discord_routes)
+        teardown.callback(restore_discord_route)
 
         app = await teardown.enter_async_context(build_app(settings=settings))
         bot = await teardown.enter_async_context(app.bot)

@@ -4,7 +4,7 @@
 
 - `make test` starts `db`, then runs `uv run pytest`. Tests run on host.
 - Real PostgreSQL always. Never SQLite, never mocked database.
-- No test contacts ss.lv or Discord. Ever. ss.lv HTTP faked with `httpx.MockTransport`; Discord via mocked `Interaction`, no gateway.
+- No test contacts ss.lv or Discord. Ever. ss.lv HTTP faked with `httpx.MockTransport`; Discord via mocked `Interaction` or, in scenarios, `FakeDiscordServer`; no gateway.
 - Mock only boundary Protocols, never internal implementation details.
 - Fixtures and tests fully typed; `make check` covers `tests/`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
 - `pytest-asyncio` in auto mode, session-scoped loop: write `async def test_...`, no marker needed.
@@ -50,6 +50,7 @@ Parser tests (later) run against saved ss.lv pages in `tests/sslv/fixtures/`, ne
 Cover what unit tests do not: real `build_app()`, migrations at start, command sync, command routing, real service on a real database, the reply payload.
 
 - `make scenarios` runs only them (marker `scenario`); `make test` skips them.
+- Single scenario: `uv run pytest -m scenario tests/scenarios/test_ping.py` (after `make run-db`); without `-m scenario` nothing is selected.
 - Never contact Discord: discord.py pointed at local `FakeDiscordServer`, `bot.login()` without the gateway.
 - ss.lv is not faked: `build_app` wires the real `SslvClient`. No current scenario reaches it.
 - Database `market_overwatch_scenario`: created and dropped per scenario, migrated by `build_app` itself.
@@ -59,6 +60,8 @@ Cover what unit tests do not: real `build_app()`, migrations at start, command s
 - Check state by SQL through `app.session_factory`, never through services.
 - Bot uses a new Discord route → add it to `FakeDiscordServer`. Unknown routes fail the scenario.
 - `Gateway latency` is always `unknown` (no gateway).
+- `FakeDiscordServer` accepts any payload; a passing scenario does not prove Discord would accept it (length limits, embed shape, double responses).
+- `invoke` returns at the first reply; an error raised after replying, or work continuing after the reply, is not awaited. Deferred replies and follow-ups need that reworked first.
 
 ## Layout
 

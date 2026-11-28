@@ -54,7 +54,7 @@ Per scenario:
 
 1. Drop and create database `market_overwatch_scenario`. Do not migrate it; `build_app()` does that, and the scenario checks that it did.
 2. Start the fake Discord REST server on a free localhost port.
-3. Point discord.py at it. Both `discord.http.Route.BASE` and `discord.webhook.async_.Route.BASE` must change, because interaction replies go through the webhook module. Restore both afterwards.
+3. Point discord.py at it by changing one value, `discord.http.Route.BASE`. The webhook module that sends interaction replies imports the same class, and the harness checks that. Restore it afterwards.
 4. Build `Settings` explicitly (no `.env` except the PostgreSQL connection values), with a dummy token and a fixed fake guild id.
 5. Enter `build_app(settings=...)` and the bot, then `await bot.login(token)`. Login authenticates against the fake server and runs `setup_hook`, which registers the cog and syncs commands. `bot.start()` and `bot.connect()` are never called, so there is no gateway.
 6. On exit: close the bot, leave `build_app`, stop the fake server, drop the database.

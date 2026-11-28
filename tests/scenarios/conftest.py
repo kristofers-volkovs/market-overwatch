@@ -6,7 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from src.configs import Settings
-from tests.scenarios.harness.app import ScenarioApp, run_scenario_app
+from tests.scenarios.harness import ScenarioApp, run_scenario_app
 from tests.scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME, SCENARIO_TOKEN
 
 

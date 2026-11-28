@@ -1,8 +1,7 @@
 import pytest
 from sqlalchemy import text
 
-from tests.scenarios.harness import step
-from tests.scenarios.harness.app import ScenarioApp
+from tests.scenarios.harness import ScenarioApp, step
 
 pytestmark = pytest.mark.scenario
 

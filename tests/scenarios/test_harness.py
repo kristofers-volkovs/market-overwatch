@@ -3,7 +3,6 @@ import asyncio
 import aiohttp
 import discord
 import discord.http
-import discord.webhook.async_
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import text
@@ -12,6 +11,7 @@ from sqlalchemy.pool import NullPool
 
 from src.app import StatusReport, StatusService
 from src.configs import Settings
+from src.discord_bot import OverwatchBot
 from tests.scenarios.harness import driver, step
 from tests.scenarios.harness.app import (
     MAINTENANCE_DATABASE_NAME,
@@ -114,10 +114,8 @@ class TestIsolation:
     ) -> None:
         async with run_scenario_app(settings=scenario_settings) as app:
             assert app.server.base_url == discord.http.Route.BASE
-            assert app.server.base_url == discord.webhook.async_.Route.BASE
             assert app.server.base_url.startswith("http://127.0.0.1:")
         assert discord.http.Route.BASE == REAL_DISCORD_BASE
-        assert discord.webhook.async_.Route.BASE == REAL_DISCORD_BASE
 
     async def test_cleans_up_when_scenario_body_raises(
         self, settings: Settings, scenario_settings: Settings
@@ -126,7 +124,18 @@ class TestIsolation:
             async with run_scenario_app(settings=scenario_settings):
                 raise RuntimeError("boom")
         assert discord.http.Route.BASE == REAL_DISCORD_BASE
-        assert discord.webhook.async_.Route.BASE == REAL_DISCORD_BASE
+        assert not await scenario_database_exists(settings=settings)
+
+    async def test_cleans_up_when_boot_raises(
+        self, settings: Settings, scenario_settings: Settings, mocker: MockerFixture
+    ) -> None:
+        mocker.patch.object(
+            OverwatchBot, "setup_hook", side_effect=RuntimeError("boot boom")
+        )
+        with pytest.raises(RuntimeError, match="boot boom"):
+            async with run_scenario_app(settings=scenario_settings):
+                pass
+        assert discord.http.Route.BASE == REAL_DISCORD_BASE
         assert not await scenario_database_exists(settings=settings)
 
     async def test_unknown_route_fails_the_scenario(
