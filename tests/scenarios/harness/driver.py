@@ -179,7 +179,8 @@ class DiscordDriver:
             ) from cause
         if callback.cancelled():
             raise ScenarioHarnessError(
-                f"/{name} sent no reply within {REPLY_TIMEOUT_SECONDS} seconds"
+                f"/{name} sent no reply within {REPLY_TIMEOUT_SECONDS} seconds; "
+                "the bot may have raised outside the command tree, check the captured log"
             )
         body: dict[str, Any] = callback.result().body
         data: dict[str, Any] = body.get("data", {})

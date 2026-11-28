@@ -1,3 +1,5 @@
+import asyncio
+
 import aiohttp
 import discord
 import discord.http
@@ -8,9 +10,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from src.app import StatusService
+from src.app import StatusReport, StatusService
 from src.configs import Settings
-from tests.scenarios.harness import step
+from tests.scenarios.harness import driver, step
 from tests.scenarios.harness.app import (
     MAINTENANCE_DATABASE_NAME,
     ScenarioApp,
@@ -179,6 +181,32 @@ class TestInvoke:
         )
         with pytest.raises(ScenarioHarnessError, match=r"ping.*RuntimeError.*boom"):
             await app.discord.invoke("ping")
+
+    async def test_missing_reply_times_out_with_a_hint(
+        self,
+        app: ScenarioApp,
+        mocker: MockerFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(driver, "REPLY_TIMEOUT_SECONDS", 0.05)
+        release = asyncio.Event()
+
+        async def hang() -> StatusReport:
+            await release.wait()
+            return StatusReport(database_ok=True, migration_revision=None)
+
+        mocker.patch.object(StatusService, "get_status", side_effect=hang)
+        with pytest.raises(
+            ScenarioHarnessError,
+            match=r"/ping sent no reply within 0\.05 seconds.*outside the command tree",
+        ):
+            await app.discord.invoke("ping")
+        # Let the command finish so no task is left pending at teardown.
+        release.set()
+        async with asyncio.timeout(driver.REPLY_TIMEOUT_SECONDS):
+            await app.server.wait_for_callback(
+                interaction_id=driver.FIRST_INTERACTION_ID
+            )
 
     async def test_registered_commands_expose_the_sync(self, app: ScenarioApp) -> None:
         assert [c["name"] for c in app.discord.registered_commands] == ["ping"]
