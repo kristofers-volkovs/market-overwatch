@@ -1,0 +1,124 @@
+# Chunk 2: filters and search
+
+Read `2026-11-28-00-overview-design.md` first. Builds on chunk 1. The filter mechanics are in "Category Filters" in `agent_docs/sslv_site.md`.
+
+## Intent
+
+Let the owner narrow a scrape before it starts, so far fewer pages and detail pages are requested. Add search as a second way to name what to scrape.
+
+## Goals
+
+- `/scrape` accepts `url`, `search`, or both.
+- For a category URL, the bot reads that category's filter fields from ss.lv and shows a message where filters are added one at a time.
+- A filtered scan that ss.lv itself filters, with a check that the filter really applied.
+
+## Non-goals
+
+Saving targets, typed columns, parallel scans.
+
+## Anti-goals
+
+- A scan that silently returns unfiltered rows when the filter did not apply.
+- A cookie that outlives one scan, or is shared between two scans.
+- Filter field names such as `topt[8]` handled or interpreted outside the ss.lv package.
+
+## Design
+
+### Generic filter models (`src/products`)
+
+They live in `products`, not `scrapers`, because the Discord view must read them and `discord_bot` may not import `scrapers`.
+
+- `FilterField`: `key` (opaque to the app), `label`, `kind` (`range_text`, `range_choice`, `choice`, `text`), `choices` (value and label pairs, empty for text kinds).
+- `FilterValue`: `key`, `label`, and whichever of `minimum`, `maximum`, `value` apply, plus `display` (the text shown to the owner, for example `max 300` or `Asus`).
+- `ScanTarget` gains `query` (search words or empty) and `filters` (list of `FilterValue`).
+
+### Protocol changes
+
+```python
+def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget: ...
+async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]: ...
+def with_filters(self, *, target: ScanTarget, filters: list[FilterValue]) -> ScanTarget: ...
+```
+
+`describe_filters` returns an empty list when the target cannot be filtered.
+
+### ss.lv targets
+
+| Input | Scan |
+|-------|------|
+| `url` only | Category list, filters offered |
+| `url` and `search` | Search inside that category, `.../search-result/sell/?q=`, no filters |
+| `search` only | Site-wide search, `/lv/search-result/sell/?q=`, no filters |
+
+- Search results are not filtered by ss.lv, so no filter message is shown for them.
+- Site-wide search mixes categories. Each product's `category_path` comes from its detail URL (`/msg/lv/{category path}/{slug}.html`).
+- A search page past the last one is an empty 200, not a redirect; treat it as the end of the results. Searches stop at 50 pages on ss.lv's side, above the 20-page cap.
+- Search matches whole tokens and ignores quotes (see "Search" in `sslv_site.md`); the query is passed through as typed.
+
+### Reading the form
+
+`describe_filters` fetches the category page (one cookieless request) and parses `#filter_tbl` only. Named fields become `FilterField`s by the shapes in `sslv_site.md`. The `sid` select and every unnamed select (mode, region, section) are ignored.
+
+### Filtered scan
+
+`SslvClient` gains a session: a context manager that owns one cookie jar, shares the same gate and retries, and is closed when the scan's listing ends. The session's cookies are kept apart from the shared HTTP client and sent explicitly on the session's own requests: `fetch` clears the shared client's cookies after every request, and detail fetches and other workers run in between a session's pages. Inside it:
+
+1. GET `.../filter/`, expect a redirect (this starts the session; a POST without it stores nothing).
+2. POST every form field, empty for unused ones, expect a redirect to `.../filter/`.
+3. GET `.../filter/`, expect 200.
+4. Compare the values echoed in the form with what was sent. Any difference fails the scan with an error.
+5. Later pages: `.../filter/pageN.html` in the same session.
+
+Detail pages are still fetched cookieless through `fetch`.
+
+A redirect in step 3 means the filter was not stored: fail the scan, do not fall back to unfiltered.
+
+### Discord flow
+
+After `/scrape url:...` the bot defers and asks an `app` service for the filter fields (the service calls `describe_filters`). If that fails, the reply is a short error and nothing starts. Otherwise it shows an ephemeral message:
+
+```
+Filters for electronics/computers/completing-pc/video (sell), 1 page
+  Cena: max 300
+  Stāv.: lietota
+[Add filter ▾]   [Clear]  [Start]  [Cancel]
+```
+
+Picking a field in "Add filter":
+
+| Field kind | Input |
+|------------|-------|
+| `range_text` | Popup with two inputs, min and max; either may be empty; must be numbers |
+| `text` | Popup with one input |
+| `choice`, up to 25 options | A dropdown replaces the message until one is chosen |
+| `choice`, more than 25 options (flats street has 115) | Popup with one input; matched against option labels ignoring case and diacritics; exactly one match is accepted, otherwise the reply lists up to 10 close options |
+| `range_choice` (flats rooms) | Two dropdowns, min and max |
+
+- Dropdown inputs have a "Back" button that returns to the filter message unchanged. A dropdown choice applies as soon as it is picked; the two range dropdowns apply on a "Set" button.
+- The matching of typed text against a long option list is done by the `app` service, not in the view.
+- ss.lv forms seen so far have well under 25 fields. If one has more, "Add filter" offers the first 25 and a warning is logged.
+- Setting a field again replaces its value. "Clear" removes all.
+- "Start" with no filters runs the plain chunk 1 scan.
+- The message stops working after 15 minutes without use; the owner runs the command again.
+- The filter message is one reusable component: chunk 4 uses it for `/overwatch add` with a different final button.
+- The result message's summary line lists the applied filters or the search words.
+
+## Tests
+
+- Form parser on the saved video card and flats list pages (text range, select range, small select, 115-option select).
+- Filter session with `httpx.MockTransport`: happy path, POST without `sid`, echo mismatch, redirect on the filtered GET, jar gone after the scan.
+- Target resolution for the three input shapes.
+- Service: long-choice matching (case, diacritics, no match, several matches).
+- Discord: the view's state changes per field kind, and the failed-form reply.
+
+## Owner's check
+
+1. `/scrape url:<video cards>`: the filter message appears with Cena, Marka, Modelis, Apjoms, Slots, Stāv.
+2. Add `Cena max 300` and `Stāv. lietota`, press Start. Every CSV row has price at or under 300 and condition `lietota`.
+3. `/scrape url:<flats riga centre>`, add a street by typing part of its name.
+4. `/scrape search:rtx 3060`: no filter message, CSV has rows from mixed categories.
+5. `/scrape url:<video cards> search:3060`: CSV rows are video cards only.
+
+## Left to the builder
+
+Class layout of the Discord view, wording, how the session object is exposed on the client Protocol.

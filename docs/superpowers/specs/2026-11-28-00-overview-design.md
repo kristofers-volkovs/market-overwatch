@@ -1,0 +1,66 @@
+# Market Overwatch: build overview
+
+Agreed with the owner on 2026-11-28. This file holds the chunk order and the decisions that span chunks. Each chunk has its own short design doc, written and approved just before that chunk is built.
+
+## Intent
+
+Track the local secondhand market over time. Scrape ss.lv listings on request and on a schedule, keep price history in PostgreSQL, hand the data back as CSV through Discord. Single user. More stores will be added later, so nothing specific to ss.lv may leave its scraper package.
+
+## Chunks
+
+Every chunk ends with something the owner can do in Discord to see that it works.
+
+| # | Chunk | Owner's check |
+|---|-------|---------------|
+| 1 | Scrape to CSV: scraper Protocol, ss.lv list and detail parsers, retries, `/scrape url pages` | `/scrape` a category, open the CSV |
+| 2 | Filters and search: read the filter form, one-at-a-time filter message, filtered scan, `search` option | `/scrape` with a price maximum, every row is under it |
+| 3 | Typed products: typed classes, ss.lv mapping table, typed CSV columns | Same `/scrape`, CSV has typed columns |
+| 4 | Storage and overwatch: targets, products, snapshots, reads, scans; `/overwatch add`, `/overwatch list` with Scan now, Remove, Download CSV | Add a target, list it, download its CSV, scan again and see only reads written |
+| 5 | Workers and errors: pool of 3, live stats, errors with UUIDs, `/workers running`, `/workers history` | Watch two scans, open history, open an error |
+| 6 | Cron and settings: settings table, `/settings`, shallow and deep scans | Set the shallow interval to 2 minutes, see scans appear |
+| 7 | Logs in DB: log rows with scan id, daily cleaner | Query one scan's logs; lower retention, old rows go |
+
+One chunk is built per session. At the start of a session: read this file and the chunk's doc, compare the doc with the code as it then stands, correct the doc first if an earlier chunk changed something it relies on, then write the implementation plan and build. Implementation plans are written in that session, not ahead of time.
+
+Not built now: alerts, price statistics (average, median). Snapshots keep every price, so both can be added without a schema change.
+
+## Decisions that span chunks
+
+Marked (owner) when the owner decided it, (call) when the assistant chose and the owner has not objected.
+
+### Scraping
+
+- (owner) Filters are applied by ss.lv, not locally, to keep request volume low. A filtered scan uses its own throwaway cookie jar; see "Category Filters" in `agent_docs/sslv_site.md`.
+- (owner) Only ads that are for sale and have a price. Page cap is 20.
+- (owner) Detail pages are fetched only for products not seen before.
+- (owner) A seen product gets a new snapshot when its price or any list-row column changed since the last scan; only then is its detail page fetched again. Edits not visible in the list row go unnoticed.
+- (call) Search targets get no filters. Search result pages have no filter form.
+- (owner) Several workers may run at once, but every request goes through one rate gate.
+- (call) A worker is one scan of one target. At most 3 run at once.
+
+### Data
+
+- (owner) Product details are stored exactly as the source gave them: label and value pairs, values untouched, plus the source's field key (`tdo_N` for ss.lv). This blob is never rewritten.
+- (owner) Real columns: source, source id, url, category path, title, price, currency, timestamps.
+- (owner) Typed product classes live in code only. They are built from the raw pairs on every read. No migration when a class changes. Filtering by typed fields happens in Python.
+- (call) Product type and category are not stored. The database keeps the category path; the type comes from the scraper's mapping table at read time. Storing the type would break the rule above.
+- (owner) No soft delete on snapshots. Soft delete (`created_at`, `is_deleted`, `deleted_at`) only on overwatch targets.
+- (owner) The table that records one scan of one target is `scans`, kind `shallow`, `deep` or `manual`. Reads, errors and logs point at a scan.
+- (call) Title and price sit on the snapshot, since sellers edit both. The product row keeps identity only.
+- (call) The full ad description is not stored. It is free text where sellers type phone numbers and names.
+- (owner) No personal data and no original HTML is stored.
+
+### Discord
+
+- (owner) Filters are entered one at a time: a message lists the chosen filters with an "Add filter" dropdown; a range field opens a min/max popup, a choice field opens a dropdown.
+- (owner) `/workers running` shows only scans that have not finished (running, and waiting in the queue). `/workers history` shows finished scans, 5 per page.
+- (call) Scan results are posted as a normal channel message, not as a reply to the command. A 20-page scan takes about 20 minutes and Discord's reply window is 15.
+- (call) Commands answer only the owner (`DISCORD_OWNER_ID`).
+
+### Cron, logs
+
+- (owner) Shallow scan every 1 h (first page), deep scan every 24 h (all pages up to the cap). When both are due, only the deep scan runs. Intervals are rows in the settings table, editable from Discord.
+- (call) Due times come from the last finished scan in the database, so a restart neither skips nor repeats a scan.
+- (call) `/overwatch add` starts a deep scan of the new target at once.
+- (owner) Application logs are saved in the database and deleted after 3 months by a daily cleaner.
+- (call) Only INFO and above is saved. Scans, errors, products, snapshots and reads are never cleaned.
