@@ -27,3 +27,6 @@ htmlcov/
 # Agent tooling (the committed .claude/settings.json must stay tracked)
 .superpowers/
 .claude/settings.local.json
+
+# Implementation plans: working documents, not kept in history
+docs/superpowers/plans/
