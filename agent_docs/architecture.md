@@ -12,9 +12,9 @@ All under `src/`.
 | `db` | PostgreSQL: engine + session factory, migrations, ORM models (`db/models/`), repositories (`db/repositories/`) |
 | `products` | Source-neutral Pydantic models every scraper produces: `ListingRow`, `RawField`, `ScrapedProduct`. Imports nothing from `src` |
 | `scrapers` | One subpackage per source site, plus what they share: `ScraperProtocol`, `ScanTarget`, `ListingPage` (`scrapers/protocols.py`), `ScraperError` |
-| `scrapers/sslv` | ss.lv boundary: `SslvClient` (rate-gated, cookieless, retrying fetch), pure parsers (`list_parser`, `detail_parser`, `prices`), URL rules (`urls`), `SslvScraper` implementing `ScraperProtocol` |
-| `app` | Use cases. Only layer coordinating others. Owns sessions and commits. `StatusService`; `ScrapeService` (one background scrape at a time, CSV via `csv_export`, result handed to a `ScrapeNotifierProtocol`). Returns Pydantic DTOs (`app/dto.py`) |
-| `discord_bot` | Discord surface: `build_bot`, cogs in `discord_bot/cogs/` (`/ping`, `/scrape`), `ChannelNotifier` posting scrape results, owner check (`owner.py`). Calls injected services, formats DTOs |
+| `scrapers/sslv` | ss.lv boundary: `SslvClient` (rate-gated, cookieless, retrying fetch), pure parsers (`list_parser`, `detail_parser`, `prices`), URL rules (`urls`: a pasted list URL resolves to its category's `sell/` list; robots-disallowed and malformed shapes are refused, see `sslv_site.md` "robots.txt"), `SslvScraper` implementing `ScraperProtocol` |
+| `app` | Use cases. Only layer coordinating others. Owns sessions and commits. `StatusService`; `ScrapeService` (one background scrape at a time, each ad fetched once per scrape with a repeat counted under the skip reason `duplicate`, CSV via `csv_export`, result handed to a `ScrapeNotifierProtocol`). Returns Pydantic DTOs (`app/dto.py`) |
+| `discord_bot` | Discord surface: `build_bot`, cogs in `discord_bot/cogs/` (`/ping`, `/scrape`), `ChannelNotifier` posting scrape results, owner check (`owner.py`), message helpers (`formatting.py`). Calls injected services, formats DTOs |
 
 Never rename `discord_bot` to `discord` — shadows the library.
 
@@ -32,7 +32,7 @@ configs      ->  (nothing inside src)
 
 - `db` and `scrapers` never import each other.
 - `discord_bot` never imports `db` or `scrapers`.
-- `products` sits below `db` and `scrapers`; it may import only `configs`.
+- `products` sits below `db` and `scrapers`; it imports nothing from `src`.
 - Only `composition` and `__main__` import from every package.
 - Enforced by import-linter contracts (`layers` + `forbidden`) in `pyproject.toml` (`[tool.importlinter]`), run by `make check` and `make lint`. Never weaken the contract to make an import pass; move the code.
 - Each package exports public names from `__init__.py` with `__all__`. Import from the package (`from src.scrapers.sslv import SslvClient`), not inner modules. Exception: `protocols` modules imported by full path (`from src.scrapers.protocols import ScraperProtocol`).
@@ -73,8 +73,8 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 ## Schema-First Boundaries
 
-- **ss.lv → `scrapers/sslv`:** parsers return Pydantic models (`ListingRow`, `RawField`, parser-local `ParsedListing`, `ParsedDetail`); raw HTML never leaves `scrapers/sslv`.
-- **`scrapers` → `app`:** `products` models (`ListingRow`, `ScrapedProduct`) inside `ScanTarget` / `ListingPage`, or primitives. Errors cross as `ScraperError` (`SslvError` is a subclass); `app` catches `ScraperError`, never `SslvError`. Conversion to ORM objects (when added) happens in `app` (only layer seeing both `scrapers` and `db`).
+- **ss.lv → `scrapers/sslv`:** raw HTML never leaves `scrapers/sslv`; parser-local models `ParsedListing` and `ParsedDetail` stay inside it.
+- **`scrapers` → `app`:** `ListingPage` (with `ListingRow`s), `ScanTarget`, `ScrapedProduct`; parsers return Pydantic models or primitives (`parse_price` returns a `NamedTuple`, `parse_total_pages` an `int`). Errors cross as `ScraperError` (`SslvError` is a subclass); `app` catches `ScraperError`, never `SslvError`. Conversion to ORM objects (when added) happens in `app` (only layer seeing both `scrapers` and `db`).
 - **Repository boundary:** ORM objects + `AsyncSession` → PostgreSQL rows; session opened per operation by service.
 - **`app` → `discord_bot`:** Pydantic DTOs from `app/dto.py` (`StatusReport`, `ScrapeStarted`, `ScanStats`, `CsvFile`). Errors cross as `src.app.exceptions` (`InvalidScrapeUrlError`, `ScrapeAlreadyRunningError`). ORM objects, sessions and `products` models never leave `app`.
 - Primitive values (ad IDs, URLs, counts) may cross any boundary. Cogs pass primitives or request DTOs into service methods.
@@ -89,8 +89,10 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 - Cog command = call service, format DTO, reply. No logic, sessions, ORM, or HTTP in cogs.
 - Every command except `/ping` is owner-only: first line is `refuse_unless_owner` (`discord_bot/owner.py`) against `DISCORD_OWNER_ID`, which replies ephemerally to anyone else.
+- `/scrape` checks, in order: owner; then the bot's permissions in the channel (`interaction.app_permissions`): Send Messages (Send Messages in Threads when the channel is a thread) and Attach Files. If any is missing it replies ephemerally `I cannot post the CSV here: missing permission {names}.` and starts nothing; the interaction reply itself needs no permission, the later channel post does. Only then the service.
 - Commands that can fail handle errors at cog edge: known `src.app.exceptions` get their own short message; any other `Exception` → `handle_error` and a generic one. Replies ephemeral. Never send tracebacks or internals to Discord. `/ping` needs none — `StatusService.get_status` never raises.
-- Background results are channel messages, not interaction replies: `/scrape` replies at once with `ScrapeStarted`; `ChannelNotifier` later posts the summary (and the CSV attachment, if any rows) in the channel the command came from, or a failure line.
+- Background results are channel messages, not interaction replies: `/scrape` replies at once with `ScrapeStarted`; `ChannelNotifier` later posts the summary (and the CSV attachment, if any products) in the channel the command came from, or a failure line.
+- Messages naming a URL (the started reply, channel posts) are sent with `suppress_embeds=True`; a target URL is cut to `MAX_TARGET_URL_LENGTH` by `shorten` (`discord_bot/formatting.py`) so the message stays under 2000 characters.
 - Slash commands sync to `DISCORD_GUILD_ID` when set (instant), globally otherwise.
 
 ## Change-Placement Guide
@@ -99,7 +101,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 |--------|--------------|
 | New ss.lv page type / parser | Pure function module in `scrapers/sslv/` returning `products` models or a parser-local Pydantic model; saved page in `tests/scrapers/sslv/fixtures/`. Read `sslv_site.md` first |
 | New ss.lv fetch behaviour | `SslvClient` in `scrapers/sslv/client.py`; update `SslvClientProtocol`. What the scraper fetches and in what order: `SslvScraper` in `scrapers/sslv/scraper.py` |
-| New store / source site | Subpackage `scrapers/<store>/` with a class implementing `ScraperProtocol` and its errors subclassing `ScraperError`; produces `products` models; wired in `build_app` |
+| New store / source site | Subpackage `scrapers/<store>/` with a class implementing `ScraperProtocol` and its errors subclassing `ScraperError`; produces `products` models; wired in `build_app`. `ScrapeService` takes exactly one scraper; choosing a scraper per URL does not exist (see Not Decided) |
 | New shared product field | `products/models.py`; every scraper fills it |
 | New ORM model + migration | New module in `db/models/`, import it in `db/models/__init__.py`, then `make migrations title="..."`; review generated file |
 | New repository | Module in `db/repositories/`, extend `BaseRepository[T]` (add `base.py` with first repository), Protocol in `db/repositories/protocols.py` |
@@ -113,4 +115,4 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 ## Not Decided
 
-Ask the owner before adding any of: database schema / domain models, scheduler, crawl cadence and depth, alert rules, raw HTML retention.
+Ask the owner before adding any of: database schema / domain models, scheduler, crawl cadence and depth, alert rules, raw HTML retention, multi-store routing (choosing a scraper per URL).

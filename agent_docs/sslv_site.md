@@ -14,7 +14,7 @@ How www.ss.lv behaves, as observed. Each section carries its verification date. 
 - Search with the project's own User-Agent returned the same ad IDs in the same order as with a browser User-Agent (verified 2026-11-28).
 - No 429 or 503 observed in about 130 requests spaced 2–3 seconds apart. The rate the site tolerates is unknown and must stay unknown: never probe it.
 - Pages are server-rendered UTF-8 HTML. All content in initial HTML; no XHR/JSON data endpoints. Plain HTTP client suffices.
-- Sizes: list page ~53 KB raw / ~12 KB gzip; video card detail page ~17 KB as saved, description and contacts stripped (2026-11-29). Request gzip.
+- Sizes: list page ~53 KB raw / ~12 KB gzip; detail page ~39 KB. Request gzip.
 
 ## URL Anatomy (verified 2026-09-30)
 
@@ -88,7 +88,7 @@ Same markup on category lists and search results, across categories (checked: fl
 | Header row | `tr#head_line` — column names; map cells to header names |
 | Ad row | `tr` with id matching `^tr_\d+$`. `tr[id^=tr_]` alone also matches banner rows (`tr_bnr_712`; one per saved video and flats list page, 2026-11-29) — skip them, counted as `not_an_ad` |
 | Ad ID | Digits in row id `tr_<ID>`. Also in title link id `dm_<ID>` and checkbox `name="mid[]"` value prefix. Not in detail URL |
-| Title link | `a.am` (id `dm_<ID>`), href = detail URL. Text may hold inner newlines; join text nodes with a space |
+| Title link | `a.am` (id `dm_<ID>`), href = detail URL. Text may hold inner newlines; the list parser collapses every whitespace run to one space |
 | Data cells | `td.msga2-o`; cars mileage uses `td.msga2-r` |
 | Thumbnail | `a#im<ID>`, image from `i.ss.lv` |
 | Search match highlight | `<span class="y">` in text cell |
@@ -208,6 +208,8 @@ Applying a filter needs a cookie jar and three steps:
 ## robots.txt (verified 2026-09-30 and 2026-10-03)
 
 Re-read `https://www.ss.lv/robots.txt` before adding a new URL shape.
+
+`resolve_target` (`scrapers/sslv/urls.py`) refuses a pasted URL with any path segment from the disallowed patterns below (`new-step-N` / `new_step_N` matched for any number), and one with a list modifier (action, period, `filter/`, `pageN.html`) left inside the category path once the trailing modifiers are removed.
 
 Allowed: `/ru/` (apart from the subpaths below), category paths, `/lv/search/`, `/lv/search-result/` (with category, `sell/` and `pageN.html`), `/msg/lv/...`, `/rss/`, `/filter/` (with `sell/` and `pageN.html`).
 
