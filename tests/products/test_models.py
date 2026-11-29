@@ -1,9 +1,10 @@
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
 
-from src.products import ListingRow, RawField
+from src.products import ListingRow, RawField, ScrapedProduct
 
 
 def test_raw_field_trims_surrounding_whitespace() -> None:
@@ -32,3 +33,18 @@ def test_models_are_frozen() -> None:
 
     with pytest.raises(ValidationError):
         row.title = "Something else"  # type: ignore[misc]  # assignment must be rejected at runtime
+
+
+def test_scraped_product_rejects_naive_scraped_at() -> None:
+    with pytest.raises(ValidationError, match="timezone"):
+        ScrapedProduct(
+            source="sslv",
+            source_id="abcde",
+            url="https://www.ss.lv/msg/lv/electronics/abcde.html",
+            category_path="electronics",
+            title="Asus RTX 4070",
+            price=Decimal("450.00"),
+            currency="EUR",
+            raw_fields=(),
+            scraped_at=datetime(2026, 11, 29, 12, 0),
+        )

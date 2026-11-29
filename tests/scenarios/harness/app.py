@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from src.app import SCRAPE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
@@ -31,8 +32,6 @@ DROP_SCENARIO_DATABASE = (
     f'DROP DATABASE IF EXISTS "{SCENARIO_DATABASE_NAME}" WITH (FORCE)'
 )
 CREATE_SCENARIO_DATABASE = f'CREATE DATABASE "{SCENARIO_DATABASE_NAME}"'
-# The name ScrapeService gives its background task.
-SCRAPE_TASK_NAME = "scrape"
 SCRAPE_END_TIMEOUT_SECONDS = 5.0
 
 

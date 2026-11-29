@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.app import (
+    SCRAPE_TASK_NAME,
+    SKIP_DUPLICATE,
     CsvFile,
     InvalidScrapeUrlError,
     ScanStats,
@@ -165,6 +167,38 @@ class TestStartScrape:
         assert stats.skipped_rows == {"no_price": 3, "not_an_ad": 1}
         assert stats.rows_seen == 2 + 4
         assert stats.products_fetched == 2
+
+    async def test_row_repeated_on_a_later_page_is_skipped_as_duplicate(
+        self,
+        scrape_service: ScrapeService,
+        scraper_mock: MagicMock,
+        notifier_mock: AsyncMock,
+        serve_pages: ServePages,
+        wait_for_notification: WaitForNotification,
+    ) -> None:
+        # A new ad pushed "b" from page 1 onto page 2 during the scrape.
+        serve_pages(
+            pages=[
+                make_page(page_number=1, source_ids=["a", "b"]),
+                make_page(page_number=2, source_ids=["b", "c"]),
+            ]
+        )
+
+        await scrape_service.start_scrape(url=URL, pages=2, channel_id=CHANNEL_ID)
+        await wait_for_notification()
+
+        stats, csv_file = finished_call(notifier_mock)
+        fetched_ids = [
+            call.kwargs["row"].source_id
+            for call in scraper_mock.fetch_product.await_args_list
+        ]
+        assert fetched_ids == ["a", "b", "c"]
+        assert stats.skipped_rows == {SKIP_DUPLICATE: 1}
+        assert SKIP_DUPLICATE == "duplicate"
+        assert stats.rows_seen == 4
+        assert stats.products_fetched == 3
+        assert csv_file is not None
+        assert csv_source_ids(csv_file) == ["a", "b", "c"]
 
     async def test_failed_detail_page_is_counted_and_scrape_continues(
         self,
@@ -336,21 +370,24 @@ class TestStartScrape:
         scraper_mock: MagicMock,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
-        notification_received: asyncio.Event,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
         scraper_mock.fetch_product.side_effect = RuntimeError("bug")
-
-        async def failing_failure_notice(**_: object) -> None:
-            notification_received.set()
-            raise RuntimeError("discord down")
-
-        notifier_mock.scrape_failed.side_effect = failing_failure_notice
+        notifier_mock.scrape_failed.side_effect = RuntimeError("discord down")
 
         await scrape_service.start_scrape(url=URL, pages=1, channel_id=CHANNEL_ID)
-        await asyncio.wait_for(notification_received.wait(), timeout=1)
-        await asyncio.sleep(0)
+        [scrape_task] = [
+            task for task in asyncio.all_tasks() if task.get_name() == SCRAPE_TASK_NAME
+        ]
+        # Raises here if the notifier's error escaped the task.
+        await asyncio.wait_for(scrape_task, timeout=1)
 
+        notifier_mock.scrape_failed.assert_awaited_once_with(channel_id=CHANNEL_ID)
+        assert any(
+            record.levelno == logging.ERROR and "discord down" in record.getMessage()
+            for record in caplog.records
+        )
         await scrape_service.start_scrape(url=URL, pages=1, channel_id=CHANNEL_ID)
 
     async def test_close_cancels_running_scrape(

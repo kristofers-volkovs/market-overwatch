@@ -18,6 +18,9 @@ from src.scrapers.protocols import ScanTarget, ScraperProtocol
 logger = logging.getLogger(__name__)
 
 MAX_PAGES = 20
+SCRAPE_TASK_NAME = "scrape"
+# A row already seen in this scrape: newer ads pushed it onto a later page.
+SKIP_DUPLICATE = "duplicate"
 # One list page plus up to 30 product pages.
 ESTIMATED_REQUESTS_PER_PAGE = 31
 
@@ -56,7 +59,7 @@ class ScrapeService:
         page_limit = min(pages, MAX_PAGES)
         self.__task = asyncio.create_task(
             self.__run(target=target, page_limit=page_limit, channel_id=channel_id),
-            name="scrape",
+            name=SCRAPE_TASK_NAME,
         )
         return ScrapeStarted(
             target_url=target.display_url,
@@ -99,6 +102,7 @@ class ScrapeService:
         products: list[ScrapedProduct] = []
         errors: list[str] = []
         skipped_rows: dict[str, int] = {}
+        seen_source_ids: set[str] = set()
         pages_read = 0
         rows_seen = 0
         partial = False
@@ -111,6 +115,12 @@ class ScrapeService:
                 for reason, skipped_count in page.skipped_rows.items():
                     skipped_rows[reason] = skipped_rows.get(reason, 0) + skipped_count
                 for row in page.rows:
+                    if row.source_id in seen_source_ids:
+                        skipped_rows[SKIP_DUPLICATE] = (
+                            skipped_rows.get(SKIP_DUPLICATE, 0) + 1
+                        )
+                        continue
+                    seen_source_ids.add(row.source_id)
                     try:
                         product = await self.__scraper.fetch_product(
                             row=row, scraped_at=self.__now()
