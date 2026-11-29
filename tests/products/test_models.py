@@ -1,0 +1,34 @@
+from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
+
+from src.products import ListingRow, RawField
+
+
+def test_raw_field_trims_surrounding_whitespace() -> None:
+    field = RawField(key="tdo_127", label="  Marka: ", value="\n Asus  RTX \t")
+
+    assert field.label == "Marka:"
+    assert field.value == "Asus  RTX"
+
+
+def test_raw_field_allows_empty_key() -> None:
+    field = RawField(key="", label="Vieta:", value="Rīga")
+
+    assert field.key == ""
+
+
+def test_models_are_frozen() -> None:
+    row = ListingRow(
+        source="sslv",
+        source_id="abcde",
+        url="https://www.ss.lv/msg/lv/electronics/abcde.html",
+        title="Asus RTX 4070",
+        price=Decimal("450.00"),
+        currency="EUR",
+        row_fields=(),
+    )
+
+    with pytest.raises(ValidationError):
+        row.title = "Something else"  # type: ignore[misc]  # assignment must be rejected at runtime

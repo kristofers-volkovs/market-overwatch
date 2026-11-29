@@ -1,0 +1,46 @@
+"""Provider-owned Protocol every scraper implements, and the models it exchanges."""
+
+from collections.abc import AsyncIterator
+from datetime import datetime
+from typing import Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from src.products import ListingRow, ScrapedProduct
+
+
+class ScanTarget(BaseModel):
+    """A resolved category to scan."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source: str
+    category_path: str
+    display_url: str
+    # Read only by the scraper that made it.
+    payload: dict[str, str]
+
+
+class ListingPage(BaseModel):
+    """One fetched listing page; skipped_rows maps reason to count."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page_number: int
+    total_pages: int
+    rows: tuple[ListingRow, ...]
+    skipped_rows: dict[str, int]
+
+
+class ScraperProtocol(Protocol):
+    source: str
+
+    def resolve_target(self, *, url: str) -> ScanTarget: ...
+
+    def list_pages(
+        self, *, target: ScanTarget, max_pages: int
+    ) -> AsyncIterator[ListingPage]: ...
+
+    async def fetch_product(
+        self, *, row: ListingRow, scraped_at: datetime
+    ) -> ScrapedProduct: ...

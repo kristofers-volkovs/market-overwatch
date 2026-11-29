@@ -84,6 +84,7 @@ layers = [
     "discord_bot",
     "app",
     "db | scrapers",
+    "products",
     "configs",
 ]
 exhaustive = true
