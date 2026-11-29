@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 SSLV_SCHEME = "https"
 SSLV_HOST = "www.ss.lv"
 HTML_MEDIA_TYPE = "text/html"
+RETRY_WAITS_SECONDS: tuple[float, ...] = (5.0, 15.0, 45.0)
 
 
 class SslvClient:
@@ -36,8 +37,29 @@ class SslvClient:
         self.__last_request_ended_at: float | None = None
 
     async def fetch(self, *, url: str) -> str:
-        """GET an ss.lv page and return its HTML text, or raise SslvError."""
+        """GET an ss.lv page and return its HTML text, or raise SslvError.
+
+        Retryable failures are retried after each wait in RETRY_WAITS_SECONDS.
+        """
         self.__require_sslv_url(url=url)
+        for attempt, retry_wait_seconds in enumerate(RETRY_WAITS_SECONDS, start=1):
+            try:
+                return await self.__fetch_once(url=url)
+            except SslvError as exc:
+                if not exc.retryable:
+                    raise
+                logger.warning(
+                    "GET %s failed on attempt %d (%s), retrying in %.0f s",
+                    url,
+                    attempt,
+                    exc,
+                    retry_wait_seconds,
+                )
+            # Outside the lock, so other fetches are not blocked by this wait.
+            await self.__sleep(retry_wait_seconds)
+        return await self.__fetch_once(url=url)
+
+    async def __fetch_once(self, *, url: str) -> str:
         async with self.__lock:
             await self.__wait_for_turn()
             try:
