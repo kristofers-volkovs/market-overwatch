@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from aiohttp import web
+from aiohttp import BodyPartReader, web
 
 from tests.scenarios.harness.errors import ScenarioHarnessError
 from tests.scenarios.harness.ids import APPLICATION_ID, USER_ID
@@ -17,6 +17,10 @@ from tests.scenarios.harness.ids import APPLICATION_ID, USER_ID
 API_PREFIX = "/api/v10"
 FIRST_GENERATED_SNOWFLAKE = 910000000000000001
 JSON_CONTENT_TYPE = "application/json"
+MULTIPART_CONTENT_TYPE = "multipart/form-data"
+PAYLOAD_JSON_PART = "payload_json"
+DEFAULT_MESSAGE_TYPE = 0
+MESSAGE_TIMESTAMP = "2026-01-01T00:00:00+00:00"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -25,6 +29,14 @@ class RecordedRequest:
     path: str
     query: Mapping[str, str]
     body: Any
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ChannelMessage:
+    """A message the bot posted in a channel, with its attachments' bytes."""
+
+    content: str
+    files: dict[str, bytes]
 
 
 def discord_json(payload: Any, *, status: int = 200) -> web.Response:
@@ -59,6 +71,10 @@ class FakeDiscordServer:
             asyncio.Event
         )
         self.__snowflakes = itertools.count(FIRST_GENERATED_SNOWFLAKE)
+        self.__channel_messages: defaultdict[int, list[ChannelMessage]] = defaultdict(
+            list
+        )
+        self.__message_posted = asyncio.Condition()
 
     async def start(self) -> None:
         application = web.Application()
@@ -73,6 +89,9 @@ class FakeDiscordServer:
         application.router.add_post(
             f"{API_PREFIX}/interactions/{{interaction_id}}/{{token}}/callback",
             self.__interaction_callback,
+        )
+        application.router.add_post(
+            f"{API_PREFIX}/channels/{{channel_id}}/messages", self.__create_message
         )
         application.router.add_route("*", "/{path:.*}", self.__unknown_route)
 
@@ -109,6 +128,15 @@ class FakeDiscordServer:
         """Wait, without a timeout, until the interaction's callback is recorded."""
         await self.__callback_events[interaction_id].wait()
         return self.__callbacks[interaction_id]
+
+    async def wait_for_channel_message(
+        self, *, channel_id: int, index: int
+    ) -> ChannelMessage:
+        """Wait, without a timeout, until the channel has message number `index` (0-based)."""
+        messages = self.__channel_messages[channel_id]
+        async with self.__message_posted:
+            await self.__message_posted.wait_for(lambda: len(messages) > index)
+        return messages[index]
 
     async def __record(self, request: web.Request) -> RecordedRequest:
         raw_body = await request.text()
@@ -173,6 +201,70 @@ class FakeDiscordServer:
         # Minimum discord.py accepts for ?with_response=1; no "resource" means no message object.
         return discord_json({"interaction": {"id": str(interaction_id)}})
 
+    async def __create_message(self, request: web.Request) -> web.Response:
+        channel_id = int(request.match_info["channel_id"])
+        if request.content_type == MULTIPART_CONTENT_TYPE:
+            payload, files, unexpected_parts = await read_multipart_message(
+                request=request
+            )
+        else:
+            payload, files, unexpected_parts = await request.json(), {}, []
+        recorded = RecordedRequest(
+            method=request.method,
+            path=request.path,
+            query=dict(request.query),
+            body=payload,
+        )
+        self.__requests.append(recorded)
+        if unexpected_parts:
+            # Fails the scenario at teardown; 400, not 5xx, which discord.py retries.
+            self.__unknown_requests.append(recorded)
+            return discord_json(
+                {
+                    "message": f"scenario fake: unexpected parts {unexpected_parts}",
+                    "code": 0,
+                },
+                status=400,
+            )
+        content: str = payload.get("content") or ""
+        message_id = next(self.__snowflakes)
+        async with self.__message_posted:
+            self.__channel_messages[channel_id].append(
+                ChannelMessage(content=content, files=files)
+            )
+            self.__message_posted.notify_all()
+        # The keys discord.py 2.7.1 reads when it builds the returned Message.
+        return discord_json(
+            {
+                "id": str(message_id),
+                "channel_id": str(channel_id),
+                "type": DEFAULT_MESSAGE_TYPE,
+                "content": content,
+                "author": fake_user(user_id=APPLICATION_ID, username="scenario-bot")
+                | {"bot": True},
+                "attachments": [
+                    {
+                        "id": str(next(self.__snowflakes)),
+                        "filename": filename,
+                        "size": len(file_bytes),
+                        "url": f"{self.base_url}/attachments/{filename}",
+                        "proxy_url": f"{self.base_url}/attachments/{filename}",
+                    }
+                    for filename, file_bytes in files.items()
+                ],
+                "embeds": [],
+                "mentions": [],
+                "mention_roles": [],
+                "mention_everyone": False,
+                "pinned": False,
+                "tts": False,
+                "timestamp": MESSAGE_TIMESTAMP,
+                "edited_timestamp": None,
+                "flags": 0,
+                "components": [],
+            }
+        )
+
     async def __unknown_route(self, request: web.Request) -> web.Response:
         recorded = await self.__record(request)
         self.__unknown_requests.append(recorded)
@@ -180,3 +272,26 @@ class FakeDiscordServer:
         return discord_json(
             {"message": "scenario fake: unknown route", "code": 0}, status=404
         )
+
+
+async def read_multipart_message(
+    *, request: web.Request
+) -> tuple[dict[str, Any], dict[str, bytes], list[str | None]]:
+    """discord.py's file upload: a `payload_json` part, then `files[N]` parts.
+
+    Returns the payload, the files by name and the names of any other parts.
+    """
+    payload: dict[str, Any] = {}
+    files: dict[str, bytes] = {}
+    unexpected_parts: list[str | None] = []
+    reader = await request.multipart()
+    async for part in reader:
+        if not isinstance(part, BodyPartReader):
+            unexpected_parts.append("<nested multipart>")
+        elif part.name == PAYLOAD_JSON_PART:
+            payload = json.loads(await part.text())
+        elif part.filename is not None:
+            files[part.filename] = bytes(await part.read())
+        else:
+            unexpected_parts.append(part.name)
+    return payload, files, unexpected_parts

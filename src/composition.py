@@ -33,9 +33,15 @@ class App:
     sslv_client: SslvClientProtocol
 
 
-def build_http_client(*, settings: Settings) -> httpx.AsyncClient:
-    """The ss.lv HTTP client. Owned (and closed) by build_app."""
+def build_http_client(
+    *, settings: Settings, transport: httpx.AsyncBaseTransport | None = None
+) -> httpx.AsyncClient:
+    """The ss.lv HTTP client. Owned (and closed) by build_app.
+
+    `transport` replaces the network, so scenarios can stand in for ss.lv.
+    """
     return httpx.AsyncClient(
+        transport=transport,
         headers={
             "User-Agent": settings.SSLV_USER_AGENT,
             "Accept": "text/html",
@@ -47,7 +53,9 @@ def build_http_client(*, settings: Settings) -> httpx.AsyncClient:
 
 
 @asynccontextmanager
-async def build_app(*, settings: Settings) -> AsyncGenerator[App]:
+async def build_app(
+    *, settings: Settings, sslv_transport: httpx.AsyncBaseTransport | None = None
+) -> AsyncGenerator[App]:
     """Wire the whole application; close the HTTP client and dispose the engine on exit."""
     with error_context("building database engine"):
         engine = build_engine(settings=settings)
@@ -59,7 +67,7 @@ async def build_app(*, settings: Settings) -> AsyncGenerator[App]:
         with error_context("building session factory"):
             session_factory = build_session_factory(engine=engine)
         with error_context("building ss.lv HTTP client"):
-            http_client = build_http_client(settings=settings)
+            http_client = build_http_client(settings=settings, transport=sslv_transport)
         async with http_client:
             with error_context("building ss.lv client"):
                 sslv_client = SslvClient(

@@ -1,5 +1,6 @@
 """Boot the real application against the fake Discord server and its own database."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from src.discord_bot import OverwatchBot
 from tests.scenarios.harness.driver import DiscordDriver
 from tests.scenarios.harness.errors import ScenarioHarnessError
 from tests.scenarios.harness.fake_discord import FakeDiscordServer
+from tests.scenarios.harness.fake_sslv import FakeSslvSite
 from tests.scenarios.harness.ids import SCENARIO_DATABASE_NAME
 
 MAINTENANCE_DATABASE_NAME = "postgres"
@@ -29,15 +31,39 @@ DROP_SCENARIO_DATABASE = (
     f'DROP DATABASE IF EXISTS "{SCENARIO_DATABASE_NAME}" WITH (FORCE)'
 )
 CREATE_SCENARIO_DATABASE = f'CREATE DATABASE "{SCENARIO_DATABASE_NAME}"'
+# The name ScrapeService gives its background task.
+SCRAPE_TASK_NAME = "scrape"
+SCRAPE_END_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ScenarioApp:
     bot: OverwatchBot
     server: FakeDiscordServer
+    sslv: FakeSslvSite
     settings: Settings
     session_factory: async_sessionmaker[AsyncSession]
     discord: DiscordDriver
+
+    async def wait_for_scrape_to_end(self) -> None:
+        """Wait until the background scrape task has returned.
+
+        The fake records the CSV message before the bot has read Discord's answer,
+        so the scrape still runs for a few loop turns after the message arrives.
+        A person never types the next /scrape that fast; a scenario would.
+        """
+        scrape_tasks = [
+            task for task in asyncio.all_tasks() if task.get_name() == SCRAPE_TASK_NAME
+        ]
+        if not scrape_tasks:
+            return
+        _, still_running = await asyncio.wait(
+            scrape_tasks, timeout=SCRAPE_END_TIMEOUT_SECONDS
+        )
+        if still_running:
+            raise ScenarioHarnessError(
+                f"the scrape did not end within {SCRAPE_END_TIMEOUT_SECONDS} seconds"
+            )
 
 
 @asynccontextmanager
@@ -90,7 +116,7 @@ async def scenario_database_exists(*, settings: Settings) -> bool:
 
 @asynccontextmanager
 async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
-    """Fresh database, fake Discord, real `build_app()` logged in; no gateway."""
+    """Fresh database, fake Discord and ss.lv, real `build_app()` logged in; no gateway."""
     if settings.POSTGRES_DB != SCENARIO_DATABASE_NAME:
         raise ScenarioHarnessError(
             f"scenario settings must use database {SCENARIO_DATABASE_NAME!r}, "
@@ -121,7 +147,10 @@ async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
 
         teardown.callback(restore_discord_route)
 
-        application = await teardown.enter_async_context(build_app(settings=settings))
+        sslv = FakeSslvSite()
+        application = await teardown.enter_async_context(
+            build_app(settings=settings, sslv_transport=sslv.transport)
+        )
         bot = await teardown.enter_async_context(application.bot)
         await bot.login(settings.DISCORD_BOT_TOKEN.get_secret_value())
 
@@ -131,6 +160,7 @@ async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
         yield ScenarioApp(
             bot=bot,
             server=server,
+            sslv=sslv,
             settings=settings,
             session_factory=async_sessionmaker(engine, expire_on_commit=False),
             discord=DiscordDriver(bot=bot, server=server, guild_id=guild_id),
