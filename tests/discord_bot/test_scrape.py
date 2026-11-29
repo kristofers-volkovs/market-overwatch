@@ -7,6 +7,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from src.app import (
+    MAX_PAGES,
     InvalidScrapeUrlError,
     ScrapeAlreadyRunningError,
     ScrapeService,
@@ -26,6 +27,7 @@ type PingCallback = Callable[
 ]
 
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
+DISCORD_MESSAGE_LIMIT = 2000
 
 
 @pytest.fixture
@@ -84,6 +86,133 @@ class TestScrape:
             f"Scrape started: {URL}, 2 page(s), about 2 min."
             " The CSV will be posted in this channel."
         )
+
+    async def test_started_reply_suppresses_link_previews(
+        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
+    ) -> None:
+        scrape_service_mock.start_scrape.return_value = ScrapeStarted(
+            target_url=URL, pages=2, estimated_seconds=124.0
+        )
+
+        await invoke_scrape(cog=cog, interaction=interaction)
+
+        sent_reply(interaction=interaction)
+        assert (
+            interaction.response.send_message.await_args.kwargs["suppress_embeds"]
+            is True
+        )
+
+    async def test_started_reply_stays_within_discord_limit(
+        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
+    ) -> None:
+        long_url = URL + "a/" * 1500
+        scrape_service_mock.start_scrape.return_value = ScrapeStarted(
+            target_url=long_url, pages=20, estimated_seconds=1240.0
+        )
+
+        await invoke_scrape(cog=cog, interaction=interaction, url=long_url)
+
+        reply = sent_reply(interaction=interaction)
+        assert len(long_url) > DISCORD_MESSAGE_LIMIT
+        assert len(reply) <= DISCORD_MESSAGE_LIMIT
+        assert reply.startswith(f"Scrape started: {URL}")
+        assert reply.endswith(
+            ", 20 page(s), about 21 min. The CSV will be posted in this channel."
+        )
+
+    @pytest.mark.parametrize(
+        ("permissions", "missing_names"),
+        [
+            (discord.Permissions(attach_files=True), "Send Messages"),
+            (discord.Permissions(send_messages=True), "Attach Files"),
+            (discord.Permissions.none(), "Send Messages, Attach Files"),
+        ],
+    )
+    async def test_refuses_without_channel_permissions(
+        self,
+        cog: ScrapeCog,
+        scrape_service_mock: AsyncMock,
+        interaction: MagicMock,
+        permissions: discord.Permissions,
+        missing_names: str,
+    ) -> None:
+        interaction.app_permissions = permissions
+
+        await invoke_scrape(cog=cog, interaction=interaction)
+
+        assert sent_reply(interaction=interaction) == (
+            f"I cannot post the CSV here: missing permission {missing_names}."
+        )
+        scrape_service_mock.start_scrape.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("permissions", "missing_names"),
+        [
+            (
+                discord.Permissions(send_messages=True, attach_files=True),
+                "Send Messages in Threads",
+            ),
+            (
+                discord.Permissions(send_messages=True),
+                "Send Messages in Threads, Attach Files",
+            ),
+        ],
+    )
+    async def test_thread_needs_send_messages_in_threads(
+        self,
+        mocker: MockerFixture,
+        cog: ScrapeCog,
+        scrape_service_mock: AsyncMock,
+        interaction: MagicMock,
+        permissions: discord.Permissions,
+        missing_names: str,
+    ) -> None:
+        interaction.channel = mocker.MagicMock(spec=discord.Thread)
+        interaction.app_permissions = permissions
+
+        await invoke_scrape(cog=cog, interaction=interaction)
+
+        assert sent_reply(interaction=interaction) == (
+            f"I cannot post the CSV here: missing permission {missing_names}."
+        )
+        scrape_service_mock.start_scrape.assert_not_awaited()
+
+    async def test_thread_with_thread_permission_starts_scrape(
+        self,
+        mocker: MockerFixture,
+        cog: ScrapeCog,
+        scrape_service_mock: AsyncMock,
+        interaction: MagicMock,
+    ) -> None:
+        interaction.channel = mocker.MagicMock(spec=discord.Thread)
+        interaction.app_permissions = discord.Permissions(
+            send_messages_in_threads=True, attach_files=True
+        )
+        scrape_service_mock.start_scrape.return_value = ScrapeStarted(
+            target_url=URL, pages=2, estimated_seconds=124.0
+        )
+
+        await invoke_scrape(cog=cog, interaction=interaction)
+
+        scrape_service_mock.start_scrape.assert_awaited_once()
+        assert sent_reply(interaction=interaction).startswith("Scrape started:")
+
+    async def test_owner_check_comes_before_permission_check(
+        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
+    ) -> None:
+        interaction.user.id = OTHER_USER_ID
+        interaction.app_permissions = discord.Permissions.none()
+
+        await invoke_scrape(cog=cog, interaction=interaction)
+
+        assert sent_reply(interaction=interaction) == NOT_OWNER_MESSAGE
+        scrape_service_mock.start_scrape.assert_not_awaited()
+
+    def test_pages_option_is_capped_at_service_maximum(self, cog: ScrapeCog) -> None:
+        pages_parameter = cog.scrape.get_parameter("pages")
+
+        assert pages_parameter is not None
+        assert pages_parameter.max_value == MAX_PAGES
 
     async def test_estimate_is_at_least_one_minute(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock

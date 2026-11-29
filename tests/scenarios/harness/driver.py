@@ -29,6 +29,10 @@ STRING_OPTION = 3
 INTEGER_OPTION = 4
 BOOLEAN_OPTION = 5
 NUMBER_OPTION = 10
+# What the bot may do in the scenario channel: enough for /scrape to post its CSV.
+BOT_CHANNEL_PERMISSIONS = discord.Permissions(
+    view_channel=True, send_messages=True, attach_files=True
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -89,7 +93,7 @@ def interaction_create_payload(
             "permissions": "0",
             "flags": 0,
         },
-        "app_permissions": "0",
+        "app_permissions": str(BOT_CHANNEL_PERMISSIONS.value),
         "locale": "en-US",
         "guild_locale": "en-US",
         "entitlements": [],

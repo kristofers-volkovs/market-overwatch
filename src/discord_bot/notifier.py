@@ -5,19 +5,11 @@ import io
 import discord
 
 from src.app import CsvFile, ScanStats
+from src.discord_bot.formatting import MAX_TARGET_URL_LENGTH, shorten
 
 MAX_ERROR_LINES = 5
 MAX_ERROR_LINE_LENGTH = 150
-# Keeps the whole summary under Discord's 2000-character limit; see format_scan_summary.
-MAX_TARGET_URL_LENGTH = 300
 SCRAPE_FAILED_MESSAGE = "The scrape failed unexpectedly. See the log."
-
-
-def shorten(*, text: str, limit: int) -> str:
-    """The text cut to at most `limit` characters, ending in an ellipsis when cut."""
-    if len(text) <= limit:
-        return text
-    return text[: limit - 1] + "…"
 
 
 def format_scan_summary(*, stats: ScanStats) -> str:
@@ -65,15 +57,17 @@ class ChannelNotifier:
         channel = self.__channel(channel_id=channel_id)
         summary = format_scan_summary(stats=stats)
         if csv_file is None:
-            await channel.send(summary)
+            await channel.send(summary, suppress_embeds=True)
             return
         attachment = discord.File(
             io.BytesIO(csv_file.content), filename=csv_file.filename
         )
-        await channel.send(summary, file=attachment)
+        await channel.send(summary, file=attachment, suppress_embeds=True)
 
     async def scrape_failed(self, *, channel_id: int) -> None:
-        await self.__channel(channel_id=channel_id).send(SCRAPE_FAILED_MESSAGE)
+        await self.__channel(channel_id=channel_id).send(
+            SCRAPE_FAILED_MESSAGE, suppress_embeds=True
+        )
 
     def __channel(self, *, channel_id: int) -> discord.PartialMessageable:
         if self.__client is None:

@@ -123,6 +123,7 @@ class TestChannelNotifier:
         channel.send.assert_awaited_once()
         args, kwargs = channel.send.await_args
         assert args == (format_scan_summary(stats=stats),)
+        assert kwargs["suppress_embeds"] is True
         sent_file = kwargs["file"]
         assert isinstance(sent_file, discord.File)
         assert sent_file.filename == csv_file.filename
@@ -137,7 +138,9 @@ class TestChannelNotifier:
             channel_id=CHANNEL_ID, stats=stats, csv_file=None
         )
 
-        channel.send.assert_awaited_once_with(format_scan_summary(stats=stats))
+        channel.send.assert_awaited_once_with(
+            format_scan_summary(stats=stats), suppress_embeds=True
+        )
 
     async def test_scrape_failed_sends_failure_message(
         self, notifier: ChannelNotifier, client: MagicMock, channel: MagicMock
@@ -146,7 +149,7 @@ class TestChannelNotifier:
 
         client.get_partial_messageable.assert_called_once_with(CHANNEL_ID)
         channel.send.assert_awaited_once_with(
-            "The scrape failed unexpectedly. See the log."
+            "The scrape failed unexpectedly. See the log.", suppress_embeds=True
         )
 
     async def test_unbound_notifier_raises_a_clear_error(self) -> None:
