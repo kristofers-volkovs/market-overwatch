@@ -4,7 +4,8 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
-from src.sslv import SslvClient, SslvError
+from src.scrapers import ScraperError
+from src.scrapers.sslv import SslvClient, SslvError
 
 LIST_URL = "https://www.ss.lv/lv/real-estate/flats/riga/sell/"
 MIN_DELAY_SECONDS = 2.0
@@ -235,3 +236,7 @@ class TestFetch:
         await sslv_client.fetch(url=LIST_URL)
 
         assert "cookie" not in fake_sslv.requests[1].headers
+
+
+def test_sslv_error_is_a_scraper_error() -> None:
+    assert issubclass(SslvError, ScraperError)

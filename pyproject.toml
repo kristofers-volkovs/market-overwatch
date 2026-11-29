@@ -83,7 +83,7 @@ layers = [
     "composition",
     "discord_bot",
     "app",
-    "db | sslv",
+    "db | scrapers",
     "configs",
 ]
 exhaustive = true
@@ -92,5 +92,5 @@ exhaustive = true
 name = "discord_bot sees only app and configs"
 type = "forbidden"
 source_modules = ["src.discord_bot"]
-forbidden_modules = ["src.db", "src.sslv"]
+forbidden_modules = ["src.db", "src.scrapers"]
 allow_indirect_imports = true

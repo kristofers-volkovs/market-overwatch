@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from src.configs import error_context
-from src.sslv import SslvError
+from src.scrapers.sslv import SslvError
 
 
 class TestErrorContext:

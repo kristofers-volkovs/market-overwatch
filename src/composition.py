@@ -16,8 +16,8 @@ from src.db import (
     wait_for_database,
 )
 from src.discord_bot import OverwatchBot, build_bot
-from src.sslv import SslvClient
-from src.sslv.protocols import SslvClientProtocol
+from src.scrapers.sslv import SslvClient
+from src.scrapers.sslv.protocols import SslvClientProtocol
 
 logger = logging.getLogger(__name__)
 

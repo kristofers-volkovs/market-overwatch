@@ -1,9 +1,9 @@
 """Errors raised at the ss.lv HTTP boundary."""
 
-from src.configs import BaseAppError
+from src.scrapers import ScraperError
 
 
-class SslvError(BaseAppError):
+class SslvError(ScraperError):
     """An ss.lv request was refused, failed, or returned something unusable."""
 
     def __init__(

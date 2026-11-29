@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from src.sslv.exceptions import SslvError
+from src.scrapers.sslv.exceptions import SslvError
 
 logger = logging.getLogger(__name__)
 
