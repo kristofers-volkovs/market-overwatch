@@ -39,7 +39,9 @@ class ScraperProtocol(Protocol):
 
     def list_pages(
         self, *, target: ScanTarget, max_pages: int
-    ) -> AsyncIterator[ListingPage]: ...
+    ) -> AsyncIterator[ListingPage]:
+        """An async generator: iterate it with `async for`, called without `await`."""
+        ...
 
     async def fetch_product(
         self, *, row: ListingRow, scraped_at: datetime

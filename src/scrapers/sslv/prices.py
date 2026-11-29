@@ -7,8 +7,9 @@ from typing import NamedTuple
 EURO_CURRENCY = "EUR"
 THOUSANDS_SEPARATORS = ", \u00a0"
 # See sslv_site.md "Prices": comma, space or no-break space thousands, dot decimals.
+# Never start inside a number, so malformed text such as `1.234,56 €` gives none.
 EURO_AMOUNT = re.compile(
-    r"(?<![\d.])(\d{1,3}(?:["
+    r"(?<![\d.,])(?<!\d[ \u00a0])(\d{1,3}(?:["
     + THOUSANDS_SEPARATORS
     + r"]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"\s*€"

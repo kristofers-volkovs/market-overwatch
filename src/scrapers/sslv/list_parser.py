@@ -71,7 +71,8 @@ def parse_row(*, row_node: LexborNode, labels: list[str]) -> ListingRow | str:
         source=SSLV_SOURCE,
         source_id=id_match.group(1),
         url=SSLV_ORIGIN + (title_link.attributes.get("href") or ""),
-        title=cell_text(node=title_link),
+        # Titles hold inner newlines (sslv_site.md "List and Search Rows").
+        title=" ".join(cell_text(node=title_link).split()),
         price=price.amount,
         currency=price.currency,
         row_fields=row_fields,

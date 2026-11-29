@@ -51,13 +51,15 @@ class SslvScraper:
     async def fetch_product(
         self, *, row: ListingRow, scraped_at: datetime
     ) -> ScrapedProduct:
+        # Before the fetch, so a malformed URL costs no request.
+        category_path = category_path_from_detail_url(url=row.url)
         html = await self.__client.fetch(url=row.url)
         detail = parse_detail_page(html=html, page_url=row.url)
         return ScrapedProduct(
             source=SSLV_SOURCE,
             source_id=row.source_id,
             url=row.url,
-            category_path=category_path_from_detail_url(url=row.url),
+            category_path=category_path,
             title=row.title,
             price=detail.price,
             currency=detail.currency,

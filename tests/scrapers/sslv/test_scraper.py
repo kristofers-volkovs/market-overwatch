@@ -63,6 +63,24 @@ class TestListPages:
         assert pages[0].total_pages == parse_total_pages(html=html) == 3
         assert len(pages[0].rows) == 30
 
+    async def test_list_pages_stops_at_fixture_last_page(
+        self, mocker: MockerFixture
+    ) -> None:
+        html = read_fixture("video_list.html")
+        page_urls = [
+            VIDEO_LIST_URL,
+            f"{VIDEO_LIST_URL}page2.html",
+            f"{VIDEO_LIST_URL}page3.html",
+        ]
+        client = client_serving(mocker=mocker, pages=dict.fromkeys(page_urls, html))
+        scraper = SslvScraper(client=client)
+
+        pages = await collect_pages(scraper=scraper, url=VIDEO_LIST_URL, max_pages=20)
+
+        assert [page.page_number for page in pages] == [1, 2, 3]
+        assert fetched_urls(client=client) == page_urls
+        assert f"{VIDEO_LIST_URL}page4.html" not in fetched_urls(client=client)
+
     async def test_list_pages_stops_at_last_page(self, mocker: MockerFixture) -> None:
         client = client_serving(mocker=mocker, pages={VIDEO_LIST_URL: SINGLE_PAGE_HTML})
         scraper = SslvScraper(client=client)
@@ -115,6 +133,29 @@ class TestListPages:
 
 
 class TestFetchProduct:
+    async def test_bad_detail_url_raises_before_fetching(
+        self, mocker: MockerFixture
+    ) -> None:
+        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
+        scraper = SslvScraper(client=client)
+        row = ListingRow(
+            source=SSLV_SOURCE,
+            source_id="12345",
+            url="https://www.ss.lv/lv/electronics/bjboeb.html",
+            title="Row with a list URL",
+            price=Decimal(1),
+            currency="EUR",
+            row_fields=(),
+        )
+
+        with pytest.raises(SslvError) as error_info:
+            await scraper.fetch_product(
+                row=row, scraped_at=datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+            )
+
+        assert error_info.value.url == row.url
+        client.fetch.assert_not_awaited()
+
     async def test_fetch_product_merges_row_and_detail(
         self, mocker: MockerFixture
     ) -> None:

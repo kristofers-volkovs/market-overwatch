@@ -15,7 +15,67 @@ PAGE_FILE = re.compile(r"page\d+\.html")
 FILTER_SEGMENT = "filter"
 ACTION_SEGMENTS = frozenset({"sell", "buy", "hand_over", "remove", "change", "-other"})
 PERIOD_SEGMENTS = frozenset({"today", "today-2", "today-5"})
-REFUSED_SEGMENTS = frozenset({"search", "search-result", "rss", "photo", "nophoto"})
+# Not lists, or robots-disallowed (sslv_site.md "robots.txt").
+REFUSED_SEGMENTS = frozenset(
+    {
+        "search",
+        "search-result",
+        "rss",
+        "photo",
+        "nophoto",
+        "contacts",
+        "inbox",
+        "abuse",
+        "reminder",
+        "add-confirm",
+        "add_confirm",
+        "delete",
+        "octa",
+        "eur",
+        "ls",
+        "frame",
+        "test-frame",
+        "stripper",
+        "go",
+        "c",
+    }
+)
+NEW_STEP_SEGMENT = re.compile(r"new-step-\d+|new_step_\d+")
+
+
+def is_list_modifier(*, segment: str) -> bool:
+    return (
+        PAGE_FILE.fullmatch(segment) is not None
+        or segment == FILTER_SEGMENT
+        or segment in ACTION_SEGMENTS
+        or segment in PERIOD_SEGMENTS
+    )
+
+
+def is_refused_segment(*, segment: str) -> bool:
+    return (
+        segment in REFUSED_SEGMENTS
+        or NEW_STEP_SEGMENT.fullmatch(segment) is not None
+        or segment.endswith("_f")
+        or segment.endswith(".html")
+        # A modifier left after the trailing ones are removed is out of place.
+        or is_list_modifier(segment=segment)
+    )
+
+
+def strip_list_modifiers(*, segments: list[str]) -> list[str]:
+    """The segments without the trailing page file, filter, action and period."""
+    # Last first (sslv_site.md "URL Anatomy").
+    remaining = list(segments)
+    if remaining and PAGE_FILE.fullmatch(remaining[-1]):
+        remaining.pop()
+    if remaining and remaining[-1] == FILTER_SEGMENT:
+        remaining.pop()
+    if remaining and remaining[-1] in ACTION_SEGMENTS:
+        remaining.pop()
+    if remaining and remaining[-1] in PERIOD_SEGMENTS:
+        remaining.pop()
+    return remaining
 
 
 def resolve_target(*, url: str) -> ScanTarget:
@@ -27,24 +87,13 @@ def resolve_target(*, url: str) -> ScanTarget:
         raise SslvError("query strings are not supported", url=url, retryable=False)
     if not parts.path.startswith(LIST_PATH_PREFIX):
         raise SslvError("not a Latvian category list URL", url=url, retryable=False)
-    segments = [segment for segment in parts.path.split("/")[2:] if segment]
-    # Trailing list modifiers, last first (sslv_site.md "URL Anatomy").
-    for is_modifier in (
-        PAGE_FILE.fullmatch,
-        FILTER_SEGMENT.__eq__,
-        ACTION_SEGMENTS.__contains__,
-        PERIOD_SEGMENTS.__contains__,
-    ):
-        if segments and is_modifier(segments[-1]):
-            segments.pop()
+    segments = strip_list_modifiers(
+        segments=[segment for segment in parts.path.split("/")[2:] if segment]
+    )
     if not segments:
         raise SslvError("no category in URL", url=url, retryable=False)
     for segment in segments:
-        if (
-            segment in REFUSED_SEGMENTS
-            or segment.endswith("_f")
-            or segment.endswith(".html")
-        ):
+        if is_refused_segment(segment=segment):
             raise SslvError(
                 f"not a category list URL (segment {segment!r})",
                 url=url,

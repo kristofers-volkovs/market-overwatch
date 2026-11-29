@@ -67,6 +67,16 @@ class TestVideoList:
         assert first_row.price == Decimal("55")
         assert first_row.row_fields[0].value == "Gigabyte Gtx 1060"
 
+    def test_highlighted_row_title_is_one_line(self) -> None:
+        parsed = parse_listing_rows(
+            html=read_fixture("video_list.html"), page_url=VIDEO_LIST_URL
+        )
+
+        (highlighted_row,) = [row for row in parsed.rows if row.source_id == "58338234"]
+        assert highlighted_row.title == (
+            "Pārdodu, jo vairs neizmantoju. Plombas ir uz vietas. Uz zvaniem neatbild"
+        )
+
     def test_counts_banner_rows_as_not_an_ad(self) -> None:
         html = read_fixture("video_list.html")
 
@@ -106,6 +116,21 @@ class TestSyntheticRows:
 
         assert parsed.rows == ()
         assert parsed.skipped_rows == {SKIP_NOT_AN_AD: 1}
+
+    def test_title_whitespace_runs_become_one_space(self) -> None:
+        row = (
+            '<tr id="tr_5"><td class="msg2"><div class="d1">'
+            '<a class="am" href="/msg/lv/x/5.html"><b>Two  lines,\n'
+            "\tsecond </b> part</a></div></td>"
+            '<td class="msga2-o pp6">MSI</td><td class="msga2-o pp6">10 €</td></tr>'
+        )
+
+        parsed = parse_listing_rows(
+            html=synthetic_page(rows=[row]), page_url=VIDEO_LIST_URL
+        )
+
+        (kept_row,) = parsed.rows
+        assert kept_row.title == "Two lines, second part"
 
     @pytest.mark.parametrize("price_cell", ["pērku", "maiņai", "-"])
     def test_row_without_euro_amount_is_no_price(self, price_cell: str) -> None:

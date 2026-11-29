@@ -77,6 +77,52 @@ class TestResolveTarget:
         assert error_info.value.retryable is False
         assert error_info.value.url == url
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.ss.lv/lv/contacts/",
+            "https://www.ss.lv/lv/delete/",
+            "https://www.ss.lv/lv/octa/",
+            "https://www.ss.lv/lv/a/inbox/",
+            "https://www.ss.lv/lv/a/abuse/",
+            "https://www.ss.lv/lv/a/reminder/",
+            "https://www.ss.lv/lv/a/add-confirm/",
+            "https://www.ss.lv/lv/a/add_confirm/",
+            "https://www.ss.lv/lv/a/new-step-2/",
+            "https://www.ss.lv/lv/a/new_step_3/",
+            "https://www.ss.lv/lv/a/eur/",
+            "https://www.ss.lv/lv/a/ls/",
+            "https://www.ss.lv/lv/a/frame/",
+            "https://www.ss.lv/lv/test-frame/",
+            "https://www.ss.lv/lv/a/stripper/",
+            "https://www.ss.lv/lv/go/",
+            "https://www.ss.lv/lv/c/",
+        ],
+    )
+    def test_refuses_robots_disallowed_shape(self, url: str) -> None:
+        with pytest.raises(SslvError) as error_info:
+            resolve_target(url=url)
+
+        assert error_info.value.retryable is False
+        assert error_info.value.url == url
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.ss.lv/lv/a/b/sell/today/",
+            "https://www.ss.lv/lv/a/b/sell/sell/",
+            "https://www.ss.lv/lv/a/b/today/today-5/",
+            "https://www.ss.lv/lv/a/filter/b/",
+            "https://www.ss.lv/lv/a/page2.html/sell/",
+        ],
+    )
+    def test_refuses_list_modifier_inside_category(self, url: str) -> None:
+        with pytest.raises(SslvError) as error_info:
+            resolve_target(url=url)
+
+        assert error_info.value.retryable is False
+        assert error_info.value.url == url
+
 
 class TestListPageUrl:
     def test_first_page_is_list_url(self) -> None:

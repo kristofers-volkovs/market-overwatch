@@ -24,6 +24,19 @@ def test_returns_first_euro_amount(text: str, amount: Decimal) -> None:
     assert parse_price(text=text) == Price(amount=amount, currency="EUR")
 
 
-@pytest.mark.parametrize("text", ["pērku", "maiņai", "-", "", "290"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "pērku",
+        "maiņai",
+        "-",
+        "",
+        "290",
+        "12,34 €",
+        "1,5 €",
+        "1.234,56 €",
+        "1,2345 €",
+    ],
+)
 def test_returns_none_without_euro_amount(text: str) -> None:
     assert parse_price(text=text) is None

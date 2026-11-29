@@ -72,8 +72,8 @@ def fixture_list_rows(*, html: str) -> tuple[list[FixtureAd], int]:
             FixtureAd(
                 source_id=id_match.group(1),
                 url=SSLV_ORIGIN + (title_link.attributes.get("href") or ""),
-                # Same text the list parser yields: inner newlines folded to spaces.
-                title=title_link.text(separator=" ", strip=True),
+                # Same text the list parser yields: whitespace runs collapsed to one space.
+                title=" ".join(title_link.text(separator=" ", strip=True).split()),
             )
         )
     return ads, other_rows
