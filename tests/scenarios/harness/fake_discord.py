@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import itertools
 import json
-import socket
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -77,12 +76,11 @@ class FakeDiscordServer:
         )
         application.router.add_route("*", "/{path:.*}", self.__unknown_route)
 
-        listening_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        listening_socket.bind(("127.0.0.1", 0))
-        self.__port = listening_socket.getsockname()[1]
         self.__runner = web.AppRunner(application)
         await self.__runner.setup()
-        await web.SockSite(self.__runner, listening_socket).start()
+        # Port 0: the operating system picks a free one.
+        await web.TCPSite(self.__runner, "127.0.0.1", 0).start()
+        self.__port = self.__runner.addresses[0][1]
 
     async def stop(self) -> None:
         if self.__runner is not None:

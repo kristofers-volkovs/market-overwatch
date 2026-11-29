@@ -8,7 +8,12 @@ import discord.http
 import discord.webhook.async_
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
 
 from src.composition import build_app
@@ -35,7 +40,11 @@ class ScenarioApp:
     discord: DiscordDriver
 
 
-async def recreate_scenario_database(*, settings: Settings) -> None:
+@asynccontextmanager
+async def maintenance_connection(
+    *, settings: Settings
+) -> AsyncIterator[AsyncConnection]:
+    """A connection to the `postgres` database, for statements about other databases."""
     maintenance_engine = create_async_engine(
         settings.database_url(database=MAINTENANCE_DATABASE_NAME),
         # CREATE/DROP DATABASE cannot run inside a transaction.
@@ -44,6 +53,14 @@ async def recreate_scenario_database(*, settings: Settings) -> None:
     )
     try:
         async with maintenance_engine.connect() as maintenance:
+            yield maintenance
+    finally:
+        await maintenance_engine.dispose()
+
+
+async def recreate_scenario_database(*, settings: Settings) -> None:
+    try:
+        async with maintenance_connection(settings=settings) as maintenance:
             await maintenance.execute(text(DROP_SCENARIO_DATABASE))
             await maintenance.execute(text(CREATE_SCENARIO_DATABASE))
     except Exception as exc:
@@ -55,21 +72,20 @@ async def recreate_scenario_database(*, settings: Settings) -> None:
             "(`make scenarios` does this for you). Check POSTGRES_* in .env.",
             pytrace=False,
         )
-    finally:
-        await maintenance_engine.dispose()
 
 
 async def drop_scenario_database(*, settings: Settings) -> None:
-    maintenance_engine = create_async_engine(
-        settings.database_url(database=MAINTENANCE_DATABASE_NAME),
-        isolation_level="AUTOCOMMIT",
-        poolclass=NullPool,
-    )
-    try:
-        async with maintenance_engine.connect() as maintenance:
-            await maintenance.execute(text(DROP_SCENARIO_DATABASE))
-    finally:
-        await maintenance_engine.dispose()
+    async with maintenance_connection(settings=settings) as maintenance:
+        await maintenance.execute(text(DROP_SCENARIO_DATABASE))
+
+
+async def scenario_database_exists(*, settings: Settings) -> bool:
+    async with maintenance_connection(settings=settings) as maintenance:
+        found = await maintenance.scalar(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"),
+            {"name": SCENARIO_DATABASE_NAME},
+        )
+    return found is not None
 
 
 @asynccontextmanager
@@ -91,8 +107,7 @@ async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
         await server.start()
         teardown.push_async_callback(server.stop)
 
-        # Interaction replies are sent by the webhook module, which imports this
-        # same Route; one BASE covers both, as long as that stays true.
+        # Patching BASE reaches interaction replies only while webhooks share this Route.
         if discord.webhook.async_.Route is not discord.http.Route:
             raise ScenarioHarnessError(
                 "discord.webhook.async_.Route is not discord.http.Route: "
@@ -106,8 +121,8 @@ async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
 
         teardown.callback(restore_discord_route)
 
-        app = await teardown.enter_async_context(build_app(settings=settings))
-        bot = await teardown.enter_async_context(app.bot)
+        application = await teardown.enter_async_context(build_app(settings=settings))
+        bot = await teardown.enter_async_context(application.bot)
         await bot.login(settings.DISCORD_BOT_TOKEN.get_secret_value())
 
         engine = create_async_engine(settings.database_url(), poolclass=NullPool)

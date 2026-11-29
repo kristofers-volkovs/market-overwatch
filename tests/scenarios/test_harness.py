@@ -14,9 +14,10 @@ from src.configs import Settings
 from src.discord_bot import OverwatchBot
 from tests.scenarios.harness import driver, step
 from tests.scenarios.harness.app import (
-    MAINTENANCE_DATABASE_NAME,
     ScenarioApp,
+    recreate_scenario_database,
     run_scenario_app,
+    scenario_database_exists,
 )
 from tests.scenarios.harness.errors import ScenarioHarnessError
 from tests.scenarios.harness.fake_discord import FakeDiscordServer
@@ -29,25 +30,9 @@ REAL_DISCORD_BASE = "https://discord.com/api/v10"
 LATE_REPLY_TIMEOUT_SECONDS = 5.0
 
 
-async def create_leftover_scenario_database(
-    *, settings: Settings, scenario_settings: Settings
-) -> None:
+async def create_leftover_scenario_database(*, scenario_settings: Settings) -> None:
     """A scenario database with a stray table, as a crashed earlier run might leave it."""
-    maintenance_engine = create_async_engine(
-        settings.database_url(database=MAINTENANCE_DATABASE_NAME),
-        isolation_level="AUTOCOMMIT",
-        poolclass=NullPool,
-    )
-    try:
-        async with maintenance_engine.connect() as maintenance:
-            await maintenance.execute(
-                text(f'DROP DATABASE IF EXISTS "{SCENARIO_DATABASE_NAME}" WITH (FORCE)')
-            )
-            await maintenance.execute(
-                text(f'CREATE DATABASE "{SCENARIO_DATABASE_NAME}"')
-            )
-    finally:
-        await maintenance_engine.dispose()
+    await recreate_scenario_database(settings=scenario_settings)
     scenario_engine = create_async_engine(
         scenario_settings.database_url(), poolclass=NullPool
     )
@@ -56,21 +41,6 @@ async def create_leftover_scenario_database(
             await scenario.execute(text("CREATE TABLE leftover (id integer)"))
     finally:
         await scenario_engine.dispose()
-
-
-async def scenario_database_exists(*, settings: Settings) -> bool:
-    maintenance_engine = create_async_engine(
-        settings.database_url(database=MAINTENANCE_DATABASE_NAME), poolclass=NullPool
-    )
-    try:
-        async with maintenance_engine.connect() as maintenance:
-            found = await maintenance.scalar(
-                text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                {"name": SCENARIO_DATABASE_NAME},
-            )
-    finally:
-        await maintenance_engine.dispose()
-    return found is not None
 
 
 class TestBoot:
@@ -96,11 +66,9 @@ class TestBoot:
         assert app.server.unknown_requests == []
 
     async def test_starts_from_empty_database_when_one_was_left_behind(
-        self, settings: Settings, scenario_settings: Settings
+        self, scenario_settings: Settings
     ) -> None:
-        await create_leftover_scenario_database(
-            settings=settings, scenario_settings=scenario_settings
-        )
+        await create_leftover_scenario_database(scenario_settings=scenario_settings)
         async with (
             run_scenario_app(settings=scenario_settings) as app,
             app.session_factory() as session,
@@ -118,16 +86,16 @@ class TestIsolation:
         assert discord.http.Route.BASE == REAL_DISCORD_BASE
 
     async def test_cleans_up_when_scenario_body_raises(
-        self, settings: Settings, scenario_settings: Settings
+        self, scenario_settings: Settings
     ) -> None:
         with pytest.raises(RuntimeError, match="boom"):
             async with run_scenario_app(settings=scenario_settings):
                 raise RuntimeError("boom")
         assert discord.http.Route.BASE == REAL_DISCORD_BASE
-        assert not await scenario_database_exists(settings=settings)
+        assert not await scenario_database_exists(settings=scenario_settings)
 
     async def test_cleans_up_when_boot_raises(
-        self, settings: Settings, scenario_settings: Settings, mocker: MockerFixture
+        self, scenario_settings: Settings, mocker: MockerFixture
     ) -> None:
         mocker.patch.object(
             OverwatchBot, "setup_hook", side_effect=RuntimeError("boot boom")
@@ -136,7 +104,7 @@ class TestIsolation:
             async with run_scenario_app(settings=scenario_settings):
                 pass
         assert discord.http.Route.BASE == REAL_DISCORD_BASE
-        assert not await scenario_database_exists(settings=settings)
+        assert not await scenario_database_exists(settings=scenario_settings)
 
     async def test_unknown_route_fails_the_scenario(
         self, scenario_settings: Settings

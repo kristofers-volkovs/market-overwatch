@@ -149,7 +149,7 @@ class DiscordDriver:
         )
         command_error = asyncio.get_running_loop().create_future()
         self.__command_errors[interaction_id] = command_error
-        callback = asyncio.create_task(
+        callback_task = asyncio.create_task(
             self.__server.wait_for_callback(interaction_id=interaction_id)
         )
         try:
@@ -158,14 +158,14 @@ class DiscordDriver:
                 cast("InteractionCreateEvent", payload)
             )
             await asyncio.wait(
-                {callback, command_error},
+                {callback_task, command_error},
                 timeout=REPLY_TIMEOUT_SECONDS,
                 return_when=asyncio.FIRST_COMPLETED,
             )
         finally:
             del self.__command_errors[interaction_id]
-            callback.cancel()
-            await asyncio.gather(callback, return_exceptions=True)
+            callback_task.cancel()
+            await asyncio.gather(callback_task, return_exceptions=True)
 
         if command_error.done():
             error = command_error.result()
@@ -177,12 +177,12 @@ class DiscordDriver:
             raise ScenarioHarnessError(
                 f"/{name} raised {type(cause).__name__}: {cause}"
             ) from cause
-        if callback.cancelled():
+        if callback_task.cancelled():
             raise ScenarioHarnessError(
                 f"/{name} sent no reply within {REPLY_TIMEOUT_SECONDS} seconds; "
                 "the bot may have raised outside the command tree, check the captured log"
             )
-        body: dict[str, Any] = callback.result().body
+        body: dict[str, Any] = callback_task.result().body
         data: dict[str, Any] = body.get("data", {})
         return Reply(
             type=body["type"],
