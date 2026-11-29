@@ -7,7 +7,12 @@ from pydantic import SecretStr
 
 from src.configs import Settings
 from tests.scenarios.harness import ScenarioApp, run_scenario_app
-from tests.scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME, SCENARIO_TOKEN
+from tests.scenarios.harness.ids import (
+    GUILD_ID,
+    SCENARIO_DATABASE_NAME,
+    SCENARIO_TOKEN,
+    USER_ID,
+)
 
 
 @pytest.fixture(scope="session")
@@ -17,6 +22,7 @@ def scenario_settings(settings: Settings) -> Settings:
             "POSTGRES_DB": SCENARIO_DATABASE_NAME,
             "DISCORD_BOT_TOKEN": SecretStr(SCENARIO_TOKEN),
             "DISCORD_GUILD_ID": GUILD_ID,
+            "DISCORD_OWNER_ID": USER_ID,
         }
     )
 

@@ -17,7 +17,7 @@ uv installs Python 3.14 itself; no system Python is needed.
 ## Setup
 
 ```bash
-cp .env.template .env      # then fill in POSTGRES_PASSWORD and DISCORD_BOT_TOKEN
+cp .env.template .env      # then fill in POSTGRES_PASSWORD, DISCORD_BOT_TOKEN and DISCORD_OWNER_ID
 uv sync
 uv run pre-commit install
 make run-db
@@ -43,8 +43,9 @@ make run
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. On its Bot page, reset the token and copy it into `DISCORD_BOT_TOKEN` in `.env`. No privileged intents are needed.
-3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes.
+3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes and the Send Messages and Attach Files permissions.
 4. For instant command sync during development, enable Developer Mode in Discord, right-click the server, copy its ID, and set `DISCORD_GUILD_ID` to it in `.env`. Without it, commands sync globally, which can take a while to appear.
+5. Set `DISCORD_OWNER_ID` in `.env` to the Discord user id allowed to use commands: with Developer Mode on, right-click your user and choose Copy User ID. The bot refuses `/scrape` from anyone else.
 
 ## Migrations
 

@@ -59,7 +59,7 @@ class TestBoot:
 
     async def test_syncs_commands_to_configured_guild(self, app: ScenarioApp) -> None:
         commands = app.server.synced_commands(guild_id=GUILD_ID)
-        assert [command["name"] for command in commands] == ["ping"]
+        assert [command["name"] for command in commands] == ["ping", "scrape"]
         assert all("id" in command for command in commands)
 
     async def test_no_unknown_routes_during_boot(self, app: ScenarioApp) -> None:
@@ -189,7 +189,10 @@ class TestInvoke:
             )
 
     async def test_registered_commands_expose_the_sync(self, app: ScenarioApp) -> None:
-        assert [c["name"] for c in app.discord.registered_commands] == ["ping"]
+        assert [c["name"] for c in app.discord.registered_commands] == [
+            "ping",
+            "scrape",
+        ]
 
 
 class TestStep:

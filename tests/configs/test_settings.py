@@ -3,7 +3,12 @@ from pydantic import SecretStr, ValidationError
 
 from src.configs import Settings
 
-REQUIRED_FIELDS = {"POSTGRES_USER", "POSTGRES_PASSWORD", "DISCORD_BOT_TOKEN"}
+REQUIRED_FIELDS = {
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "DISCORD_BOT_TOKEN",
+    "DISCORD_OWNER_ID",
+}
 
 
 @pytest.fixture
@@ -14,6 +19,7 @@ def explicit_settings() -> Settings:
         POSTGRES_USER="watcher",
         POSTGRES_PASSWORD=SecretStr("p@ss/word"),
         DISCORD_BOT_TOKEN=SecretStr("token"),
+        DISCORD_OWNER_ID=1,
         POSTGRES_HOST="db.internal",
         POSTGRES_PORT=5432,
         POSTGRES_DB="market_overwatch",

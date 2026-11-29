@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from src.app import StatusService
+from src.app import ScrapeService, StatusService
 from src.configs import Settings, error_context
 from src.db import (
     build_engine,
@@ -15,8 +15,8 @@ from src.db import (
     run_migrations,
     wait_for_database,
 )
-from src.discord_bot import OverwatchBot, build_bot
-from src.scrapers.sslv import SslvClient
+from src.discord_bot import ChannelNotifier, OverwatchBot, build_bot
+from src.scrapers.sslv import SslvClient, SslvScraper
 from src.scrapers.sslv.protocols import SslvClientProtocol
 
 logger = logging.getLogger(__name__)
@@ -66,13 +66,30 @@ async def build_app(*, settings: Settings) -> AsyncGenerator[App]:
                     client=http_client,
                     min_delay_seconds=settings.SSLV_REQUEST_DELAY_SECONDS,
                 )
+            with error_context("building ss.lv scraper"):
+                scraper = SslvScraper(client=sslv_client)
+            with error_context("building scrape notifier"):
+                scrape_notifier = ChannelNotifier()
             with error_context("building services"):
                 status_service = StatusService(session_factory=session_factory)
-            with error_context("building Discord bot"):
-                bot = build_bot(
-                    status_service=status_service, guild_id=settings.DISCORD_GUILD_ID
+                scrape_service = ScrapeService(
+                    scraper=scraper,
+                    notifier=scrape_notifier,
+                    request_delay_seconds=settings.SSLV_REQUEST_DELAY_SECONDS,
                 )
-            logger.info("Application wired")
-            yield App(bot=bot, settings=settings, sslv_client=sslv_client)
+            try:
+                with error_context("building Discord bot"):
+                    bot = build_bot(
+                        status_service=status_service,
+                        scrape_service=scrape_service,
+                        scrape_notifier=scrape_notifier,
+                        owner_id=settings.DISCORD_OWNER_ID,
+                        guild_id=settings.DISCORD_GUILD_ID,
+                    )
+                logger.info("Application wired")
+                yield App(bot=bot, settings=settings, sslv_client=sslv_client)
+            finally:
+                # A running scrape still uses the HTTP client closed right after.
+                await scrape_service.close()
     finally:
         await engine.dispose()

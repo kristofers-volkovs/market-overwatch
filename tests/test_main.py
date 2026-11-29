@@ -38,6 +38,7 @@ def invalid_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
     monkeypatch.setenv("POSTGRES_USER", "demo")
     monkeypatch.setenv("POSTGRES_PASSWORD", "demo")
     monkeypatch.setenv("DISCORD_BOT_TOKEN", "test-token-never-sent")
+    monkeypatch.setenv("DISCORD_OWNER_ID", "1")
 
 
 @pytest.mark.usefixtures("restored_process_state", "invalid_environment")
