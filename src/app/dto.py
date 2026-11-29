@@ -10,3 +10,12 @@ class StatusReport(BaseModel):
 
     database_ok: bool
     migration_revision: str | None
+
+
+class CsvFile(BaseModel):
+    """A ready-to-send CSV attachment, gzipped when large."""
+
+    model_config = ConfigDict(frozen=True)
+
+    filename: str
+    content: bytes
