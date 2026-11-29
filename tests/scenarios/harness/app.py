@@ -1,0 +1,129 @@
+"""Boot the real application against the fake Discord server and its own database."""
+
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
+
+import discord.http
+import discord.webhook.async_
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from src.composition import build_app
+from src.configs import Settings
+from src.discord_bot import OverwatchBot
+from tests.scenarios.harness.driver import DiscordDriver
+from tests.scenarios.harness.errors import ScenarioHarnessError
+from tests.scenarios.harness.fake_discord import FakeDiscordServer
+from tests.scenarios.harness.ids import SCENARIO_DATABASE_NAME
+
+MAINTENANCE_DATABASE_NAME = "postgres"
+DROP_SCENARIO_DATABASE = (
+    f'DROP DATABASE IF EXISTS "{SCENARIO_DATABASE_NAME}" WITH (FORCE)'
+)
+CREATE_SCENARIO_DATABASE = f'CREATE DATABASE "{SCENARIO_DATABASE_NAME}"'
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ScenarioApp:
+    bot: OverwatchBot
+    server: FakeDiscordServer
+    settings: Settings
+    session_factory: async_sessionmaker[AsyncSession]
+    discord: DiscordDriver
+
+
+async def recreate_scenario_database(*, settings: Settings) -> None:
+    maintenance_engine = create_async_engine(
+        settings.database_url(database=MAINTENANCE_DATABASE_NAME),
+        # CREATE/DROP DATABASE cannot run inside a transaction.
+        isolation_level="AUTOCOMMIT",
+        poolclass=NullPool,
+    )
+    try:
+        async with maintenance_engine.connect() as maintenance:
+            await maintenance.execute(text(DROP_SCENARIO_DATABASE))
+            await maintenance.execute(text(CREATE_SCENARIO_DATABASE))
+    except Exception as exc:
+        pytest.fail(
+            f"Cannot prepare scenario database {SCENARIO_DATABASE_NAME!r} on "
+            f"{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}: "
+            f"{type(exc).__name__}: {exc}\n"
+            "Is PostgreSQL running? Start it with `make run-db` "
+            "(`make scenarios` does this for you). Check POSTGRES_* in .env.",
+            pytrace=False,
+        )
+    finally:
+        await maintenance_engine.dispose()
+
+
+async def drop_scenario_database(*, settings: Settings) -> None:
+    maintenance_engine = create_async_engine(
+        settings.database_url(database=MAINTENANCE_DATABASE_NAME),
+        isolation_level="AUTOCOMMIT",
+        poolclass=NullPool,
+    )
+    try:
+        async with maintenance_engine.connect() as maintenance:
+            await maintenance.execute(text(DROP_SCENARIO_DATABASE))
+    finally:
+        await maintenance_engine.dispose()
+
+
+@asynccontextmanager
+async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
+    """Fresh database, fake Discord, real `build_app()` logged in; no gateway."""
+    if settings.POSTGRES_DB != SCENARIO_DATABASE_NAME:
+        raise ScenarioHarnessError(
+            f"scenario settings must use database {SCENARIO_DATABASE_NAME!r}, "
+            f"not {settings.POSTGRES_DB!r}"
+        )
+    guild_id = settings.DISCORD_GUILD_ID
+    if guild_id is None:
+        raise ScenarioHarnessError("scenario settings must set DISCORD_GUILD_ID")
+    async with AsyncExitStack() as teardown:
+        await recreate_scenario_database(settings=settings)
+        teardown.push_async_callback(drop_scenario_database, settings=settings)
+
+        server = FakeDiscordServer()
+        await server.start()
+        teardown.push_async_callback(server.stop)
+
+        # Interaction replies are sent by the webhook module, which imports this
+        # same Route; one BASE covers both, as long as that stays true.
+        if discord.webhook.async_.Route is not discord.http.Route:
+            raise ScenarioHarnessError(
+                "discord.webhook.async_.Route is not discord.http.Route: "
+                "interaction replies would bypass the fake Discord server"
+            )
+        real_base = discord.http.Route.BASE
+        discord.http.Route.BASE = server.base_url
+
+        def restore_discord_route() -> None:
+            discord.http.Route.BASE = real_base
+
+        teardown.callback(restore_discord_route)
+
+        app = await teardown.enter_async_context(build_app(settings=settings))
+        bot = await teardown.enter_async_context(app.bot)
+        await bot.login(settings.DISCORD_BOT_TOKEN.get_secret_value())
+
+        engine = create_async_engine(settings.database_url(), poolclass=NullPool)
+        teardown.push_async_callback(engine.dispose)
+
+        yield ScenarioApp(
+            bot=bot,
+            server=server,
+            settings=settings,
+            session_factory=async_sessionmaker(engine, expire_on_commit=False),
+            discord=DiscordDriver(bot=bot, server=server, guild_id=guild_id),
+        )
+
+        if server.unknown_requests:
+            routes = ", ".join(
+                f"{request.method} {request.path}"
+                for request in server.unknown_requests
+            )
+            raise ScenarioHarnessError(f"bot called unknown Discord routes: {routes}")

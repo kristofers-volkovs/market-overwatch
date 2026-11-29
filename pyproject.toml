@@ -58,11 +58,18 @@ plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
 warn_unused_ignores = true
 
+[[tool.mypy.overrides]]
+# Scenario harness checks that the webhook module's Route, imported from discord.http, is that same class.
+module = ["discord.webhook.async_"]
+implicit_reexport = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
+markers = ["scenario: whole-application scenario test (run with make scenarios)"]
+addopts = "-m 'not scenario'"
 
 [tool.importlinter]
 root_package = "src"
