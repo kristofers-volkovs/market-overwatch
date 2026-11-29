@@ -4,7 +4,7 @@
 
 - `make test` starts `db`, then runs `uv run pytest`. Tests run on host.
 - Real PostgreSQL always. Never SQLite, never mocked database.
-- No test contacts ss.lv or Discord. Ever. ss.lv HTTP faked with `httpx.MockTransport`; Discord via mocked `Interaction` or, in scenarios, `FakeDiscordServer`; no gateway.
+- No test contacts ss.lv or Discord. Ever. ss.lv HTTP faked with `httpx.MockTransport` (in scenarios, `FakeSslvSite`); Discord via mocked `Interaction` or, in scenarios, `FakeDiscordServer`; no gateway.
 - Mock only boundary Protocols, never internal implementation details.
 - Fixtures and tests fully typed; `make check` covers `tests/`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
 - `pytest-asyncio` in auto mode, session-scoped loop: write `async def test_...`, no marker needed.
@@ -38,30 +38,36 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 
 | Boundary | Fake |
 |----------|------|
-| ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/sslv/`). Sleep injected/patched — tests never really sleep |
+| ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/scrapers/sslv/`). Sleep and clock injected — tests never really sleep, retry waits included |
+| `SslvClientProtocol` in scraper tests | `mocker.AsyncMock(spec=SslvClientProtocol)` returning saved pages |
+| `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock`, `notifier_mock` fixtures in `tests/app/conftest.py` |
 | Protocol deps in service tests | `mocker.AsyncMock(spec=<Protocol>)` (pytest-mock) |
 | Database in service tests | Real — `session_factory` fixture |
-| Discord | Call cog command callback directly with mocked `Interaction` and mocked service returning fixed DTO; scenarios use `FakeDiscordServer` |
+| Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: owner, channel) and mocked service returning fixed DTO; scenarios use `FakeDiscordServer` |
 
-Parser tests (later) run against saved ss.lv pages in `tests/sslv/fixtures/`, never live pages. Save a fresh page when markup drifts.
+Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`video_list.html`, `flats_list.html`, `video_detail.html`), never live pages; small inline HTML covers edge cases a saved page lacks. Save a fresh page when markup drifts. Before committing a detail page, strip `table.contacts_table` down to its `Vieta:` row and replace the ad description (the own text of `#msg_div_msg`) with `Description removed from fixture.`; no seller name, phone or free text in the repository.
+
+`ScrapeService` runs the scrape as a background task. Service tests start it, then `await wait_for_notification()` (`tests/app/conftest.py`): the notifier mock sets an event, the wait times out after 1 s, then re-arms. Never sleep a fixed time to wait for it: await an event the mock sets (`wait_for_notification`, or an `asyncio.Event` in a side effect). The `scrape_service` fixture calls `close()` at teardown.
 
 ## Scenario Tests
 
-Cover what unit tests do not: real `build_app()`, migrations at start, command sync, command routing, real service on a real database, the reply payload.
+Cover what unit tests do not: real `build_app()`, migrations at start, command sync, command routing, the owner check, real services on a real database, real `SslvClient` and parsers on saved pages, the reply payload, background channel messages.
 
 - `make scenarios` runs only them (marker `scenario`); `make test` skips them.
 - Single scenario: `uv run pytest -m scenario tests/scenarios/test_ping.py` (after `make run-db`); without `-m scenario` nothing is selected.
 - Never contact Discord: discord.py pointed at local `FakeDiscordServer`, `bot.login()` without the gateway.
-- ss.lv is not faked: `build_app` wires the real `SslvClient`. No current scenario reaches it.
+- ss.lv is faked by `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request; `app.sslv.requests` records each request on arrival. Unserved URLs answer 404. Serve pages from `tests/scrapers/sslv/fixtures/`.
 - Database `market_overwatch_scenario`: created and dropped per scenario, migrated by `build_app` itself.
 - `pytestmark = pytest.mark.scenario` at the top of every module.
 - One test function per scenario. Docstring lists numbered prose steps; body has one `with step("..."):` block per step, so a failure names the step.
-- Invoke with `app.discord.invoke(name, **options)` → `Reply` (`type`, `content`, `ephemeral`, `payload`). Synced commands: `app.discord.registered_commands`. All bot requests: `app.server.requests`.
+- Invoke with `app.discord.invoke(name, **options)` (as the owner, `USER_ID`) or `app.discord.invoke_as(user_id, name, **options)` (e.g. `OTHER_USER_ID` from `harness/ids.py`) → `Reply` (`type`, `content`, `ephemeral`, `payload`). Synced commands: `app.discord.registered_commands`. All bot requests: `app.server.requests`.
+- Channel messages (the notifier's posts): `await app.discord.wait_for_channel_message()` → `ChannelMessage` (`content`, `files`: filename → bytes), the next one not yet returned; times out with a `ScenarioHarnessError`.
+- After a scrape's channel message, `await app.wait_for_scrape_to_end()` before the next `/scrape`: the fake records the message before the bot's send returns, so the one-scrape guard is held a few loop turns longer.
 - Check state by SQL through `app.session_factory`, never through services.
 - Bot uses a new Discord route → add it to `FakeDiscordServer`. Unknown routes fail the scenario.
 - `Gateway latency` is always `unknown` (no gateway).
 - `FakeDiscordServer` accepts any payload; a passing scenario does not prove Discord would accept it (length limits, embed shape, double responses).
-- `invoke` returns at the first reply; an error raised after replying, or work continuing after the reply, is not awaited. Deferred replies and follow-ups need that reworked first.
+- `invoke` returns at the first reply; an error raised after replying is not awaited. Work continuing after the reply is observed only through channel messages; deferred replies and follow-ups need the driver reworked first.
 
 ## Layout
 
@@ -71,7 +77,8 @@ Mirrors `src/`:
 |-----|--------|
 | `tests/configs/` | settings, exceptions |
 | `tests/db/` | migrations, session isolation, repositories |
-| `tests/sslv/` | client, parsers; `fixtures/` for saved HTML |
+| `tests/products/` | product models |
+| `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
 | `tests/app/` | services (own `conftest.py` for service builders) |
 | `tests/discord_bot/` | cog callbacks |
 | `tests/scenarios/` | whole-application scenarios; `harness/` for the fake Discord and driver |
@@ -94,4 +101,5 @@ Shared builders are fixtures in nearest `conftest.py` — never copy-pasted `mak
 - Services: behaviour through real database + mocked boundary Protocols.
 - Repositories: against real database via `session`.
 - Cogs: formatting of DTO into reply; error reply path once a command can fail.
-- Client: each required `SslvClient` behaviour (URL guard, spacing, cookieless, status/content-type/redirect handling).
+- Client: each required `SslvClient` behaviour (URL guard, spacing, cookieless, status/content-type/redirect handling, retries).
+- Scraper: `SslvScraper` over a mocked `SslvClientProtocol` serving saved pages: which URLs, in what order, page cap.

@@ -14,7 +14,7 @@ How www.ss.lv behaves, as observed. Each section carries its verification date. 
 - Search with the project's own User-Agent returned the same ad IDs in the same order as with a browser User-Agent (verified 2026-11-28).
 - No 429 or 503 observed in about 130 requests spaced 2–3 seconds apart. The rate the site tolerates is unknown and must stay unknown: never probe it.
 - Pages are server-rendered UTF-8 HTML. All content in initial HTML; no XHR/JSON data endpoints. Plain HTTP client suffices.
-- Sizes: list page ~53 KB raw / ~12 KB gzip; detail page ~39 KB. Request gzip.
+- Sizes: list page ~53 KB raw / ~12 KB gzip; video card detail page ~17 KB as saved, description and contacts stripped (2026-11-29). Request gzip.
 
 ## URL Anatomy (verified 2026-09-30)
 
@@ -86,9 +86,9 @@ Same markup on category lists and search results, across categories (checked: fl
 | Element | Selector / rule |
 |---------|-----------------|
 | Header row | `tr#head_line` — column names; map cells to header names |
-| Ad row | `tr` with id matching `^tr_\d+$`. `tr[id^=tr_]` alone also matches banner rows (`tr_bnr_712`) — skip them |
+| Ad row | `tr` with id matching `^tr_\d+$`. `tr[id^=tr_]` alone also matches banner rows (`tr_bnr_712`; one per saved video and flats list page, 2026-11-29) — skip them, counted as `not_an_ad` |
 | Ad ID | Digits in row id `tr_<ID>`. Also in title link id `dm_<ID>` and checkbox `name="mid[]"` value prefix. Not in detail URL |
-| Title link | `a.am` (id `dm_<ID>`), href = detail URL |
+| Title link | `a.am` (id `dm_<ID>`), href = detail URL. Text may hold inner newlines; join text nodes with a space |
 | Data cells | `td.msga2-o`; cars mileage uses `td.msga2-r` |
 | Thumbnail | `a#im<ID>`, image from `i.ss.lv` |
 | Search match highlight | `<span class="y">` in text cell |
@@ -97,7 +97,7 @@ Columns by page type:
 
 | Page type | Columns |
 |-----------|---------|
-| Category list (leaf) | Category-specific, from `tr#head_line`. Video cards: Sludinājumi, Marka, Apjoms Mb, Slots, Stāv., Cena (5 `td.msga2-o` per row) |
+| Category list (leaf) | Category-specific, from `tr#head_line`. Video cards: Sludinājumi, Marka, `Apjoms, Mb`, Slots, Stāv., Cena (5 `td.msga2-o` per row) |
 | Leaf-category search | Same structured columns as the leaf list |
 | Site-wide search | Checkbox, thumbnail, text cell, one price cell. Categories mixed; labelled in `div.ads_cat_names` (full path site-wide, leaf name in category search) |
 
@@ -110,14 +110,16 @@ Columns by page type:
 | Field | Selector |
 |-------|----------|
 | Attribute table | `table.options_list`; label `td.ads_opt_name`, value `td.ads_opt#tdo_N` |
-| Price | `td.ads_price#tdo_8`, label `td.ads_opt_name_big`; sits outside `table.options_list` |
-| Ad text | `#msg_div_msg` |
+| Price | `td.ads_price#tdo_8`, label `td.ads_opt_name_big`; its own table, outside `table.options_list` |
+| Ad text | own text of `#msg_div_msg` |
 | Date | `td.msg_footer`, text `Datums: 30.09.2026 20:27` |
 | Views | `#show_cnt_stat` |
 | Coordinates | gmap link `onclick`, `c=<lat>, <lon>, <zoom>`; absent on video cards, not universal |
 | Ad ID | `onclick="af('58034844','lv')"` on `#add-to-favorites-lnk` |
 | Deal type | last part of the h2 breadcrumb (`/ Pārdod`) |
 | Location | `td.ads_contacts` in the last row of `table.contacts_table`, label `Vieta:` |
+
+`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Select those tables and cells directly; never take text from `#msg_div_msg` itself, or the description comes along.
 
 Flats `tdo_N`: `20` city, `856` district, `11` street, `1` rooms, `3` area, `4` floor, `6` series, `2` house type, `1734` amenities. Other categories use other `N`; read labels from `td.ads_opt_name`.
 
