@@ -6,6 +6,8 @@ import httpx
 
 HTML_CONTENT_TYPE = "text/html; charset=utf-8"
 NOT_FOUND_HTML = "<html><body>scenario fake: not served</body></html>"
+# Real ss.lv sets a session cookie; the client must still never send one back.
+SESSION_COOKIE = "PHPSESSID=scenario; Path=/"
 
 
 class FakeSslvSite:
@@ -66,5 +68,5 @@ def html_response(*, status_code: int, html: str) -> httpx.Response:
     return httpx.Response(
         status_code,
         content=html.encode("utf-8"),
-        headers={"content-type": HTML_CONTENT_TYPE},
+        headers={"content-type": HTML_CONTENT_TYPE, "set-cookie": SESSION_COOKIE},
     )

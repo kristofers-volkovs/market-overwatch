@@ -272,6 +272,21 @@ class TestFakeSslvSite:
             SSLV_PAGE,
         ]
 
+    async def test_every_response_sets_a_session_cookie(self) -> None:
+        site = FakeSslvSite()
+        site.serve(url=SSLV_PAGE, html="<p>page</p>")
+        site.fail(url=SSLV_DETAIL_PREFIX + "failing.html", status_code=404)
+        async with httpx.AsyncClient(transport=site.transport) as client:
+            responses = [
+                await client.get(SSLV_PAGE),
+                await client.get(SSLV_DETAIL_PREFIX + "failing.html"),
+                await client.get(SSLV_DETAIL_PREFIX + "unserved.html"),
+            ]
+            # A client that keeps cookies sends it back, so step 7 can fail.
+            assert site.requests[-1].headers["cookie"] == "PHPSESSID=scenario"
+        for response in responses:
+            assert response.headers["set-cookie"] == "PHPSESSID=scenario; Path=/"
+
     async def test_failure_wins_over_served_page(self) -> None:
         site = FakeSslvSite()
         site.serve(url=SSLV_PAGE, html="<p>page</p>")
