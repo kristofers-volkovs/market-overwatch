@@ -32,7 +32,7 @@ class ScanStats(BaseModel):
     rows_seen: int
     products_fetched: int
     skipped_rows: dict[str, int]
-    # compose_message() of each failed page.
+    # One line per failed list or detail page.
     errors: tuple[str, ...]
     elapsed_seconds: float
     # A list page failed, so later pages were not read.

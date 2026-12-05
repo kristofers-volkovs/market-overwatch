@@ -125,7 +125,8 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
        order; no cookie sent, the settings' User-Agent on every request.
     8. Nothing personal in the CSV, nothing stored in the database.
     9. With 20 pages asked and page 2 failing, the result is partial: page 1's
-       rows still arrive as a CSV, and page 3 is never requested.
+       rows still arrive as a CSV, and page 3 is never requested. Every list
+       page is read before any detail page.
     10. The one-scrape guard is free again: a scrape of an unserved category is
         accepted and reports its failure without a file.
     """
@@ -244,18 +245,18 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         assert summary_line(
             opening="Scrape stopped early (a list page failed):", errors=2
         ).fullmatch(first_line), first_line
-        assert error_lines[0].startswith(DETAIL_FAILURE_LINE), error_lines
-        assert error_lines[1].startswith(
+        assert error_lines[0].startswith(
             f"- SslvError: HTTP 404 | url={LIST_URL}page2.html"
         ), error_lines
+        assert error_lines[1].startswith(DETAIL_FAILURE_LINE), error_lines
         assert len(csv_rows(message=message)) == ROW_COUNT - 1
         await app.wait_for_scrape_to_end()
         assert [
             str(request.url) for request in app.sslv.requests[requests_before:]
         ] == [
             LIST_URL,
-            *(ad.url for ad in FIXTURE_ADS),
             LIST_URL + "page2.html",
+            *(ad.url for ad in FIXTURE_ADS),
         ]
 
     with step("10. the guard is free again"):

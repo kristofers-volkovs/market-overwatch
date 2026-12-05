@@ -10,6 +10,7 @@ from src.discord_bot.formatting import MAX_TARGET_URL_LENGTH, shorten
 MAX_ERROR_LINES = 5
 MAX_ERROR_LINE_LENGTH = 150
 SCRAPE_FAILED_MESSAGE = "The scrape failed unexpectedly. See the log."
+CSV_NOT_ATTACHED_LINE = "The CSV could not be attached. See the log."
 
 
 def format_scan_summary(*, stats: ScanStats) -> str:
@@ -52,10 +53,17 @@ class ChannelNotifier:
         self.__client = client
 
     async def scrape_finished(
-        self, *, channel_id: int, stats: ScanStats, csv_file: CsvFile | None
+        self,
+        *,
+        channel_id: int,
+        stats: ScanStats,
+        csv_file: CsvFile | None,
+        csv_attach_failed: bool = False,
     ) -> None:
         channel = self.__channel(channel_id=channel_id)
         summary = format_scan_summary(stats=stats)
+        if csv_attach_failed:
+            summary = f"{summary}\n{CSV_NOT_ATTACHED_LINE}"
         if csv_file is None:
             await channel.send(summary, suppress_embeds=True)
             return

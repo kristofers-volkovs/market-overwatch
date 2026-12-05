@@ -7,7 +7,14 @@ from src.app.dto import CsvFile, ScanStats
 
 class ScrapeNotifierProtocol(Protocol):
     async def scrape_finished(
-        self, *, channel_id: int, stats: ScanStats, csv_file: CsvFile | None
-    ) -> None: ...
+        self,
+        *,
+        channel_id: int,
+        stats: ScanStats,
+        csv_file: CsvFile | None,
+        csv_attach_failed: bool = False,
+    ) -> None:
+        """Post the result; `csv_attach_failed` says an earlier post with the CSV failed."""
+        ...
 
     async def scrape_failed(self, *, channel_id: int) -> None: ...

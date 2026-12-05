@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.app import ScrapeService, StatusService
 from src.app.protocols import ScrapeNotifierProtocol
 from src.products import ListingRow, RawField, ScrapedProduct
-from src.scrapers import ScraperError
 from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
 
 FIXED_NOW = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
@@ -126,9 +125,7 @@ def wait_for_notification(notification_received: asyncio.Event) -> WaitForNotifi
 def serve_pages(scraper_mock: MagicMock) -> ServePages:
     """Make `list_pages` yield the given pages, then optionally raise `error`."""
 
-    def serve(
-        *, pages: Sequence[ListingPage], error: ScraperError | None = None
-    ) -> None:
+    def serve(*, pages: Sequence[ListingPage], error: Exception | None = None) -> None:
         async def listing(**_: object) -> AsyncIterator[ListingPage]:
             for page in pages:
                 yield page

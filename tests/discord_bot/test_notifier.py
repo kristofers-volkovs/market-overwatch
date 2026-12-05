@@ -142,6 +142,21 @@ class TestChannelNotifier:
             format_scan_summary(stats=stats), suppress_embeds=True
         )
 
+    async def test_scrape_finished_says_when_the_csv_could_not_be_attached(
+        self, notifier: ChannelNotifier, channel: MagicMock
+    ) -> None:
+        stats = build_stats(errors=("SslvError: HTTP 404",))
+
+        await notifier.scrape_finished(
+            channel_id=CHANNEL_ID, stats=stats, csv_file=None, csv_attach_failed=True
+        )
+
+        channel.send.assert_awaited_once_with(
+            f"{format_scan_summary(stats=stats)}\n"
+            "The CSV could not be attached. See the log.",
+            suppress_embeds=True,
+        )
+
     async def test_scrape_failed_sends_failure_message(
         self, notifier: ChannelNotifier, client: MagicMock, channel: MagicMock
     ) -> None:

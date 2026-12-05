@@ -3,6 +3,7 @@
 from src.configs.exceptions import (
     BaseAppError,
     collect_chain,
+    describe_exception,
     error_context,
     handle_error,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "Settings",
     "collect_chain",
     "configure_logging",
+    "describe_exception",
     "error_context",
     "handle_error",
 ]
