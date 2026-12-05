@@ -23,21 +23,33 @@ from src.scrapers.sslv.urls import (
 logger = logging.getLogger(__name__)
 
 
+def log_early_end(
+    *, page_url: str, reason: str, pages_read: int, total_pages: int
+) -> None:
+    logger.info(
+        "List ended early: %s %s, %d of %d pages read",
+        page_url,
+        reason,
+        pages_read,
+        total_pages,
+    )
+
+
 class SslvScraper:
     source: str = SSLV_SOURCE
 
     def __init__(self, *, client: SslvClientProtocol) -> None:
         self.__client = client
 
-    def resolve_target(self, *, url: str) -> ScanTarget:
-        return resolve_target(url=url)
+    def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget:
+        return resolve_target(url=url, query=query)
 
     async def list_pages(
         self, *, target: ScanTarget, max_pages: int
     ) -> AsyncGenerator[ListingPage]:
         """Yield pages 1 to min(max_pages, total); page 1's HTML also gives the total.
 
-        A redirect on a later page ends the list: ss.lv sends a page past the last to page 1.
+        A later page that redirects, or a later search page with no rows, ends the list.
         """
         first_url = list_page_url(target=target, page_number=1)
         first_html = await self.__client.fetch(url=first_url)
@@ -53,19 +65,29 @@ class SslvScraper:
                 if not exc.redirected:
                     raise
                 # The list shrank since page 1 (sslv_site.md "Pagination").
-                logger.info(
-                    "List ended early: %s redirected, %d of %d pages read",
-                    page_url,
-                    page_number - 1,
-                    total_pages,
+                log_early_end(
+                    page_url=page_url,
+                    reason="redirected",
+                    pages_read=page_number - 1,
+                    total_pages=total_pages,
                 )
                 return
-            yield self.__listing_page(
+            page = self.__listing_page(
                 html=html,
                 page_url=page_url,
                 page_number=page_number,
                 total_pages=total_pages,
             )
+            if target.query and not page.rows and not page.skipped_rows:
+                # A search page past the last is empty, not a redirect (sslv_site.md "Pagination").
+                log_early_end(
+                    page_url=page_url,
+                    reason="had no rows",
+                    pages_read=page_number - 1,
+                    total_pages=total_pages,
+                )
+                return
+            yield page
 
     async def fetch_product(
         self, *, row: ListingRow, scraped_at: datetime

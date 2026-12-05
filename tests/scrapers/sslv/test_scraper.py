@@ -7,10 +7,11 @@ import pytest
 from pytest_mock import MockerFixture
 
 from src.products import ListingRow
-from src.scrapers.protocols import ListingPage, ScraperProtocol
+from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
 from src.scrapers.sslv import SslvError, SslvScraper
 from src.scrapers.sslv.list_parser import SSLV_SOURCE, parse_total_pages
 from src.scrapers.sslv.protocols import SslvClientProtocol
+from src.scrapers.sslv.urls import list_page_url, resolve_target
 from tests.scrapers.sslv.conftest import read_fixture
 
 VIDEO_LIST_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
@@ -25,6 +26,11 @@ SINGLE_PAGE_HTML = (
     '<a class="am" href="/msg/lv/x/one.html">Ad one</a></div></td>'
     '<td class="msga2-o pp6">10 €</td></tr>'
     "</table></body></html>"
+)
+
+# The saved search page has no nav links; this one gives it three pages.
+SEARCH_LAST_PAGE_LINK = (
+    '<a class="navi" rel="prev" href="/lv/search-result/sell/page3.html?q=rtx+3060">'
 )
 
 
@@ -44,7 +50,7 @@ def fetched_urls(*, client: AsyncMock) -> list[str]:
 async def collect_pages(
     *, scraper: ScraperProtocol, url: str, max_pages: int
 ) -> list[ListingPage]:
-    target = scraper.resolve_target(url=url)
+    target = scraper.resolve_target(url=url, query=None)
     return [
         page async for page in scraper.list_pages(target=target, max_pages=max_pages)
     ]
@@ -122,7 +128,7 @@ class TestListPages:
         client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
         client.fetch.side_effect = fetch
         scraper = SslvScraper(client=client)
-        target = scraper.resolve_target(url=VIDEO_LIST_URL)
+        target = scraper.resolve_target(url=VIDEO_LIST_URL, query=None)
         yielded_pages: list[ListingPage] = []
 
         with pytest.raises(SslvError) as error_info:
@@ -211,6 +217,80 @@ class TestListPages:
             await collect_pages(scraper=scraper, url=VIDEO_LIST_URL, max_pages=20)
 
         assert error_info.value.url == failing_url
+
+
+class TestSearchListing:
+    @pytest.fixture
+    def search_target(self) -> ScanTarget:
+        return resolve_target(url=None, query="rtx 3060")
+
+    async def test_empty_first_search_page_is_an_empty_list(
+        self, mocker: MockerFixture, search_target: ScanTarget
+    ) -> None:
+        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
+        client.fetch.return_value = read_fixture("search_empty.html")
+        scraper = SslvScraper(client=client)
+
+        pages = [
+            page async for page in scraper.list_pages(target=search_target, max_pages=3)
+        ]
+
+        assert [(page.page_number, page.total_pages, page.rows) for page in pages] == [
+            (1, 1, ())
+        ]
+        assert client.fetch.await_count == 1
+
+    async def test_empty_later_search_page_ends_the_list(
+        self,
+        mocker: MockerFixture,
+        caplog: pytest.LogCaptureFixture,
+        search_target: ScanTarget,
+    ) -> None:
+        first_html = read_fixture("search_list.html") + SEARCH_LAST_PAGE_LINK
+        second_url = list_page_url(target=search_target, page_number=2)
+        client = client_serving(
+            mocker=mocker,
+            pages={
+                list_page_url(target=search_target, page_number=1): first_html,
+                second_url: read_fixture("search_empty.html"),
+            },
+        )
+        scraper = SslvScraper(client=client)
+        caplog.set_level(logging.INFO, logger="src.scrapers.sslv.scraper")
+
+        pages = [
+            page
+            async for page in scraper.list_pages(target=search_target, max_pages=20)
+        ]
+
+        assert [page.page_number for page in pages] == [1]
+        assert client.fetch.await_count == 2
+        [record] = [
+            record
+            for record in caplog.records
+            if record.name == "src.scrapers.sslv.scraper"
+        ]
+        assert record.levelno == logging.INFO
+        assert second_url in record.getMessage()
+
+    async def test_search_pages_are_requested_with_the_query(
+        self, mocker: MockerFixture, search_target: ScanTarget
+    ) -> None:
+        html = read_fixture("search_list.html") + SEARCH_LAST_PAGE_LINK
+        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
+        client.fetch.return_value = html
+        scraper = SslvScraper(client=client)
+
+        pages = [
+            page
+            async for page in scraper.list_pages(target=search_target, max_pages=20)
+        ]
+
+        assert [page.page_number for page in pages] == [1, 2, 3]
+        assert fetched_urls(client=client) == [
+            list_page_url(target=search_target, page_number=page_number)
+            for page_number in (1, 2, 3)
+        ]
 
 
 class TestFetchProduct:

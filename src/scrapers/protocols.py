@@ -6,17 +6,19 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from src.products import ListingRow, ScrapedProduct
+from src.products import FilterValue, ListingRow, ScrapedProduct
 
 
 class ScanTarget(BaseModel):
-    """A resolved category to scan."""
+    """A resolved category, search or both to scan; query is empty without search words."""
 
     model_config = ConfigDict(frozen=True)
 
     source: str
     category_path: str
     display_url: str
+    query: str = ""
+    filters: tuple[FilterValue, ...] = ()
     # Read only by the scraper that made it.
     payload: dict[str, str]
 
@@ -35,7 +37,7 @@ class ListingPage(BaseModel):
 class ScraperProtocol(Protocol):
     source: str
 
-    def resolve_target(self, *, url: str) -> ScanTarget: ...
+    def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget: ...
 
     def list_pages(
         self, *, target: ScanTarget, max_pages: int

@@ -1,3 +1,5 @@
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 
 from src.scrapers.protocols import ScanTarget
@@ -12,6 +14,7 @@ from src.scrapers.sslv.urls import (
 VIDEO_PREFIX = "https://www.ss.lv/lv/electronics/computers/completing-pc"
 VIDEO_CATEGORY_PATH = "electronics/computers/completing-pc/video"
 VIDEO_LIST_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
+VIDEO = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/"
 
 
 class TestResolveTarget:
@@ -30,7 +33,7 @@ class TestResolveTarget:
         ],
     )
     def test_accepts_category_list_url(self, url: str) -> None:
-        target = resolve_target(url=url)
+        target = resolve_target(url=url, query=None)
 
         assert target == ScanTarget(
             source=SSLV_SOURCE,
@@ -41,7 +44,8 @@ class TestResolveTarget:
 
     def test_replaces_action_with_sell(self) -> None:
         target = resolve_target(
-            url="https://www.ss.lv/lv/real-estate/flats/riga/centre/hand_over/"
+            url="https://www.ss.lv/lv/real-estate/flats/riga/centre/hand_over/",
+            query=None,
         )
 
         assert target.category_path == "real-estate/flats/riga/centre"
@@ -72,7 +76,7 @@ class TestResolveTarget:
     )
     def test_refuses_non_category_url(self, url: str) -> None:
         with pytest.raises(SslvError) as error_info:
-            resolve_target(url=url)
+            resolve_target(url=url, query=None)
 
         assert error_info.value.retryable is False
         assert error_info.value.url == url
@@ -101,7 +105,7 @@ class TestResolveTarget:
     )
     def test_refuses_robots_disallowed_shape(self, url: str) -> None:
         with pytest.raises(SslvError) as error_info:
-            resolve_target(url=url)
+            resolve_target(url=url, query=None)
 
         assert error_info.value.retryable is False
         assert error_info.value.url == url
@@ -118,7 +122,7 @@ class TestResolveTarget:
     )
     def test_refuses_list_modifier_inside_category(self, url: str) -> None:
         with pytest.raises(SslvError) as error_info:
-            resolve_target(url=url)
+            resolve_target(url=url, query=None)
 
         assert error_info.value.retryable is False
         assert error_info.value.url == url
@@ -147,23 +151,70 @@ class TestResolveTarget:
     )
     def test_refuses_segment_not_shaped_like_a_category(self, url: str) -> None:
         with pytest.raises(SslvError) as error_info:
-            resolve_target(url=url)
+            resolve_target(url=url, query=None)
 
         assert error_info.value.retryable is False
         assert error_info.value.url == url
 
+    def test_url_and_query_search_inside_the_category(self) -> None:
+        target = resolve_target(url=VIDEO, query="3060")
+
+        assert target.category_path == "electronics/computers/completing-pc/video"
+        assert target.query == "3060"
+        assert target.display_url == VIDEO + "search-result/sell/?q=3060"
+        assert (
+            list_page_url(target=target, page_number=2)
+            == VIDEO + "search-result/sell/page2.html?q=3060"
+        )
+
+    def test_query_only_searches_the_whole_site(self) -> None:
+        target = resolve_target(url=None, query="  rtx   3060 ")
+
+        assert target.category_path == ""
+        assert target.query == "rtx 3060"
+        assert (
+            target.display_url == "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
+        )
+
+    def test_query_is_encoded_as_one_parameter(self) -> None:
+        target = resolve_target(url=None, query="spēļu & co #1 ?+")
+
+        assert parse_qs(urlsplit(target.display_url).query) == {
+            "q": ["spēļu & co #1 ?+"]
+        }
+        assert urlsplit(target.display_url).fragment == ""
+
+    @pytest.mark.parametrize(("url", "query"), [(None, None), ("", "  "), (None, "")])
+    def test_refuses_when_neither_is_given(
+        self, url: str | None, query: str | None
+    ) -> None:
+        with pytest.raises(SslvError, match="give a url, search words or both"):
+            resolve_target(url=url, query=query)
+
+    def test_search_url_is_still_refused_with_a_query(self) -> None:
+        with pytest.raises(SslvError):
+            resolve_target(url="https://www.ss.lv/lv/search-result/?q=rtx", query="rtx")
+
 
 class TestListPageUrl:
     def test_first_page_is_list_url(self) -> None:
-        target = resolve_target(url=VIDEO_LIST_URL)
+        target = resolve_target(url=VIDEO_LIST_URL, query=None)
 
         assert list_page_url(target=target, page_number=1) == VIDEO_LIST_URL
 
     def test_later_page_appends_page_file(self) -> None:
-        target = resolve_target(url=VIDEO_LIST_URL)
+        target = resolve_target(url=VIDEO_LIST_URL, query=None)
 
         assert (
             list_page_url(target=target, page_number=3) == f"{VIDEO_LIST_URL}page3.html"
+        )
+
+    def test_first_search_page_has_no_page_file(self) -> None:
+        target = resolve_target(url=None, query="rtx 3060")
+
+        assert (
+            list_page_url(target=target, page_number=1)
+            == "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
         )
 
 

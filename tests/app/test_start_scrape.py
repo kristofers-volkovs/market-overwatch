@@ -83,7 +83,7 @@ class TestStartScrape:
         assert started.target_url == TARGET.display_url
         assert started.pages == 20
         assert started.estimated_seconds == 20 * 31 * REQUEST_DELAY_SECONDS
-        scraper_mock.resolve_target.assert_called_once_with(url=URL)
+        scraper_mock.resolve_target.assert_called_once_with(url=URL, query=None)
         scraper_mock.list_pages.assert_called_once_with(target=TARGET, max_pages=20)
 
     async def test_invalid_url_raises_before_any_fetch(

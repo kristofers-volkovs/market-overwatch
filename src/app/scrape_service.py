@@ -59,7 +59,7 @@ class ScrapeService:
         if self.__task is not None and not self.__task.done():
             raise ScrapeAlreadyRunningError("a scrape is already running")
         try:
-            target = self.__scraper.resolve_target(url=url)
+            target = self.__scraper.resolve_target(url=url, query=None)
         except ScraperError as exc:
             raise InvalidScrapeUrlError(exc.msg) from exc
         page_limit = min(pages, MAX_PAGES)
