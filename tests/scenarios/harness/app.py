@@ -133,7 +133,8 @@ async def run_scenario_app(*, settings: Settings) -> AsyncGenerator[ScenarioApp]
         teardown.push_async_callback(server.stop)
 
         # Patching BASE reaches interaction replies only while webhooks share this Route.
-        if discord.webhook.async_.Route is not discord.http.Route:
+        # Read through vars(): Route is imported there but not in the module's __all__.
+        if vars(discord.webhook.async_)["Route"] is not discord.http.Route:
             raise ScenarioHarnessError(
                 "discord.webhook.async_.Route is not discord.http.Route: "
                 "interaction replies would bypass the fake Discord server"
