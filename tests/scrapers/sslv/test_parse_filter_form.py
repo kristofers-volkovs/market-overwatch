@@ -20,6 +20,13 @@ PRICE_MAXIMUM = FilterValue(
 CONDITION_USED = FilterValue(
     key="opt[352]", label="Stāv.", value="6752", display="lietota"
 )
+LONE_MINIMUM_FORM = """<form id="filter_frm">
+<input name="topt[8][min]" value="">
+</form>"""
+UNEQUAL_SIDES_FORM = """<form id="filter_frm">
+<select name="topt[1][min]"><option value=""></option><option value="1">1</option></select>
+<select name="topt[1][max]"><option value=""></option><option value="2">2</option></select>
+</form>"""
 
 
 @pytest.fixture
@@ -110,6 +117,16 @@ class TestParseFilterForm:
 
         assert error_info.value.url == VIDEO_URL
 
+    def test_unknown_field_shape_raises(self) -> None:
+        with pytest.raises(SslvError, match=r"topt\[8\] has an unknown shape"):
+            parse_filter_form(html=LONE_MINIMUM_FORM, page_url=VIDEO_URL)
+
+    def test_range_choice_with_different_side_options_raises(self) -> None:
+        with pytest.raises(
+            SslvError, match=r"topt\[1\] has different minimum and maximum choices"
+        ):
+            parse_filter_form(html=UNEQUAL_SIDES_FORM, page_url=FLATS_URL)
+
 
 class TestFilterPostData:
     def test_every_name_is_sent_with_the_filters_filled(
@@ -186,6 +203,37 @@ class TestFilterPostData:
 
         with pytest.raises(SslvError):
             filter_post_data(form=video_form, filters=[price], page_url=VIDEO_URL)
+
+    @pytest.mark.parametrize(
+        "empty_filter",
+        [
+            FilterValue(key="topt[8]", label="Cena", minimum="", display="min"),
+            FilterValue(
+                key="topt[8]", label="Cena", minimum="  ", maximum="300", display="x"
+            ),
+            FilterValue(key="topt[8]", label="Cena", maximum="", display="max"),
+            FilterValue(key="topt[8]", label="Cena", maximum=" \t", display="max"),
+            FilterValue(key="topt[24]", label="Modelis", value="", display=""),
+            FilterValue(key="topt[24]", label="Modelis", value="   ", display=""),
+        ],
+        ids=[
+            "empty minimum",
+            "whitespace minimum beside a maximum",
+            "empty maximum",
+            "whitespace maximum",
+            "empty value",
+            "whitespace value",
+        ],
+    )
+    def test_empty_bound_or_value_raises(
+        self, video_form: ParsedFilterForm, empty_filter: FilterValue
+    ) -> None:
+        with pytest.raises(SslvError, match="empty") as error_info:
+            filter_post_data(
+                form=video_form, filters=[empty_filter], page_url=VIDEO_URL
+            )
+
+        assert error_info.value.retryable is False
 
 
 class TestFilterEchoMismatches:

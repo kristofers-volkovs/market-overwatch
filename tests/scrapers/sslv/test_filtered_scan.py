@@ -255,20 +255,32 @@ class TestFilteredListing:
             "sid": FILTER_SID,
         }
 
-    async def test_redirect_on_a_later_page_ends_the_list(self) -> None:
+    async def test_redirect_on_a_later_page_fails_the_scan_after_page_one(
+        self,
+    ) -> None:
         site = FakeFilterSite(
             filtered_html=with_second_page(
                 html=read_fixture("video_list_filtered.html")
             )
         )
+        pages: list[ListingPage] = []
 
         async with scraper_on(site=site) as scraper:
-            pages = await collect_pages(
+            target = video_target(
                 scraper=scraper, filters=[PRICE_AT_MOST_300, USED_CONDITION]
             )
+            with pytest.raises(
+                SslvError, match="filter was lost or the list shrank"
+            ) as exc_info:
+                async for page in scraper.list_pages(target=target, max_pages=20):
+                    pages.append(page)
 
         assert [page.page_number for page in pages] == [1]
         assert requested(site=site)[-1] == ("GET", VIDEO + "filter/page2.html")
+        assert exc_info.value.retryable is False
+        cause = exc_info.value.__cause__
+        assert isinstance(cause, SslvError)
+        assert cause.redirected is True
 
     async def test_filter_matching_nothing_is_an_empty_list(self) -> None:
         site = FakeFilterSite(

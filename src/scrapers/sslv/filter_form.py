@@ -188,6 +188,13 @@ def post_values(
                 retryable=False,
             )
         values = {field.key: filter_value.value}
+    # An empty value posts "", which echoes back as "" and filters nothing.
+    if not all(value.strip() for value in values.values()):
+        raise SslvError(
+            f"filter {field.key} has an empty minimum, maximum or value",
+            url=page_url,
+            retryable=False,
+        )
     if field.kind in CHOICE_KINDS:
         offered = {choice.value for choice in field.choices}
         if not offered.issuperset(values.values()):

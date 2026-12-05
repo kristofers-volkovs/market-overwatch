@@ -98,7 +98,8 @@ class SslvScraper:
     ) -> AsyncGenerator[ListingPage]:
         """Yield pages 1 to min(max_pages, total); page 1's HTML also gives the total.
 
-        A later page that redirects, or a later search page with no rows, ends the list.
+        A later page that redirects, or a later search page with no rows, ends the list;
+        on a filtered list such a redirect fails the scan, as the filter may be lost.
         A target with filters is listed in its own cookie session, every page's echo checked.
         """
         if target.filters:
@@ -184,6 +185,13 @@ class SslvScraper:
                 except SslvError as exc:
                     if not exc.redirected:
                         raise
+                    if sent is not None:
+                        # A lost filter session answers the same way (sslv_site.md "Category Filters").
+                        raise SslvError(
+                            "filter was lost or the list shrank",
+                            url=page_url,
+                            retryable=False,
+                        ) from exc
                     # The list shrank since page 1 (sslv_site.md "Pagination").
                     log_early_end(
                         page_url=page_url,
