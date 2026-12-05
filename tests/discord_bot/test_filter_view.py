@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -14,6 +15,10 @@ from src.discord_bot.filter_view import (
 from src.products import FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
 from tests.scrapers.sslv.conftest import read_fixture
+
+if TYPE_CHECKING:
+    # Importing it at run time hits a circular import inside discord.py.
+    from discord.types.interactions import SelectMessageComponentInteractionData
 
 TARGET_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 VIDEO_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
@@ -101,6 +106,25 @@ def button_labels(*, view: discord.ui.View) -> list[str | None]:
     return [
         child.label for child in view.children if isinstance(child, discord.ui.Button)
     ]
+
+
+def pick(*, select: discord.ui.Select[discord.ui.View], values: list[str]) -> None:
+    """Hold `values` as picked, the way discord.py does when a select interaction arrives."""
+    data: SelectMessageComponentInteractionData = {
+        "component_type": 3,
+        "custom_id": select.custom_id,
+        "values": values,
+    }
+    select._refresh_state(MagicMock(spec=discord.Interaction), data)
+
+
+def press(*, view: discord.ui.View, label: str) -> discord.ui.Button[discord.ui.View]:
+    [button] = [
+        child
+        for child in view.children
+        if isinstance(child, discord.ui.Button) and child.label == label
+    ]
+    return button
 
 
 def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:
@@ -400,6 +424,24 @@ class TestSetting:
         assert prompt.chosen == ()
         interaction.response.edit_message.assert_not_awaited()
 
+    async def test_typed_choice_with_near_misses_says_none_matches(
+        self,
+        prompt: FilterPrompt,
+        interaction: MagicMock,
+        fields_by_label: dict[str, FilterField],
+    ) -> None:
+        await prompt.text_submitted(
+            interaction=interaction,
+            key=key_of(fields_by_label=fields_by_label, label="Iela"),
+            text="brivbas",
+        )
+
+        interaction.response.send_message.assert_awaited_once()
+        reply: str = interaction.response.send_message.await_args.args[0]
+        assert reply.startswith("Iela: no option matches 'brivbas'; did you mean: ")
+        assert "Brīvības" in reply
+        assert prompt.chosen == ()
+
     async def test_typed_choice_with_no_match_says_so(
         self,
         prompt: FilterPrompt,
@@ -454,6 +496,53 @@ class TestSetting:
         assert [filter_value.display for filter_value in prompt.chosen] == ["2 to 3"]
         assert_redrawn(interaction=interaction, prompt=prompt)
 
+    async def test_range_choice_dropdowns_picked_and_set_apply_the_range(
+        self,
+        prompt: FilterPrompt,
+        interaction: MagicMock,
+        fields_by_label: dict[str, FilterField],
+    ) -> None:
+        rooms_key = key_of(fields_by_label=fields_by_label, label="Istabas")
+        await prompt.field_picked(interaction=interaction, key=rooms_key)
+        view = swapped_view(interaction=interaction)
+        minimum, maximum = selects(view=view)
+        pick(select=minimum, values=["2"])
+        pick(select=maximum, values=["4"])
+        interaction.response.reset_mock()
+
+        await press(view=view, label="Set").callback(interaction)
+
+        assert prompt.chosen == (
+            FilterValue(
+                key=rooms_key,
+                label="Istabas",
+                minimum="2",
+                maximum="4",
+                display="2 to 4",
+            ),
+        )
+        assert_redrawn(interaction=interaction, prompt=prompt)
+
+    async def test_range_choice_set_with_one_side_picked(
+        self,
+        prompt: FilterPrompt,
+        interaction: MagicMock,
+        fields_by_label: dict[str, FilterField],
+    ) -> None:
+        rooms_key = key_of(fields_by_label=fields_by_label, label="Istabas")
+        await prompt.field_picked(interaction=interaction, key=rooms_key)
+        view = swapped_view(interaction=interaction)
+        minimum, _ = selects(view=view)
+        pick(select=minimum, values=["3"])
+        interaction.response.reset_mock()
+
+        await press(view=view, label="Set").callback(interaction)
+
+        assert prompt.chosen == (
+            FilterValue(key=rooms_key, label="Istabas", minimum="3", display="min 3"),
+        )
+        assert_redrawn(interaction=interaction, prompt=prompt)
+
 
 class TestButtons:
     async def test_back_returns_to_the_prompt_unchanged(
@@ -499,7 +588,10 @@ class TestButtons:
         interaction: MagicMock,
         on_confirm: AsyncMock,
         fields_by_label: dict[str, FilterField],
+        mocker: MockerFixture,
     ) -> None:
+        second_interaction: MagicMock = mocker.MagicMock(spec=discord.Interaction)
+        second_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
         await prompt.range_submitted(
             interaction=interaction,
             key=key_of(fields_by_label=fields_by_label, label="Cena"),
@@ -509,9 +601,12 @@ class TestButtons:
         interaction.response.reset_mock()
 
         await prompt.confirm(interaction=interaction)
-        await prompt.confirm(interaction=interaction)
+        await prompt.confirm(interaction=second_interaction)
 
         on_confirm.assert_awaited_once_with(interaction, (PRICE_MAX_300,))
+        second_interaction.response.send_message.assert_awaited_once_with(
+            "Already started.", ephemeral=True
+        )
         assert prompt.is_finished()
         assert all(
             isinstance(child, discord.ui.Select | discord.ui.Button) and child.disabled

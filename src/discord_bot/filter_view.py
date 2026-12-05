@@ -7,6 +7,7 @@ from typing import Protocol
 import discord
 
 from src.app import (
+    ChoiceMatch,
     FilterForm,
     FilterInputError,
     build_choice_value,
@@ -137,9 +138,7 @@ class FilterPrompt(discord.ui.View):
                 match = match_choice(field=field, text=text)
                 if match.choice is None:
                     await interaction.response.send_message(
-                        no_single_match_reply(
-                            field=field, text=text, suggestions=match.suggestions
-                        ),
+                        no_single_match_reply(field=field, text=text, match=match),
                         ephemeral=True,
                     )
                     return
@@ -171,6 +170,7 @@ class FilterPrompt(discord.ui.View):
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
         if self.__confirmed:
+            await interaction.response.send_message("Already started.", ephemeral=True)
             return
         self.__confirmed = True
         for child in self.children:
@@ -195,12 +195,14 @@ class FilterPrompt(discord.ui.View):
         await interaction.response.edit_message(content=self.render(), view=self)
 
 
-def no_single_match_reply(
-    *, field: FilterField, text: str, suggestions: tuple[str, ...]
-) -> str:
-    if suggestions:
-        return f"{field.label}: several options match: {', '.join(suggestions)}"
-    return f"{field.label}: no option matches {text.strip()!r}"
+def no_single_match_reply(*, field: FilterField, text: str, match: ChoiceMatch) -> str:
+    no_match = f"{field.label}: no option matches {text.strip()!r}"
+    if not match.suggestions:
+        return no_match
+    suggestions = ", ".join(match.suggestions)
+    if match.near_misses:
+        return f"{no_match}; did you mean: {suggestions}"
+    return f"{field.label}: several options match: {suggestions}"
 
 
 class InteractionAction(Protocol):

@@ -70,9 +70,13 @@ class FilterForm(BaseModel):
 
 
 class ChoiceMatch(BaseModel):
-    """Typed text matched against a choice field: one choice, or labels to suggest."""
+    """Typed text matched against a choice field: one choice, or labels to suggest.
+
+    `near_misses` is True when no option contains the text and the suggestions are close spellings.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     choice: FilterChoice | None
     suggestions: tuple[str, ...]
+    near_misses: bool = False

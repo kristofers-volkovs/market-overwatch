@@ -113,6 +113,17 @@ class TestBuildRangeValue:
             build_range_value(field=rooms, minimum="9", maximum="")
         assert "not one of the options" in raised.value.msg
 
+    def test_range_choice_refuses_minimum_after_maximum(
+        self, rooms: FilterField
+    ) -> None:
+        with pytest.raises(FilterInputError) as raised:
+            build_range_value(field=rooms, minimum="4", maximum="2")
+
+        assert raised.value.msg == "Istabas: minimum is above maximum"
+        assert build_range_value(field=rooms, minimum="3", maximum="3").display == (
+            "3 to 3"
+        )
+
     def test_range_choice_needs_a_side(self, rooms: FilterField) -> None:
         with pytest.raises(FilterInputError) as raised:
             build_range_value(field=rooms, minimum="", maximum="")
@@ -165,6 +176,7 @@ class TestMatchChoice:
 
         assert match.choice is None
         assert set(match.suggestions) == {"Brīvības", "Bruņinieku", "Pulkv. Brieža"}
+        assert match.near_misses is False
 
     def test_no_match_gives_no_choice(self, street: FilterField) -> None:
         match = match_choice(field=street, text="zzzz")
@@ -177,6 +189,7 @@ class TestMatchChoice:
 
         assert match.choice is None
         assert "Brīvības" in match.suggestions
+        assert match.near_misses is True
 
     def test_suggestions_are_capped_at_ten(self, street: FilterField) -> None:
         match = match_choice(field=street, text="a")

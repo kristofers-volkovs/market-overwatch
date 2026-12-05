@@ -14,7 +14,10 @@ WHOLE_NUMBER = re.compile(r"\d+")
 
 
 def build_range_value(*, field: FilterField, minimum: str, maximum: str) -> FilterValue:
-    """A range from two sides, either may be empty; text ranges take whole numbers only."""
+    """A range from two sides, either may be empty; text ranges take whole numbers only.
+
+    A minimum above the maximum is refused: by number for text, by option order for choices.
+    """
     minimum_text = minimum.strip()
     maximum_text = maximum.strip()
     if not minimum_text and not maximum_text:
@@ -22,6 +25,14 @@ def build_range_value(*, field: FilterField, minimum: str, maximum: str) -> Filt
     if field.kind == FilterKind.RANGE_CHOICE:
         minimum_choice = range_choice(field=field, value=minimum_text)
         maximum_choice = range_choice(field=field, value=maximum_text)
+        # Choice values are ids, so the options' order says which is higher.
+        if (
+            minimum_choice is not None
+            and maximum_choice is not None
+            and field.choices.index(minimum_choice)
+            > field.choices.index(maximum_choice)
+        ):
+            raise FilterInputError(f"{field.label}: minimum is above maximum")
         return FilterValue(
             key=field.key,
             label=field.label,
@@ -98,6 +109,7 @@ def match_choice(*, field: FilterField, text: str) -> ChoiceMatch:
     return ChoiceMatch(
         choice=None,
         suggestions=tuple(labels_by_folded[match] for match in close_matches),
+        near_misses=True,
     )
 
 
