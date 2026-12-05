@@ -46,7 +46,7 @@ Pagination:
 - Nav links `a.navi` with `rel="next"` / `rel="prev"`; the current page is `button.navia`. No nav links = one page.
 - Page numbers are windowed: page 1 shows only 1–9, a late page shows `1` and the eight before it. Never read the total from the numbers (verified 2026-11-28).
 - Total pages: on page 1, "Iepriekšējie" (`rel="prev"`) wraps to the last page; the `N` in its `pageN.html` href is the total (flats centre: `page30.html`; a search: `page50.html`). On the last page "Nākamie" wraps to page 1.
-- Past the last page: a category list redirects to page 1 (verified 2026-09-30); a search returns 200 with no rows and the text "netika atrasts neviens sludinājums" (verified 2026-11-28). No 404 either way.
+- Past the last page: a category list redirects to page 1 (verified 2026-09-30); a search returns 200 with no rows and the text "netika atrasts neviens sludinājums" (verified 2026-11-28). No 404 either way. The empty search page still has `tr#head_line` (`Sludinājumi`, `Cena`), so `parse_listing_rows` reads it as a page with no rows, not as a failure (saved page `search_empty.html`, 2026-12-05).
 - So a list that shrinks between reading page 1 and requesting page N redirects page N. `SslvScraper.list_pages` takes a redirect on any page after the first as the end of the list (logged at INFO, not an error); a redirect on page 1 is a failure.
 
 `/ru/` mirrors `/lv/` one to one: `/ru/{same path}/sell/` returned the same ads in the same order, detail links are `/msg/ru/{same path}/{same slug}.html` (verified 2026-11-28).
@@ -101,7 +101,7 @@ Columns by page type:
 |-----------|---------|
 | Category list (leaf) | Category-specific, from `tr#head_line`. Video cards: Sludinājumi, Marka, `Apjoms, Mb`, Slots, Stāv., Cena (5 `td.msga2-o` per row) |
 | Leaf-category search | Same structured columns as the leaf list |
-| Site-wide search | Checkbox, thumbnail, text cell, one price cell. Categories mixed; labelled in `div.ads_cat_names` (full path site-wide, leaf name in category search) |
+| Site-wide search | Checkbox, thumbnail, text cell, one price cell. Categories mixed; labelled in `div.ads_cat_names` (full path site-wide, leaf name in category search). `tr#head_line` has two cells, the ad text column and `Cena`, so the list parser reads these rows unchanged, one row field `Cena` (saved page `search_list.html`, 2026-12-05: 16 rows, one banner row, no nav links) |
 
 - Region line `div.ads_region` (e.g. `Rīga`) under the ad text: present on every video card row, list and search alike; absent on flats rows, where the path already names the district (verified 2026-11-28). Treat it as optional.
 - Row text truncated: video-card list ~74–76 chars cut mid-word, no ellipsis; site-wide search ~95 chars. Full text only on detail page. This row text is the start of the ad's description; the list parser keeps it as the row `title` (the CSV `title` column), so a title holds whatever the seller typed there.
@@ -204,13 +204,18 @@ Applying a filter needs a cookie jar and three steps:
 3. GET `.../filter/` → 200, filtered. Later pages: `.../filter/pageN.html` with the same jar.
 
 - Three requests is the minimum. Reproduced on two fresh jars, 2026-11-28: POST first stored nothing; GET, POST, GET was filtered at once.
-- Applied values are echoed in the form: `<input name="topt[8][max]" value="400">`. Check them before trusting the rows.
+- Applied values are echoed in the form: `<input name="topt[8][max]" value="400">`; a select marks the applied option, `<option selected value="6752">` (verified 2026-12-05, saved page `video_list_filtered.html`: price maximum 300 and condition `lietota`, 33 rows, all at or under 300 and `lietota`). Check them before trusting the rows.
+- A POST of only the `topt[...]` and `opt[...]` names, without `sid`, is stored (verified 2026-12-05). Its `Location` is a path, not a full URL: `/lv/.../sell/filter/`.
+- On a filtered page the `sid` select's chosen option is the `.../sell/filter/` URL, and the form action is unchanged.
+- A filter that matches no ad: GET `.../filter/` is still 200 with `tr#head_line`, the echo intact and no ad rows; no "netika atrasts" text (verified 2026-12-05, `video_list_filtered_empty.html`, price maximum 1). So a no-match filter can be told apart from a lost one, which redirects.
+- A second POST in the same session replaces the stored filter.
+- How a typed text field (`topt[24]`) is echoed is unknown.
 - Range maximum is inclusive.
 - Filter not stored, or no cookie: GET `.../filter/` → 302 to the unfiltered category.
 
 ## Sessions and Cookies (verified 2026-09-30; leak behaviour 2026-10-03; corrected 2026-11-28)
 
-- Cookies: `PHPSESSID` (HttpOnly), `LG=lv`, `sid`.
+- Cookies: `PHPSESSID` (HttpOnly), `LG=lv`, `sid`. In a filter session the first `/filter/` GET set `PHPSESSID` and `LG`, the POST set `sid`, and the filtered GET set `sid` again (seen 2026-12-05).
 - Plain category list GETs set no cookies. Detail pages, search pages and `/filter/` requests set `PHPSESSID` when none is sent. `sid` is set by the first `/filter/` request that arrives with a `PHPSESSID`.
 - Category filters live only in the session (see Category Filters).
 - Search form region choice produces `*_f/` paths (robots-disallowed). Search form period is session-held; it has no URL form (see Search).
