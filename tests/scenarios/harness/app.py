@@ -1,7 +1,7 @@
 """Boot the real application against the fake Discord server and its own database."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 
@@ -68,7 +68,7 @@ class ScenarioApp:
 @asynccontextmanager
 async def maintenance_connection(
     *, settings: Settings
-) -> AsyncIterator[AsyncConnection]:
+) -> AsyncGenerator[AsyncConnection]:
     """A connection to the `postgres` database, for statements about other databases."""
     maintenance_engine = create_async_engine(
         settings.database_url(database=MAINTENANCE_DATABASE_NAME),
@@ -114,7 +114,7 @@ async def scenario_database_exists(*, settings: Settings) -> bool:
 
 
 @asynccontextmanager
-async def run_scenario_app(*, settings: Settings) -> AsyncIterator[ScenarioApp]:
+async def run_scenario_app(*, settings: Settings) -> AsyncGenerator[ScenarioApp]:
     """Fresh database, fake Discord and ss.lv, real `build_app()` logged in; no gateway."""
     if settings.POSTGRES_DB != SCENARIO_DATABASE_NAME:
         raise ScenarioHarnessError(
