@@ -6,7 +6,7 @@
 
 ## Quality Pipeline
 
-`make check` (mutating) runs in sequence; steps 1–3 cover `src/` and `tests/`:
+`make check` (mutating) runs in sequence; steps 1–3 cover `src/`, `tests/`, `scenarios/` and the root `conftest.py`:
 
 1. `ruff check --fix` — lint + auto-fix
 2. `ruff format` — formatting

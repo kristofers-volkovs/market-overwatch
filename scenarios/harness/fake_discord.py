@@ -11,8 +11,8 @@ from typing import Any
 
 from aiohttp import BodyPartReader, web
 
-from tests.scenarios.harness.errors import ScenarioHarnessError
-from tests.scenarios.harness.ids import APPLICATION_ID, USER_ID
+from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.ids import APPLICATION_ID, USER_ID
 
 API_PREFIX = "/api/v10"
 FIRST_GENERATED_SNOWFLAKE = 910000000000000001

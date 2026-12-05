@@ -12,9 +12,9 @@ Python 3.14, uv, asyncio, discord.py, httpx, selectolax, SQLAlchemy 2 (async) + 
 
 - `make run-db` — start PostgreSQL in Docker
 - `make run` — run app on host (needs `run-db`)
-- `make check` — lint-fix + format + type-check on `src/` and `tests/`, import contracts on `src`. Must pass before work done.
-- `make test` — run test suite (starts db first)
-- `make scenarios` — run whole-application scenario tests against a fake Discord (starts db first)
+- `make check` — lint-fix + format + type-check on `src/`, `tests/`, `scenarios/` and root `conftest.py`, import contracts on `src`. Must pass before work done.
+- `make test` — run test suite in `tests/`, harness tests included (starts db first)
+- `make scenarios` — run whole-application scenario tests in `scenarios/` against a fake Discord (starts db first)
 - `make migrations title="..."` — autogenerate migration; app applies pending migrations at start
 - `make prod` — full stack (app + db) in Docker
 

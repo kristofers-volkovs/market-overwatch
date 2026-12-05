@@ -11,28 +11,26 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from src.app import StatusReport, StatusService
-from src.configs import Settings
-from src.discord_bot import OverwatchBot
-from tests.scenarios.harness import driver, step
-from tests.scenarios.harness.app import (
+from scenarios.harness import driver, step
+from scenarios.harness.app import (
     ScenarioApp,
     recreate_scenario_database,
     run_scenario_app,
     scenario_database_exists,
 )
-from tests.scenarios.harness.errors import ScenarioHarnessError
-from tests.scenarios.harness.fake_discord import FakeDiscordServer
-from tests.scenarios.harness.fake_sslv import FakeSslvSite
-from tests.scenarios.harness.ids import (
+from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.fake_discord import FakeDiscordServer
+from scenarios.harness.fake_sslv import FakeSslvSite
+from scenarios.harness.ids import (
     CHANNEL_ID,
     GUILD_ID,
     OTHER_USER_ID,
     SCENARIO_DATABASE_NAME,
     USER_ID,
 )
-
-pytestmark = pytest.mark.scenario
+from src.app import StatusReport, StatusService
+from src.configs import Settings
+from src.discord_bot import OverwatchBot
 
 REAL_DISCORD_BASE = "https://discord.com/api/v10"
 # Fixed, not the patched driver constant: the late reply needs real I/O.

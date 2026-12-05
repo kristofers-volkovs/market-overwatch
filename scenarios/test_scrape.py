@@ -5,16 +5,15 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-import pytest
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy import text
 
-from tests.scenarios.harness import ChannelMessage, ScenarioApp, step
-from tests.scenarios.harness.ids import OTHER_USER_ID
+from scenarios.harness import ChannelMessage, ScenarioApp, step
+from scenarios.harness.ids import OTHER_USER_ID
 
-pytestmark = pytest.mark.scenario
-
-FIXTURES_DIRECTORY = Path(__file__).resolve().parents[1] / "scrapers/sslv/fixtures"
+FIXTURES_DIRECTORY = (
+    Path(__file__).resolve().parents[1] / "tests/scrapers/sslv/fixtures"
+)
 SSLV_ORIGIN = "https://www.ss.lv"
 LIST_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 DETAIL_URL_PREFIX = "https://www.ss.lv/msg/lv/"

@@ -2,16 +2,16 @@
 
 ## Rules
 
-- `make test` starts `db`, then runs `uv run pytest`. Tests run on host.
+- `make test` starts `db`, then runs `uv run pytest tests`. Tests run on host.
 - Real PostgreSQL always. Never SQLite, never mocked database.
 - No test contacts ss.lv or Discord. Ever. ss.lv HTTP faked with `httpx.MockTransport` (in scenarios, `FakeSslvSite`); Discord via mocked `Interaction` or, in scenarios, `FakeDiscordServer`; no gateway.
 - Mock only boundary Protocols, never internal implementation details.
-- Fixtures and tests fully typed; `make check` covers `tests/`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
+- Fixtures and tests fully typed; `make check` covers `tests/`, `scenarios/` and the root `conftest.py`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
 - `pytest-asyncio` in auto mode, session-scoped loop: write `async def test_...`, no marker needed.
 
 ## Database Fixtures
 
-In `tests/conftest.py`:
+`settings` and `head_revision` in the repository-root `conftest.py` (shared with `scenarios/`), the rest in `tests/conftest.py`:
 
 | Fixture | Scope | Provides |
 |---------|-------|----------|
@@ -53,12 +53,13 @@ Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`
 
 Cover what unit tests do not: real `build_app()`, migrations at start, command sync, command routing, the owner check, real services on a real database, real `SslvClient` and parsers on saved pages, the reply payload, background channel messages.
 
-- `make scenarios` runs only them (marker `scenario`); `make test` skips them.
-- Single scenario: `uv run pytest -m scenario tests/scenarios/test_ping.py` (after `make run-db`); without `-m scenario` nothing is selected.
+- Live in top-level `scenarios/`, apart from `tests/`; never import from `tests`. `make scenarios` runs `uv run pytest scenarios`; `make test` and plain `uv run pytest` do not collect them.
+- Single scenario: `uv run pytest scenarios/test_ping.py` (after `make run-db`).
+- Fixtures `scenario_settings` and `app` live in `scenarios/harness/fixtures.py`, registered as a plugin by the root `conftest.py`.
+- The harness's own tests live in `tests/scenarios/test_harness.py` and run with `make test`.
 - Never contact Discord: discord.py pointed at local `FakeDiscordServer`, `bot.login()` without the gateway.
-- ss.lv is faked by `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request; `app.sslv.requests` records each request on arrival. Unserved URLs answer 404. Serve pages from `tests/scrapers/sslv/fixtures/`.
+- ss.lv is faked by `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request; `app.sslv.requests` records each request on arrival. Unserved URLs answer 404. Serve pages from `tests/scrapers/sslv/fixtures/`, read by path.
 - Database `market_overwatch_scenario`: created and dropped per scenario, migrated by `build_app` itself.
-- `pytestmark = pytest.mark.scenario` at the top of every module.
 - One test function per scenario. Docstring lists numbered prose steps; body has one `with step("..."):` block per step, so a failure names the step.
 - Invoke with `app.discord.invoke(name, **options)` (as the owner, `USER_ID`) or `app.discord.invoke_as(user_id, name, **options)` (e.g. `OTHER_USER_ID` from `harness/ids.py`) → `Reply` (`type`, `content`, `ephemeral`, `payload`). The bot has View Channel, Send Messages and Attach Files in the scenario channel (`BOT_CHANNEL_PERMISSIONS` in `harness/driver.py`). Synced commands: `app.discord.registered_commands`. All bot requests: `app.server.requests`.
 - Channel messages (the notifier's posts): `await app.discord.wait_for_channel_message()` → `ChannelMessage` (`content`, `files`: filename → bytes), the next one not yet returned; times out with a `ScenarioHarnessError`.
@@ -81,9 +82,11 @@ Mirrors `src/`:
 | `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
 | `tests/app/` | services (own `conftest.py` for service builders) |
 | `tests/discord_bot/` | cog callbacks |
-| `tests/scenarios/` | whole-application scenarios; `harness/` holds the fake Discord, the fake ss.lv (`fake_sslv.py`) and the driver |
+| `tests/scenarios/` | tests of the scenario harness (`test_harness.py`) |
 
 Every test directory has `__init__.py`.
+
+Scenarios sit outside `tests/`: `scenarios/test_*.py`, with `scenarios/harness/` holding the fake Discord, the fake ss.lv (`fake_sslv.py`), the driver and the scenario fixtures.
 
 ## Naming
 

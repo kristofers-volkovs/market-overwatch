@@ -1,18 +1,22 @@
-"""Scenario fixtures: settings for the scenario database and a booted application."""
+"""Scenario fixtures: settings for the scenario database and a booted application.
+
+A pytest plugin, registered by the repository-root `conftest.py` for the scenarios and
+the harness tests.
+"""
 
 from collections.abc import AsyncIterator
 
 import pytest
 from pydantic import SecretStr
 
-from src.configs import Settings
-from tests.scenarios.harness import ScenarioApp, run_scenario_app
-from tests.scenarios.harness.ids import (
+from scenarios.harness import ScenarioApp, run_scenario_app
+from scenarios.harness.ids import (
     GUILD_ID,
     SCENARIO_DATABASE_NAME,
     SCENARIO_TOKEN,
     USER_ID,
 )
+from src.configs import Settings
 
 
 @pytest.fixture(scope="session")

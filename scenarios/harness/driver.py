@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING, Any, cast
 import discord
 from discord import app_commands
 
+from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.fake_discord import ChannelMessage, FakeDiscordServer
+from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
 from src.discord_bot import OverwatchBot
-from tests.scenarios.harness.errors import ScenarioHarnessError
-from tests.scenarios.harness.fake_discord import ChannelMessage, FakeDiscordServer
-from tests.scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
 
 if TYPE_CHECKING:
     # discord.types modules are circular at runtime; typing only.

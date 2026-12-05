@@ -17,15 +17,15 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from scenarios.harness.driver import DiscordDriver
+from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.fake_discord import FakeDiscordServer
+from scenarios.harness.fake_sslv import FakeSslvSite
+from scenarios.harness.ids import SCENARIO_DATABASE_NAME
 from src.app import SCRAPE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
-from tests.scenarios.harness.driver import DiscordDriver
-from tests.scenarios.harness.errors import ScenarioHarnessError
-from tests.scenarios.harness.fake_discord import FakeDiscordServer
-from tests.scenarios.harness.fake_sslv import FakeSslvSite
-from tests.scenarios.harness.ids import SCENARIO_DATABASE_NAME
 
 MAINTENANCE_DATABASE_NAME = "postgres"
 DROP_SCENARIO_DATABASE = (

@@ -1,9 +1,6 @@
-import pytest
 from sqlalchemy import text
 
-from tests.scenarios.harness import ScenarioApp, step
-
-pytestmark = pytest.mark.scenario
+from scenarios.harness import ScenarioApp, step
 
 
 async def test_ping(app: ScenarioApp, head_revision: str) -> None:
