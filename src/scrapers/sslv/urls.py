@@ -41,6 +41,8 @@ REFUSED_SEGMENTS = frozenset(
     }
 )
 NEW_STEP_SEGMENT = re.compile(r"new-step-\d+|new_step_\d+")
+# Shape of every category segment seen on the site; rules out ".", "..", "%" and case.
+CATEGORY_SEGMENT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def is_list_modifier(*, segment: str) -> bool:
@@ -93,7 +95,9 @@ def resolve_target(*, url: str) -> ScanTarget:
     if not segments:
         raise SslvError("no category in URL", url=url, retryable=False)
     for segment in segments:
-        if is_refused_segment(segment=segment):
+        if CATEGORY_SEGMENT.fullmatch(segment) is None or is_refused_segment(
+            segment=segment
+        ):
             raise SslvError(
                 f"not a category list URL (segment {segment!r})",
                 url=url,

@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -16,6 +16,7 @@ SSLV_SCHEME = "https"
 SSLV_HOST = "www.ss.lv"
 HTML_MEDIA_TYPE = "text/html"
 RETRY_WAITS_SECONDS: tuple[float, ...] = (5.0, 15.0, 45.0)
+DOT_SEGMENTS = frozenset({".", ".."})
 
 
 class SslvClient:
@@ -83,6 +84,13 @@ class SslvClient:
         ):
             raise SslvError(
                 f"refusing non-ss.lv URL (only {SSLV_SCHEME}://{SSLV_HOST}/...)",
+                url=url,
+                retryable=False,
+            )
+        # Decoded too: httpx sends %2e%2e as is, and the server may resolve it.
+        if any(unquote(segment) in DOT_SEGMENTS for segment in parts.path.split("/")):
+            raise SslvError(
+                "refusing ss.lv URL with a dot segment in its path",
                 url=url,
                 retryable=False,
             )

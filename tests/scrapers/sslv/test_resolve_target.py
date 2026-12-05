@@ -123,6 +123,35 @@ class TestResolveTarget:
         assert error_info.value.retryable is False
         assert error_info.value.url == url
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.ss.lv/lv/../w_inc/calc/",
+            "https://www.ss.lv/lv/../en/real-estate/flats/",
+            "https://www.ss.lv/lv/./real-estate/flats/",
+            "https://www.ss.lv/lv/%2e%2e/w_inc/calc/",
+            "https://www.ss.lv/lv/%2E%2E/w_inc/calc/",
+            "https://www.ss.lv/lv/Electronics/",
+            "https://www.ss.lv/lv/real-estate/../../w_inc/calc/",
+            "https://www.ss.lv/lv/real-estate/./flats/",
+            "https://www.ss.lv/lv/real-estate/%2e%2e/flats/",
+            "https://www.ss.lv/lv/real-estate/%2E%2E/flats/",
+            "https://www.ss.lv/lv/real-estate/Flats/",
+            "https://www.ss.lv/lv/real-estate/flats/..",
+            "https://www.ss.lv/lv/real-estate/fl%61ts/",
+            "https://www.ss.lv/lv/real-estate/fl ats/",
+            "https://www.ss.lv/lv/real-estate/flats%20/",
+            "https://www.ss.lv/lv/real-estate/-flats/",
+            "https://www.ss.lv/lv/real-estate/flats-/",
+        ],
+    )
+    def test_refuses_segment_not_shaped_like_a_category(self, url: str) -> None:
+        with pytest.raises(SslvError) as error_info:
+            resolve_target(url=url)
+
+        assert error_info.value.retryable is False
+        assert error_info.value.url == url
+
 
 class TestListPageUrl:
     def test_first_page_is_list_url(self) -> None:

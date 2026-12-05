@@ -112,6 +112,42 @@ class TestFetch:
         assert exc_info.value.retryable is False
         assert fake_sslv.requests == []
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.ss.lv/lv/../w_inc/calc/sell/",
+            "https://www.ss.lv/lv/./real-estate/flats/sell/",
+            "https://www.ss.lv/lv/real-estate/flats/..",
+            "https://www.ss.lv/lv/%2e%2e/w_inc/calc/sell/",
+            "https://www.ss.lv/msg/lv/electronics/%2E%2E/%2E%2E/en/abcde.html",
+        ],
+    )
+    async def test_rejects_dot_segment_before_any_request(
+        self, sslv_client: SslvClient, fake_sslv: FakeSsLv, url: str
+    ) -> None:
+        with pytest.raises(SslvError) as exc_info:
+            await sslv_client.fetch(url=url)
+
+        assert exc_info.value.retryable is False
+        assert exc_info.value.url == url
+        assert fake_sslv.requests == []
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            LIST_URL,
+            f"{LIST_URL}page2.html",
+            "https://www.ss.lv/msg/lv/electronics/computers/completing-pc/video/abcde.html",
+        ],
+    )
+    async def test_fetches_list_and_detail_url_as_given(
+        self, sslv_client: SslvClient, fake_sslv: FakeSsLv, url: str
+    ) -> None:
+        fake_sslv.queue(html_response())
+
+        assert await sslv_client.fetch(url=url) == HTML_BODY
+        assert [str(request.url) for request in fake_sslv.requests] == [url]
+
     async def test_rejects_soft_200_with_wrong_content_type(
         self, sslv_client: SslvClient, fake_sslv: FakeSsLv
     ) -> None:

@@ -209,7 +209,7 @@ Applying a filter needs a cookie jar and three steps:
 
 Re-read `https://www.ss.lv/robots.txt` before adding a new URL shape.
 
-`resolve_target` (`scrapers/sslv/urls.py`) refuses a pasted URL with any path segment from the disallowed patterns below (`new-step-N` / `new_step_N` matched for any number), and one with a list modifier (action, period, `filter/`, `pageN.html`) left inside the category path once the trailing modifiers are removed.
+`resolve_target` (`scrapers/sslv/urls.py`) refuses a pasted URL with any path segment from the disallowed patterns below (`new-step-N` / `new_step_N` matched for any number), and one with a list modifier (action, period, `filter/`, `pageN.html`) left inside the category path once the trailing modifiers are removed. Every category segment must also be lowercase letters and digits in hyphen-separated groups (`completing-pc`, `krasta-st-area`): the shape of every category segment seen on the site, so `.`, `..`, `%`-escapes and uppercase are refused. `SslvClient` refuses any URL with a `.` or `..` path segment, percent-encoded or not, before a request: a client or server resolving it would leave the path that was checked.
 
 Allowed: `/ru/` (apart from the subpaths below), category paths, `/lv/search/`, `/lv/search-result/` (with category, `sell/` and `pageN.html`), `/msg/lv/...`, `/rss/`, `/filter/` (with `sell/` and `pageN.html`).
 
