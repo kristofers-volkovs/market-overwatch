@@ -43,7 +43,7 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 | `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock`, `notifier_mock` fixtures in `tests/app/conftest.py` |
 | Protocol deps in service tests | `mocker.AsyncMock(spec=<Protocol>)` (pytest-mock) |
 | Database in service tests | Real — `session_factory` fixture |
-| Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: owner, text channel, bot permissions to post) and mocked service returning fixed DTO; scenarios use `FakeDiscordServer` |
+| Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: text channel, bot permissions to post) and mocked service returning fixed DTO; scenarios use `FakeDiscordServer` |
 
 Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`video_list.html`, `flats_list.html`, `video_detail.html`), never live pages; small inline HTML covers edge cases a saved page lacks. Save a fresh page when markup drifts. Before committing a detail page, strip `table.contacts_table` down to its `Vieta:` row, remove the `<script id="contacts_js">` tag (its per-ad URL carries the encoded contact data behind the phone reveal) and replace the ad description (the own text of `#msg_div_msg`) with `Description removed from fixture.`; no seller name, phone or description body in the repository. Saved list pages keep each row's title link as served: the first ~75 characters of the ad's description.
 
@@ -51,7 +51,7 @@ Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`
 
 ## Scenario Tests
 
-Cover what unit tests do not: real `build_app()`, migrations at start, command sync, command routing, the owner check, real services on a real database, real `SslvClient` and parsers on saved pages, the reply payload, background channel messages.
+Cover what unit tests do not: real `build_app()`, migrations at start, command sync, command routing, real services on a real database, real `SslvClient` and parsers on saved pages, the reply payload, background channel messages.
 
 - Live in top-level `scenarios/`, apart from `tests/`; never import from `tests`. `make scenarios` runs `uv run pytest scenarios`; `make test` and plain `uv run pytest` do not collect them.
 - Single scenario: `uv run pytest scenarios/test_ping.py` (after `make run-db`).
@@ -61,7 +61,7 @@ Cover what unit tests do not: real `build_app()`, migrations at start, command s
 - ss.lv is faked by `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request; `app.sslv.requests` records each request on arrival. Unserved URLs answer 404. Serve pages from `tests/scrapers/sslv/fixtures/`, read by path.
 - Database `market_overwatch_scenario`: created and dropped per scenario, migrated by `build_app` itself.
 - One test function per scenario. Docstring lists numbered prose steps; body has one `with step("..."):` block per step, so a failure names the step.
-- Invoke with `app.discord.invoke(name, **options)` (as the owner, `USER_ID`) or `app.discord.invoke_as(user_id, name, **options)` (e.g. `OTHER_USER_ID` from `harness/ids.py`) → `Reply` (`type`, `content`, `ephemeral`, `payload`). The bot has View Channel, Send Messages and Attach Files in the scenario channel (`BOT_CHANNEL_PERMISSIONS` in `harness/driver.py`). Synced commands: `app.discord.registered_commands`. All bot requests: `app.server.requests`.
+- Invoke with `app.discord.invoke(name, **options)` (as `USER_ID` from `harness/ids.py`) → `Reply` (`type`, `content`, `ephemeral`, `payload`). The bot has View Channel, Send Messages and Attach Files in the scenario channel (`BOT_CHANNEL_PERMISSIONS` in `harness/driver.py`). Synced commands: `app.discord.registered_commands`. All bot requests: `app.server.requests`.
 - Channel messages (the notifier's posts): `await app.discord.wait_for_channel_message()` → `ChannelMessage` (`content`, `files`: filename → bytes), the next one not yet returned; times out with a `ScenarioHarnessError`.
 - After a scrape's channel message, `await app.wait_for_scrape_to_end()` before the next `/scrape`: the fake records the message before the bot's send returns, so the one-scrape guard is held a few loop turns longer.
 - Check state by SQL through `app.session_factory`, never through services.

@@ -91,7 +91,6 @@ async def build_app(
                         status_service=status_service,
                         scrape_service=scrape_service,
                         scrape_notifier=scrape_notifier,
-                        owner_id=settings.DISCORD_OWNER_ID,
                         guild_id=settings.DISCORD_GUILD_ID,
                     )
                 logger.info("Application wired")

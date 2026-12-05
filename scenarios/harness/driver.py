@@ -145,19 +145,14 @@ class DiscordDriver:
         return self.__server.synced_commands(guild_id=self.__guild_id)
 
     async def invoke(self, name: str, /, **options: str | int | float | bool) -> Reply:
-        """Invoke as the owner, USER_ID."""
-        return await self.invoke_as(USER_ID, name, **options)
-
-    async def invoke_as(
-        self, user_id: int, name: str, /, **options: str | int | float | bool
-    ) -> Reply:
+        """Invoke as USER_ID."""
         command = self.__find_command(name=name)
         interaction_id = next(self.__interaction_ids)
         payload = interaction_create_payload(
             interaction_id=interaction_id,
             token=f"scenario-interaction-token-{interaction_id}",
             guild_id=self.__guild_id,
-            user_id=user_id,
+            user_id=USER_ID,
             command=command,
             options=options,
         )

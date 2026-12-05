@@ -55,7 +55,7 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (owner) Filters are entered one at a time: a message lists the chosen filters with an "Add filter" dropdown; a range field opens a min/max popup, a choice field opens a dropdown.
 - (owner) `/workers running` shows only scans that have not finished (running, and waiting in the queue). `/workers history` shows finished scans, 5 per page.
 - (call) Scan results are posted as a normal channel message, not as a reply to the command. A 20-page scan takes about 20 minutes and Discord's reply window is 15.
-- (call) Commands answer only the owner (`DISCORD_OWNER_ID`).
+- (owner) Commands answer anyone who can see them. (Changed 2026-12-05: the owner check and `DISCORD_OWNER_ID` were removed. Was: (call) commands answer only the owner.)
 
 ### Cron, logs
 

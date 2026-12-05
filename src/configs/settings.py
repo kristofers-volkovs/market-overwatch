@@ -27,7 +27,6 @@ class Settings(BaseSettings):
 
     DISCORD_BOT_TOKEN: SecretStr
     DISCORD_GUILD_ID: int | None = None
-    DISCORD_OWNER_ID: int
 
     SSLV_REQUEST_DELAY_SECONDS: float = 2.0
     SSLV_USER_AGENT: str = DEFAULT_SSLV_USER_AGENT

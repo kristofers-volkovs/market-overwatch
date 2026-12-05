@@ -52,7 +52,6 @@ def settings() -> Settings:
         POSTGRES_PASSWORD=postgres.POSTGRES_PASSWORD,
         DISCORD_BOT_TOKEN=SecretStr("test-token-never-sent"),
         DISCORD_GUILD_ID=None,
-        DISCORD_OWNER_ID=1,
         SSLV_REQUEST_DELAY_SECONDS=0.0,
         SSLV_USER_AGENT="market-overwatch-tests",
     )

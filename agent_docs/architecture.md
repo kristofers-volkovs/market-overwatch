@@ -14,7 +14,7 @@ All under `src/`.
 | `scrapers` | One subpackage per source site, plus what they share: `ScraperProtocol`, `ScanTarget`, `ListingPage` (`scrapers/protocols.py`), `ScraperError` |
 | `scrapers/sslv` | ss.lv boundary: `SslvClient` (rate-gated, cookieless, retrying fetch), pure parsers (`list_parser`, `detail_parser`, `prices`), URL rules (`urls`: a pasted list URL resolves to its category's `sell/` list; robots-disallowed and malformed shapes are refused, see `sslv_site.md` "robots.txt"), `SslvScraper` implementing `ScraperProtocol` |
 | `app` | Use cases. Only layer coordinating others. Owns sessions and commits. `StatusService`; `ScrapeService` (one background scrape at a time, every list page read before any detail page, each ad fetched once per scrape with a repeat counted under the skip reason `duplicate`, CSV via `csv_export`, result handed to a `ScrapeNotifierProtocol`). Returns Pydantic DTOs (`app/dto.py`) |
-| `discord_bot` | Discord surface: `build_bot`, cogs in `discord_bot/cogs/` (`/ping`, `/scrape`), `ChannelNotifier` posting scrape results, owner check (`owner.py`), message helpers (`formatting.py`). Calls injected services, formats DTOs |
+| `discord_bot` | Discord surface: `build_bot`, cogs in `discord_bot/cogs/` (`/ping`, `/scrape`), `ChannelNotifier` posting scrape results, message helpers (`formatting.py`). Calls injected services, formats DTOs |
 
 Never rename `discord_bot` to `discord` — shadows the library.
 
@@ -46,7 +46,7 @@ configs      ->  (nothing inside src)
 3. `build_http_client` (`httpx.AsyncClient`: User-Agent, gzip, `follow_redirects=False`, timeout) → `SslvClient` → `SslvScraper`
 4. `ChannelNotifier` (unbound; `OverwatchBot` binds it to itself)
 5. Services: `StatusService`, `ScrapeService` (scraper, notifier, request delay)
-6. `build_bot` with the services, the notifier and `DISCORD_OWNER_ID`
+6. `build_bot` with the services, the notifier and `DISCORD_GUILD_ID`
 
 `sslv_transport` replaces the network under the HTTP client; only scenarios pass it.
 
@@ -88,8 +88,8 @@ No module-level `settings`, service, client or repository singletons. No import-
 ## Discord Surface
 
 - Cog command = call service, format DTO, reply. No logic, sessions, ORM, or HTTP in cogs.
-- Every command except `/ping` is owner-only: first line is `refuse_unless_owner` (`discord_bot/owner.py`) against `DISCORD_OWNER_ID`, which replies ephemerally to anyone else.
-- `/scrape` checks, in order: owner; then the bot's permissions in the channel (`interaction.app_permissions`): Send Messages (Send Messages in Threads when the channel is a thread) and Attach Files. If any is missing it replies ephemerally `I cannot post the CSV here: missing permission {names}.` and starts nothing; the interaction reply itself needs no permission, the later channel post does. Only then the service.
+- Commands answer anyone who can see them; there is no user check. Who can see them is set in Discord (`DISCORD_GUILD_ID`, Public Bot off).
+- `/scrape` first checks the bot's permissions in the channel (`interaction.app_permissions`): Send Messages (Send Messages in Threads when the channel is a thread) and Attach Files. If any is missing it replies ephemerally `I cannot post the CSV here: missing permission {names}.` and starts nothing; the interaction reply itself needs no permission, the later channel post does. Only then the service.
 - Commands that can fail handle errors at cog edge: known `src.app.exceptions` get their own short message; any other `Exception` → `handle_error` and a generic one. Replies ephemeral. Never send tracebacks or internals to Discord. `/ping` needs none — `StatusService.get_status` never raises.
 - Background results are channel messages, not interaction replies: `/scrape` replies at once with `ScrapeStarted`; `ChannelNotifier` later posts the summary (and the CSV attachment, if any products) in the channel the command came from, or a failure line when the service's own code failed. If posting the summary with its CSV fails, the service logs it and posts the summary once more without the file, with `csv_attach_failed=True` adding the line `The CSV could not be attached. See the log.`; a failed post is never reported as a failed scrape.
 - Messages naming a URL (the started reply, channel posts) are sent with `suppress_embeds=True`; a target URL is cut to `MAX_TARGET_URL_LENGTH` by `shorten` (`discord_bot/formatting.py`) so the message stays under 2000 characters.
@@ -106,7 +106,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 | New ORM model + migration | New module in `db/models/`, import it in `db/models/__init__.py`, then `make migrations title="..."`; review generated file |
 | New repository | Module in `db/repositories/`, extend `BaseRepository[T]` (add `base.py` with first repository), Protocol in `db/repositories/protocols.py` |
 | New service | Module in `app/`; Protocols + `session_factory` keyword-only; DTOs in `app/dto.py`; wire in `build_app` |
-| New slash command / cog | Command on existing cog or new module in `discord_bot/cogs/`, registered in `OverwatchBot.setup_hook` (`discord_bot/bot.py`); owner check first; calls a service |
+| New slash command / cog | Command on existing cog or new module in `discord_bot/cogs/`, registered in `OverwatchBot.setup_hook` (`discord_bot/bot.py`); calls a service |
 | New runtime config knob | Field on `Settings` in `configs/settings.py` + `.env.template` (+ compose `environment:` if host and container differ) |
 | New outbound Discord message | Protocol in `app/protocols.py`, implemented in `discord_bot` (like `ChannelNotifier`), injected into service by `build_app` |
 | New error type | `BaseAppError` subclass in owning package's `exceptions.py` |

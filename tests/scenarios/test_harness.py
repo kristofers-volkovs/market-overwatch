@@ -24,9 +24,7 @@ from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import (
     CHANNEL_ID,
     GUILD_ID,
-    OTHER_USER_ID,
     SCENARIO_DATABASE_NAME,
-    USER_ID,
 )
 from src.app import StatusReport, StatusService
 from src.configs import Settings
@@ -204,17 +202,6 @@ class TestInvoke:
             "ping",
             "scrape",
         ]
-
-    async def test_invoke_as_sends_the_given_user(self, app: ScenarioApp) -> None:
-        refused = await app.discord.invoke_as(
-            OTHER_USER_ID, "scrape", url="https://example.com/"
-        )
-        owner = await app.discord.invoke_as(
-            USER_ID, "scrape", url="https://example.com/"
-        )
-        assert refused.content == "This bot answers only its owner."
-        assert owner.content is not None
-        assert owner.content.startswith("Cannot scrape that URL:")
 
 
 class TestChannelMessages:

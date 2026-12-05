@@ -76,7 +76,7 @@ Same layout, finished scans from the database, newest first, 5 per page, with fi
 - "Errors N" sends a new message listing that scan's errors, 5 per page: short UUID and message, with "View 1" to "View 5", paging, and "Back".
 - "View N" changes that message in place to the error type, message, UUID and stack trace. A trace too long for one message is attached as a text file. It has "Back", which changes the message back to the list.
 - "Back" on the list deletes the errors message; the workers message is still above it.
-- All these messages are visible only to the owner and stop working after 15 minutes without use.
+- All these messages are visible only to the user who ran the command and stop working after 15 minutes without use. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them. Was: visible only to the owner.)
 
 ## Tests
 

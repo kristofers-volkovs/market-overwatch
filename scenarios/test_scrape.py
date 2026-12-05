@@ -9,7 +9,6 @@ from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy import text
 
 from scenarios.harness import ChannelMessage, ScenarioApp, step
-from scenarios.harness.ids import OTHER_USER_ID
 
 FIXTURES_DIRECTORY = (
     Path(__file__).resolve().parents[1] / "tests/scrapers/sslv/fixtures"
@@ -112,22 +111,21 @@ def csv_rows(*, message: ChannelMessage) -> list[dict[str, str]]:
 async def test_scrape_to_csv(app: ScenarioApp) -> None:
     """
     1. Boot: /ping and /scrape are registered with their options.
-    2. Another user is refused /scrape but /ping still answers.
-    3. A detail URL, a search URL and a foreign URL are refused at once, without
+    2. A detail URL, a search URL and a foreign URL are refused at once, without
        touching ss.lv.
-    4. With ss.lv paused, a pasted URL in another shape (period, buy, page 2)
+    3. With ss.lv paused, a pasted URL in another shape (period, buy, page 2)
        starts a scrape of the category's sell list, 1 page.
-    5. A second /scrape is refused while the first runs.
-    6. ss.lv resumes; the summary and CSV arrive as a channel message. One
+    4. A second /scrape is refused while the first runs.
+    5. ss.lv resumes; the summary and CSV arrive as a channel message. One
        detail page fails with 404: it is reported and its row left out.
-    7. ss.lv saw the list page once, then each row's detail page in list
+    6. ss.lv saw the list page once, then each row's detail page in list
        order; no cookie sent, the settings' User-Agent on every request.
-    8. Nothing personal in the CSV, nothing stored in the database.
-    9. With 20 pages asked and page 2 failing, the result is partial: page 1's
+    7. Nothing personal in the CSV, nothing stored in the database.
+    8. With 20 pages asked and page 2 failing, the result is partial: page 1's
        rows still arrive as a CSV, and page 3 is never requested. Every list
        page is read before any detail page.
-    10. The one-scrape guard is free again: a scrape of an unserved category is
-        accepted and reports its failure without a file.
+    9. The one-scrape guard is free again: a scrape of an unserved category is
+       accepted and reports its failure without a file.
     """
     app.sslv.serve(url=LIST_URL, html=LIST_HTML)
     app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
@@ -149,15 +147,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             for option in commands["scrape"]["options"]
         ] == [("url", 3, True, None, None), ("pages", 4, False, 1, 20)]
 
-    with step("2. another user is refused /scrape, /ping still answers"):
-        refused = await app.discord.invoke_as(OTHER_USER_ID, "scrape", url=LIST_URL)
-        assert refused.ephemeral is True
-        assert refused.content == "This bot answers only its owner."
-        ping = await app.discord.invoke_as(OTHER_USER_ID, "ping")
-        assert ping.content is not None
-        assert ping.content.startswith("Pong!")
-
-    with step("3. a detail, a search and a foreign URL are refused at once"):
+    with step("2. a detail, a search and a foreign URL are refused at once"):
         for bad_url in (FIXTURE_ADS[0].url, SEARCH_URL, FOREIGN_URL):
             reply = await app.discord.invoke("scrape", url=bad_url)
             assert reply.ephemeral is True, bad_url
@@ -165,7 +155,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert reply.content.startswith("Cannot scrape that URL:"), reply.content
         assert app.sslv.requests == []
 
-    with step("4. a pasted URL in another shape starts a scrape of the sell list"):
+    with step("3. a pasted URL in another shape starts a scrape of the sell list"):
         app.sslv.pause()
         started = await app.discord.invoke("scrape", url=PASTED_URL)
         assert started.ephemeral is True
@@ -174,14 +164,14 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             " The CSV will be posted in this channel."
         )
 
-    with step("5. a second /scrape is refused while the first runs"):
+    with step("4. a second /scrape is refused while the first runs"):
         busy = await app.discord.invoke("scrape", url=LIST_URL)
         assert busy.ephemeral is True
         assert busy.content == (
             "A scrape is already running. Wait for its CSV, then try again."
         )
 
-    with step("6. the summary and CSV arrive as a channel message"):
+    with step("5. the summary and CSV arrive as a channel message"):
         app.sslv.resume()
         message = await app.discord.wait_for_channel_message()
         first_line, *error_lines = message.content.splitlines()
@@ -212,7 +202,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         assert rows[0]["title"] == FIXTURE_ADS[0].title
         await app.wait_for_scrape_to_end()
 
-    with step("7. ss.lv was used politely"):
+    with step("6. ss.lv was used politely"):
         assert [str(request.url) for request in app.sslv.requests] == [
             LIST_URL,
             *(ad.url for ad in FIXTURE_ADS),
@@ -221,7 +211,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT
 
-    with step("8. nothing personal in the CSV, nothing stored"):
+    with step("7. nothing personal in the CSV, nothing stored"):
         assert REMOVED_DESCRIPTION in DETAIL_HTML.encode("utf-8")
         assert REMOVED_DESCRIPTION not in csv_bytes
         async with app.session_factory() as session:
@@ -233,7 +223,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             )
             assert list(tables) == ["alembic_version"]
 
-    with step("9. a failed list page gives a partial result"):
+    with step("8. a failed list page gives a partial result"):
         app.sslv.fail(url=LIST_URL + "page2.html", status_code=404)
         requests_before = len(app.sslv.requests)
         started = await app.discord.invoke("scrape", url=LIST_URL, pages=20)
@@ -258,7 +248,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             *(ad.url for ad in FIXTURE_ADS),
         ]
 
-    with step("10. the guard is free again"):
+    with step("9. the guard is free again"):
         requests_before = len(app.sslv.requests)
         started = await app.discord.invoke("scrape", url=UNSERVED_LIST_URL)
         assert started.content is not None

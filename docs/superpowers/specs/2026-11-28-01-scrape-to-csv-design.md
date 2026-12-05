@@ -11,7 +11,7 @@ Prove the riskiest part first: fetching and parsing ss.lv. At the end the owner 
 - A scraper Protocol that the rest of the app uses, with ss.lv as its first implementation.
 - List page and detail page parsers for ss.lv.
 - Retries on top of the existing rate gate.
-- `/scrape url pages`, answering only the owner, posting a CSV.
+- `/scrape url pages`, posting a CSV. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them.)
 
 ## Non-goals
 
@@ -106,7 +106,7 @@ Chunk 3 replaces the raw label columns with typed ones.
 
 ### Discord
 
-- New required setting `DISCORD_OWNER_ID`. Every command except `/ping` refuses other users with a short ephemeral message.
+- No user check. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them. Was: a required `DISCORD_OWNER_ID` setting, and every command except `/ping` refused other users.)
 - `/scrape url:<category url> pages:<1-20, default 1>`.
   1. Invalid URL: ephemeral error, nothing else happens.
   2. Otherwise an ephemeral reply: started, target, page count, rough duration.
@@ -121,11 +121,11 @@ The bot needs the Send Messages and Attach Files permissions in that channel.
 - Client retry tests with `httpx.MockTransport` and a fake sleep.
 - Service tests with a mocked `ScraperProtocol`.
 - CSV tests on hand-built products.
-- Cog tests: owner check, invalid URL reply, summary formatting.
+- Cog tests: invalid URL reply, summary formatting. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them.)
 
 ## Owner's check
 
-1. Put `DISCORD_OWNER_ID` in `.env`, then `make run`.
+1. `make run`. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them. Was: put `DISCORD_OWNER_ID` in `.env` first.)
 2. `/scrape url:https://www.ss.lv/lv/electronics/computers/completing-pc/video/ pages:1`.
 3. About a minute later a message with a CSV appears. It has about 30 rows; each has a price, a url, and the columns `Marka`, `Atmiņas apjoms, Mb`, `Slots`, `Stāvoklis`, `Vieta`, `Datums`.
 4. `/scrape` with a detail page URL is refused at once.

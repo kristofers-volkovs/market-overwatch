@@ -13,7 +13,6 @@ from src.app import (
 )
 from src.configs import handle_error
 from src.discord_bot.formatting import MAX_TARGET_URL_LENGTH, shorten
-from src.discord_bot.owner import refuse_unless_owner
 
 ALREADY_RUNNING_MESSAGE = (
     "A scrape is already running. Wait for its CSV, then try again."
@@ -47,9 +46,8 @@ def missing_posting_permissions(
 
 
 class ScrapeCog(commands.Cog):
-    def __init__(self, *, scrape_service: ScrapeService, owner_id: int) -> None:
+    def __init__(self, *, scrape_service: ScrapeService) -> None:
         self.__scrape_service = scrape_service
-        self.__owner_id = owner_id
 
     @app_commands.command(
         name="scrape", description="Scrape an ss.lv category and post the ads as CSV."
@@ -60,8 +58,6 @@ class ScrapeCog(commands.Cog):
         url: str,
         pages: app_commands.Range[int, 1, MAX_PAGES] = 1,
     ) -> None:
-        if await refuse_unless_owner(interaction=interaction, owner_id=self.__owner_id):
-            return
         # The interaction reply needs no permission; the later channel post does.
         missing_permissions = missing_posting_permissions(interaction=interaction)
         if missing_permissions:

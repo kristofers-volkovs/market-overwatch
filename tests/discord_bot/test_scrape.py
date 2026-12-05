@@ -12,18 +12,12 @@ from src.app import (
     ScrapeAlreadyRunningError,
     ScrapeService,
     ScrapeStarted,
-    StatusReport,
-    StatusService,
 )
-from src.discord_bot.cogs import ScrapeCog, StatusCog
-from src.discord_bot.owner import NOT_OWNER_MESSAGE
-from tests.discord_bot.conftest import CHANNEL_ID, OTHER_USER_ID, OWNER_ID
+from src.discord_bot.cogs import ScrapeCog
+from tests.discord_bot.conftest import CHANNEL_ID
 
 type ScrapeCallback = Callable[
     [ScrapeCog, discord.Interaction[discord.Client], str, int], Awaitable[None]
-]
-type PingCallback = Callable[
-    [StatusCog, discord.Interaction[discord.Client]], Awaitable[None]
 ]
 
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
@@ -39,7 +33,7 @@ def scrape_service_mock(mocker: MockerFixture) -> AsyncMock:
 
 @pytest.fixture
 def cog(scrape_service_mock: AsyncMock) -> ScrapeCog:
-    return ScrapeCog(scrape_service=scrape_service_mock, owner_id=OWNER_ID)
+    return ScrapeCog(scrape_service=scrape_service_mock)
 
 
 async def invoke_scrape(
@@ -60,16 +54,6 @@ def sent_reply(*, interaction: MagicMock) -> str:
 
 
 class TestScrape:
-    async def test_refuses_other_users(
-        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
-    ) -> None:
-        interaction.user.id = OTHER_USER_ID
-
-        await invoke_scrape(cog=cog, interaction=interaction)
-
-        assert sent_reply(interaction=interaction) == NOT_OWNER_MESSAGE
-        scrape_service_mock.start_scrape.assert_not_awaited()
-
     async def test_starts_scrape_and_replies_ephemerally(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
@@ -197,17 +181,6 @@ class TestScrape:
         scrape_service_mock.start_scrape.assert_awaited_once()
         assert sent_reply(interaction=interaction).startswith("Scrape started:")
 
-    async def test_owner_check_comes_before_permission_check(
-        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
-    ) -> None:
-        interaction.user.id = OTHER_USER_ID
-        interaction.app_permissions = discord.Permissions.none()
-
-        await invoke_scrape(cog=cog, interaction=interaction)
-
-        assert sent_reply(interaction=interaction) == NOT_OWNER_MESSAGE
-        scrape_service_mock.start_scrape.assert_not_awaited()
-
     def test_pages_option_is_capped_at_service_maximum(self, cog: ScrapeCog) -> None:
         pages_parameter = cog.scrape.get_parameter("pages")
 
@@ -262,17 +235,3 @@ class TestScrape:
         reply = sent_reply(interaction=interaction)
         assert reply == "Something went wrong. See the log."
         assert "secret detail" not in reply
-
-    async def test_ping_still_answers_other_users(
-        self, mocker: MockerFixture, interaction: MagicMock
-    ) -> None:
-        status_service_mock: AsyncMock = mocker.AsyncMock(spec=StatusService)
-        status_service_mock.get_status.return_value = StatusReport(
-            database_ok=True, migration_revision="0001"
-        )
-        interaction.user.id = OTHER_USER_ID
-        status_cog = StatusCog(status_service=status_service_mock)
-
-        await cast(PingCallback, status_cog.ping.callback)(status_cog, interaction)
-
-        assert sent_reply(interaction=interaction).startswith("Pong!")

@@ -21,7 +21,6 @@ class OverwatchBot(commands.Bot):
         status_service: StatusService,
         scrape_service: ScrapeService,
         scrape_notifier: ChannelNotifier,
-        owner_id: int,
         guild_id: int | None,
     ) -> None:
         super().__init__(
@@ -31,15 +30,12 @@ class OverwatchBot(commands.Bot):
         )
         self.__status_service = status_service
         self.__scrape_service = scrape_service
-        self.__owner_id = owner_id
         self.__guild_id = guild_id
         scrape_notifier.bind(client=self)
 
     async def setup_hook(self) -> None:
         await self.add_cog(StatusCog(status_service=self.__status_service))
-        await self.add_cog(
-            ScrapeCog(scrape_service=self.__scrape_service, owner_id=self.__owner_id)
-        )
+        await self.add_cog(ScrapeCog(scrape_service=self.__scrape_service))
         await self.__sync_commands()
 
     async def on_ready(self) -> None:
@@ -61,7 +57,6 @@ def build_bot(
     status_service: StatusService,
     scrape_service: ScrapeService,
     scrape_notifier: ChannelNotifier,
-    owner_id: int,
     guild_id: int | None,
 ) -> OverwatchBot:
     """Build the bot with minimal intents. Start it with `async with bot: await bot.start(token)`."""
@@ -72,6 +67,5 @@ def build_bot(
         status_service=status_service,
         scrape_service=scrape_service,
         scrape_notifier=scrape_notifier,
-        owner_id=owner_id,
         guild_id=guild_id,
     )
