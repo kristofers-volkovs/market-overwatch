@@ -83,6 +83,7 @@ def scraper_mock(mocker: MockerFixture) -> MagicMock:
     mock: MagicMock = mocker.MagicMock(spec=ScraperProtocol)
     mock.source = "sslv"
     mock.resolve_target.return_value = TARGET
+    mock.describe_filters.return_value = []
     fetch_product: AsyncMock = mocker.AsyncMock(side_effect=product_from_row)
     mock.fetch_product = fetch_product
     return mock

@@ -4,10 +4,12 @@ import logging
 from collections.abc import AsyncGenerator
 from datetime import datetime
 
+from src.products import FilterField
 from src.products.models import ListingRow, ScrapedProduct
 from src.scrapers.protocols import ListingPage, ScanTarget
 from src.scrapers.sslv.detail_parser import parse_detail_page
 from src.scrapers.sslv.exceptions import SslvError
+from src.scrapers.sslv.filter_form import parse_filter_form
 from src.scrapers.sslv.list_parser import (
     SSLV_SOURCE,
     parse_listing_rows,
@@ -43,6 +45,14 @@ class SslvScraper:
 
     def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget:
         return resolve_target(url=url, query=query)
+
+    async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]:
+        """Read the category page's filter form; search results are not filtered by ss.lv."""
+        if target.query:
+            return []
+        page_url = list_page_url(target=target, page_number=1)
+        html = await self.__client.fetch(url=page_url)
+        return list(parse_filter_form(html=html, page_url=page_url).fields)
 
     async def list_pages(
         self, *, target: ScanTarget, max_pages: int

@@ -6,7 +6,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from src.products import FilterValue, ListingRow, ScrapedProduct
+from src.products import FilterField, FilterValue, ListingRow, ScrapedProduct
 
 
 class ScanTarget(BaseModel):
@@ -38,6 +38,10 @@ class ScraperProtocol(Protocol):
     source: str
 
     def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget: ...
+
+    async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]:
+        """The filters the target's source offers; empty when it cannot be filtered."""
+        ...
 
     def list_pages(
         self, *, target: ScanTarget, max_pages: int

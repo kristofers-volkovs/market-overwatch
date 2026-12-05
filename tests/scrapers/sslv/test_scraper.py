@@ -293,6 +293,40 @@ class TestSearchListing:
         ]
 
 
+class TestDescribeFilters:
+    async def test_category_target_reads_the_first_page_form(
+        self, mocker: MockerFixture
+    ) -> None:
+        target = resolve_target(url=VIDEO_LIST_URL, query=None)
+        first_url = list_page_url(target=target, page_number=1)
+        client = client_serving(
+            mocker=mocker, pages={first_url: read_fixture("video_list.html")}
+        )
+        scraper: ScraperProtocol = SslvScraper(client=client)
+
+        fields = await scraper.describe_filters(target=target)
+
+        assert fetched_urls(client=client) == [first_url]
+        assert [field.key for field in fields] == [
+            "topt[8]",
+            "opt[127]",
+            "topt[24]",
+            "topt[41]",
+            "opt[131]",
+            "opt[352]",
+        ]
+
+    async def test_search_target_has_no_filters(self, mocker: MockerFixture) -> None:
+        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
+        scraper = SslvScraper(client=client)
+        target = resolve_target(url=VIDEO_LIST_URL, query="rtx 3060")
+
+        fields = await scraper.describe_filters(target=target)
+
+        assert fields == []
+        client.fetch.assert_not_awaited()
+
+
 class TestFetchProduct:
     async def test_bad_detail_url_raises_before_fetching(
         self, mocker: MockerFixture
