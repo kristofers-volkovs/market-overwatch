@@ -15,7 +15,7 @@ from src.app import (
     filter_line,
     match_choice,
 )
-from src.discord_bot.formatting import MAX_TARGET_URL_LENGTH, shorten
+from src.discord_bot.formatting import link_without_preview, shorten
 from src.products import FilterField, FilterKind, FilterValue
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ class FilterPrompt(discord.ui.View):
         return tuple(self.__chosen.values())
 
     def render(self) -> str:
-        target_url = shorten(text=self.__form.target_url, limit=MAX_TARGET_URL_LENGTH)
+        target_url = link_without_preview(url=self.__form.target_url)
         heading = f"Filters for {target_url}, {self.__pages} page(s)"
         if not self.__chosen:
             return f"{heading}\nNo filters yet."

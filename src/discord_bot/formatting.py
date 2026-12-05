@@ -9,3 +9,8 @@ def shorten(*, text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1] + "…"
+
+
+def link_without_preview(*, url: str) -> str:
+    """The URL cut to MAX_TARGET_URL_LENGTH and wrapped in <>, which Discord shows without a preview."""
+    return f"<{shorten(text=url, limit=MAX_TARGET_URL_LENGTH)}>"

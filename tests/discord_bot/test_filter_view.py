@@ -114,7 +114,7 @@ class TestLayout:
         self, prompt: FilterPrompt
     ) -> None:
         assert (
-            prompt.render() == f"Filters for {TARGET_URL}, 2 page(s)\nNo filters yet."
+            prompt.render() == f"Filters for <{TARGET_URL}>, 2 page(s)\nNo filters yet."
         )
 
     async def test_render_lists_chosen_filters(
@@ -138,7 +138,7 @@ class TestLayout:
         )
 
         assert prompt.render() == (
-            f"Filters for {TARGET_URL}, 2 page(s)\n  Cena: max 300\n  Stāv.: lietota"
+            f"Filters for <{TARGET_URL}>, 2 page(s)\n  Cena: max 300\n  Stāv.: lietota"
         )
 
     def test_add_filter_select_offers_the_first_25_fields_and_logs_a_warning(

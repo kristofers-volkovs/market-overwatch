@@ -14,7 +14,11 @@ from src.app import (
 )
 from src.configs import handle_error
 from src.discord_bot.filter_view import FilterPrompt
-from src.discord_bot.formatting import MAX_TARGET_URL_LENGTH, shorten
+from src.discord_bot.formatting import (
+    MAX_TARGET_URL_LENGTH,
+    link_without_preview,
+    shorten,
+)
 from src.products import FilterValue
 
 ALREADY_RUNNING_MESSAGE = (
@@ -29,7 +33,7 @@ START_LABEL = "Start"
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
     minutes = max(1, round(started.estimated_seconds / 60))
-    parts = [shorten(text=started.target_url, limit=MAX_TARGET_URL_LENGTH)]
+    parts = [link_without_preview(url=started.target_url)]
     if started.search:
         parts.append(
             "search " + shorten(text=started.search, limit=MAX_TARGET_URL_LENGTH)

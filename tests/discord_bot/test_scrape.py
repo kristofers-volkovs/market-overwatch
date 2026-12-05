@@ -251,7 +251,7 @@ class TestStartWithoutPrompt:
             url=URL, search=None, pages=2, channel_id=CHANNEL_ID, filters=()
         )
         assert original_reply(interaction=interaction) == (
-            f"Scrape started: {URL}, 2 page(s), about 2 min."
+            f"Scrape started: <{URL}>, 2 page(s), about 2 min."
             " The CSV will be posted in this channel."
         )
 
@@ -273,7 +273,7 @@ class TestStartWithoutPrompt:
             url=None, search="rtx 3060", pages=1, channel_id=CHANNEL_ID, filters=()
         )
         assert original_reply(interaction=interaction) == (
-            f"Scrape started: {SEARCH_URL}, search rtx 3060, 1 page(s), about 1 min."
+            f"Scrape started: <{SEARCH_URL}>, search rtx 3060, 1 page(s), about 1 min."
             " The CSV will be posted in this channel."
         )
 
@@ -310,7 +310,9 @@ class TestStartWithoutPrompt:
         reply = original_reply(interaction=interaction)
         assert len(long_url) > DISCORD_MESSAGE_LIMIT
         assert len(reply) <= DISCORD_MESSAGE_LIMIT
-        assert reply.startswith(f"Scrape started: {URL}")
+        assert reply.startswith(f"Scrape started: <{URL}")
+        # Shortened first, then wrapped, so the closing bracket survives.
+        assert "…>, search " in reply
         assert reply.endswith(
             ", 20 page(s), about 21 min. The CSV will be posted in this channel."
         )
@@ -336,7 +338,7 @@ class TestFilterPrompt:
         await invoke_scrape(cog=cog, interaction=interaction)
 
         prompt = shown_prompt(interaction=interaction)
-        assert prompt.render() == f"Filters for {URL}, 2 page(s)\nNo filters yet."
+        assert prompt.render() == f"Filters for <{URL}>, 2 page(s)\nNo filters yet."
         assert "Start" in [
             child.label
             for child in prompt.children
@@ -365,7 +367,7 @@ class TestFilterPrompt:
             url=URL, search=None, pages=2, channel_id=CHANNEL_ID, filters=()
         )
         assert confirm_reply(interaction=component_interaction) == (
-            f"Scrape started: {URL}, 2 page(s), about 2 min."
+            f"Scrape started: <{URL}>, 2 page(s), about 2 min."
             " The CSV will be posted in this channel."
         )
 
@@ -444,7 +446,7 @@ class TestFilterPrompt:
         )
 
         assert confirm_reply(interaction=component_interaction) == (
-            f"Scrape started: {URL}, filters Cena: max 300, Stāv.: lietota,"
+            f"Scrape started: <{URL}>, filters Cena: max 300, Stāv.: lietota,"
             " 1 page(s), about 1 min. The CSV will be posted in this channel."
         )
 
