@@ -84,7 +84,8 @@ class ScrapeCog(commands.Cog):
         self.__scrape_service = scrape_service
 
     @app_commands.command(
-        name="scrape", description="Scrape an ss.lv category and post the ads as CSV."
+        name="scrape",
+        description="Scrape an ss.lv category or search and post the ads as CSV.",
     )
     async def scrape(
         self,

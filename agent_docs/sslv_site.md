@@ -79,7 +79,7 @@ Stateless GET — no cookie, POST or token needed. Cookieless request returned s
 - A search result page has a `#filter_frm` with no action and no filter fields (it only wraps the rows). Category filters cannot be applied to a search (verified 2026-11-28).
 - No price field in search. Region search uses `*_f/` paths — robots-disallowed.
 - Period has no URL form: `/lv/search-result/today-5/?q=...` returns the homepage as a soft 200, and `/lv/{category path}/search-result/today-5/?q=...` returns the category's 5-day list with `q` ignored.
-- Filter price, region and age locally.
+- A search scan gets no filters. Narrowing a search by price, region or age would have to be done locally; not built.
 
 ## List and Search Rows (verified 2026-09-30; search and electronics leaf 2026-10-03)
 

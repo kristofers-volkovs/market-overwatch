@@ -125,3 +125,22 @@ Picking a field in "Add filter":
 ## Left to the builder
 
 Class layout of the Discord view, wording, how the session object is exposed on the client Protocol.
+
+## As built (2026-12-05)
+
+Where the build departed from this doc. Detail: `agent_docs/`.
+
+- `describe_filters` returns `[]` only for a search target. A category page without `#filter_frm` raises, so `/scrape` replies `Could not read the filters for that category. See the log.` and starts nothing; there is no unfiltered fallback.
+- The echo is checked on every filtered page, not only the first. A POST whose `Location` is not `.../filter/`, or a redirect on the filtered GET, fails the scan as `filter was not stored`.
+- The POST carries every `topt[...]` / `opt[...]` name of the form, empty for unused ones, without `sid` (ss.lv stores it, verified 2026-12-05).
+- The session is `SslvClient.session()`, an async context manager yielding `fetch` and `expect_redirect`. Its cookies sit in the session object and go out as a `Cookie` header on its own requests; the block spans the listing generator, so the cookies end with the listing.
+- `with_filters` on a search raises; `ScrapeService` reports it as `FilterFormError`.
+- The filter message's first line is `Filters for <{list URL}>, N page(s)`, then `No filters yet.` or one `  {label}: {display}` line per filter (`Cena: max 300`). The view takes the confirm button's label and an `on_confirm` callback, for reuse in chunk 4.
+- `range_text` takes whole numbers only and refuses a minimum above the maximum; refusals are an ephemeral reply starting with the field label (`Cena: whole numbers only`), the message unchanged.
+- A `range_choice` field with more than 25 options offers only its first 25 in each dropdown, with a logged warning (not seen on ss.lv).
+- Typed text for a long `choice` field: an exact match ignoring case and diacritics wins, else the one option containing it; otherwise up to 10 suggestions (options containing it, else close matches), or `no option matches`.
+- Every ss.lv URL in the ephemeral replies is wrapped in `<...>`: the deferred reply is edited with `edit_original_response`, which cannot suppress link previews. The started text names the search words and the filters, as the channel summary does.
+- `/scrape` with neither option replies `Cannot scrape that: give a url, search words or both`; with a url, `Cannot scrape that URL: {reason}`. Its description is now "Scrape an ss.lv category or search and post the ads as CSV."
+- `discord_bot` imports `products` for the filter models.
+- Scenarios: `test_scrape.py` presses Start on each category prompt, and an unserved category now fails at the form read instead of starting; `test_scrape_filters.py` covers a filtered scrape, a filter ss.lv did not apply, and both search shapes. In the filter session the first `filter/` GET carries no cookie; the POST carries `PHPSESSID`, the filtered GET `PHPSESSID` and `sid`.
+- Not yet observed live: a filtered list longer than one page, and how ss.lv echoes a typed text field (`topt[24]`). If the echo of a text field differs, that scan fails loudly.

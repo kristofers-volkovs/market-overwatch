@@ -19,8 +19,8 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
         ping, scrape = commands
         assert ping["description"] == "Check the bot, database and migration state."
         assert ping.get("options", []) == []
-        assert (
-            scrape["description"] == "Scrape an ss.lv category and post the ads as CSV."
+        assert scrape["description"] == (
+            "Scrape an ss.lv category or search and post the ads as CSV."
         )
         assert [
             (
@@ -30,7 +30,11 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
                 option.get("max_value"),
             )
             for option in scrape["options"]
-        ] == [("url", True, None, None), ("pages", False, 1, 20)]
+        ] == [
+            ("url", False, None, None),
+            ("search", False, None, None),
+            ("pages", False, 1, 20),
+        ]
 
     with step("2. /ping replies with health"):
         reply = await app.discord.invoke("ping")

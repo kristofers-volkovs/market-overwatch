@@ -38,14 +38,14 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 
 | Boundary | Fake |
 |----------|------|
-| ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/scrapers/sslv/`). Sleep and clock injected — tests never really sleep, retry waits included |
+| ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/scrapers/sslv/`). Sleep and clock injected — tests never really sleep, retry waits included. Filtered scans: `FakeFilterSite` in `test_filtered_scan.py` plays the GET, POST, GET steps |
 | `SslvClientProtocol` in scraper tests | `mocker.AsyncMock(spec=SslvClientProtocol)` returning saved pages |
 | `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock`, `notifier_mock` fixtures in `tests/app/conftest.py` |
 | Protocol deps in service tests | `mocker.AsyncMock(spec=<Protocol>)` (pytest-mock) |
 | Database in service tests | Real — `session_factory` fixture |
-| Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: text channel, bot permissions to post) and mocked service returning fixed DTO; scenarios use `FakeDiscordServer` |
+| Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: text channel, bot permissions to post) and mocked service returning fixed DTO; the filter view's callbacks likewise (`test_filter_view.py`); scenarios use `FakeDiscordServer` |
 
-Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`video_list.html`, `flats_list.html`, `video_detail.html`), never live pages; small inline HTML covers edge cases a saved page lacks. Save a fresh page when markup drifts. Before committing a detail page, strip `table.contacts_table` down to its `Vieta:` row, remove the `<script id="contacts_js">` tag (its per-ad URL carries the encoded contact data behind the phone reveal) and replace the ad description (the own text of `#msg_div_msg`) with synthetic text in the same markup (lines split by `<br>`); no real seller text, name or phone in the repository. Saved list pages keep each row's title link as served: the first ~75 characters of the ad's description.
+Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`video_list.html`, `flats_list.html`, `video_detail.html`; `video_list_filtered.html`, price maximum 300 and condition `lietota` echoed, 33 rows; `video_list_filtered_empty.html`, price maximum 1, no rows; `search_list.html`, `search_empty.html`), never live pages; small inline HTML covers edge cases a saved page lacks. Save a fresh page when markup drifts. Before committing a detail page, strip `table.contacts_table` down to its `Vieta:` row, remove the `<script id="contacts_js">` tag (its per-ad URL carries the encoded contact data behind the phone reveal) and replace the ad description (the own text of `#msg_div_msg`) with synthetic text in the same markup (lines split by `<br>`); no real seller text, name or phone in the repository. Saved list pages keep each row's title link as served: the first ~75 characters of the ad's description.
 
 `ScrapeService` runs the scrape as a background task. Service tests start it, then `await wait_for_notification()` (`tests/app/conftest.py`): the notifier mock sets an event, the wait times out after 1 s, then re-arms. Never sleep a fixed time to wait for it: await an event the mock sets (`wait_for_notification`, or an `asyncio.Event` in a side effect), or the task itself, found by its name `SCRAPE_TASK_NAME`. The `scrape_service` fixture calls `close()` at teardown.
 
@@ -58,17 +58,18 @@ Cover what unit tests do not: real `build_app()`, migrations at start, command s
 - Fixtures `scenario_settings` and `app` live in `scenarios/harness/fixtures.py`, registered as a plugin by the root `conftest.py`.
 - The harness's own tests live in `tests/scenarios/test_harness.py` and run with `make test`.
 - Never contact Discord: discord.py pointed at local `FakeDiscordServer`, `bot.login()` without the gateway.
-- ss.lv is faked by `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request; `app.sslv.requests` records each request on arrival. Unserved URLs answer 404. Serve pages from `tests/scrapers/sslv/fixtures/`, read by path.
+- ss.lv is faked by `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request; `app.sslv.requests` records each request on arrival. `serve_filter(list_url=, html=)` plays `sslv_site.md` "Category Filters" for that list: `filter/` GET without a session it issued → new `PHPSESSID` and a redirect; a POST is recorded in `app.sslv.filter_posts` and stored only with such a session; then `filter/` answers `html`. Serving the unfiltered list page there makes the echo check fail. Unserved URLs answer 404. Serve pages from `tests/scrapers/sslv/fixtures/`, read by path.
 - Database `market_overwatch_scenario`: created and dropped per scenario, migrated by `build_app` itself.
 - One test function per scenario. Docstring lists numbered prose steps; body has one `with step("..."):` block per step, so a failure names the step.
-- Invoke with `app.discord.invoke(name, **options)` (as `USER_ID` from `harness/ids.py`) → `Reply` (`type`, `content`, `ephemeral`, `payload`). The bot has View Channel, Send Messages and Attach Files in the scenario channel (`BOT_CHANNEL_PERMISSIONS` in `harness/driver.py`). Synced commands: `app.discord.registered_commands`. All bot requests: `app.server.requests`.
+- Invoke with `app.discord.invoke(name, **options)` (as `USER_ID` from `harness/ids.py`) → `Reply` (`type`, `content`, `ephemeral`, `payload`, `interaction_token`). `/scrape` defers (type 5): read what the reply became with `await app.discord.wait_for_original_response(reply=)` → `PromptMessage` (`id`, `content`, `components`).
+- Components: `click(message=, label=)`, `choose(message=, placeholder=, value=)` (value, else label), `submit_modal(message=, modal=, values=)` (one value per input, `modal` the type 9 reply that opened it); each → `Reply`. A type 7 reply edits the message in place: `message_from(reply=, previous=)` gives the message after it. Before a click the driver waits for every earlier interaction handler to finish, so never click while a handler is held by a paused `FakeSslvSite`. The bot has View Channel, Send Messages and Attach Files in the scenario channel (`BOT_CHANNEL_PERMISSIONS` in `harness/driver.py`). Synced commands: `app.discord.registered_commands`. All bot requests: `app.server.requests`.
 - Channel messages (the notifier's posts): `await app.discord.wait_for_channel_message()` → `ChannelMessage` (`content`, `files`: filename → bytes), the next one not yet returned; times out with a `ScenarioHarnessError`.
 - After a scrape's channel message, `await app.wait_for_scrape_to_end()` before the next `/scrape`: the fake records the message before the bot's send returns, so the one-scrape guard is held a few loop turns longer.
 - Check state by SQL through `app.session_factory`, never through services.
 - Bot uses a new Discord route → add it to `FakeDiscordServer`. Unknown routes fail the scenario.
 - `Gateway latency` is always `unknown` (no gateway).
 - `FakeDiscordServer` accepts any payload; a passing scenario does not prove Discord would accept it (length limits, embed shape, double responses).
-- `invoke` returns at the first reply; an error raised after replying is not awaited. Work continuing after the reply is observed only through channel messages; deferred replies and follow-ups need the driver reworked first.
+- `invoke` returns at the first reply; an error raised after replying is not awaited. Work continuing after the reply is observed through the original response, later component replies and channel messages.
 
 ## Layout
 
@@ -81,7 +82,7 @@ Mirrors `src/`:
 | `tests/products/` | product models |
 | `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
 | `tests/app/` | services (own `conftest.py` for service builders) |
-| `tests/discord_bot/` | cog callbacks |
+| `tests/discord_bot/` | cog callbacks, filter view, notifier |
 | `tests/scenarios/` | tests of the scenario harness (`test_harness.py`) |
 
 Every test directory has `__init__.py`.

@@ -1,6 +1,6 @@
 # Market Overwatch
 
-Personal ss.lv classifieds watcher: crawls listings, stores them in PostgreSQL, alerts through a Discord bot. Its `/scrape` command scrapes an ss.lv category on request and posts the ads in the channel as a CSV.
+Personal ss.lv classifieds watcher: crawls listings, stores them in PostgreSQL, alerts through a Discord bot. Its `/scrape` command scrapes an ss.lv category or search on request and posts the ads in the channel as a CSV.
 
 ## What it is
 
@@ -46,6 +46,12 @@ make run
 3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes and the Send Messages, Send Messages in Threads and Attach Files permissions. `/scrape` refuses to start where the bot lacks the ones it needs to post its CSV: Send Messages (Send Messages in Threads in a thread) and Attach Files.
 4. For instant command sync during development, enable Developer Mode in Discord, right-click the server, copy its ID, and set `DISCORD_GUILD_ID` to it in `.env`. Without it, commands sync globally, which can take a while to appear.
 5. The bot answers anyone who can see its commands. To keep it to one server, set `DISCORD_GUILD_ID` (commands then exist only there) and turn off Public Bot on the Bot page so no one else can invite it.
+
+## Using `/scrape`
+
+- `/scrape url:<ss.lv category list>` reads the category's filter form and shows a message where filters are added one at a time from "Add filter". Press Start to scrape, with or without filters. The message stops working after 15 minutes without use. ss.lv applies the filters itself; if it did not, the scrape fails with an error instead of returning unfiltered ads.
+- `/scrape search:rtx 3060` searches all of ss.lv; `/scrape url:<category> search:3060` searches inside the category. Searches have no filters and start at once.
+- `pages` (1 to 20, default 1) caps how many list pages are read. One scrape runs at a time. The summary and CSV are posted in the channel when it ends.
 
 ## Migrations
 

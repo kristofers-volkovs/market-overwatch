@@ -8,7 +8,7 @@ from pathlib import Path
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy import text
 
-from scenarios.harness import ChannelMessage, ScenarioApp, step
+from scenarios.harness import ChannelMessage, PromptMessage, ScenarioApp, step
 
 FIXTURES_DIRECTORY = (
     Path(__file__).resolve().parents[1] / "tests/scrapers/sslv/fixtures"
@@ -90,6 +90,7 @@ ROW_COUNT = len(FIXTURE_ADS)
 FAILING_DETAIL_URL = FIXTURE_ADS[1].url
 FETCHED_ADS = [ad for ad in FIXTURE_ADS if ad.url != FAILING_DETAIL_URL]
 DETAIL_FAILURE_LINE = f"- SslvError: HTTP 404 | url={FAILING_DETAIL_URL}"
+START_LABEL = "Start"
 
 
 def summary_line(*, opening: str, errors: int) -> re.Pattern[str]:
@@ -109,6 +110,21 @@ def summary_line(*, opening: str, errors: int) -> re.Pattern[str]:
     )
 
 
+async def scrape_reply(*, app: ScenarioApp, **options: str | int) -> PromptMessage:
+    """Invoke /scrape and read the message its deferred reply became."""
+    reply = await app.discord.invoke("scrape", **options)
+    assert reply.ephemeral is True, options
+    return await app.discord.wait_for_original_response(reply=reply)
+
+
+async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
+    """Invoke /scrape on a category, press Start on its filter prompt; the started text."""
+    prompt = await scrape_reply(app=app, **options)
+    started = await app.discord.click(message=prompt, label=START_LABEL)
+    assert started.content is not None, prompt.content
+    return started.content
+
+
 def csv_rows(*, message: ChannelMessage) -> list[dict[str, str]]:
     [csv_bytes] = message.files.values()
     return list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"))))
@@ -119,26 +135,30 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
     1. Boot: /ping and /scrape are registered with their options.
     2. A detail URL, a search URL and a foreign URL are refused at once, without
        touching ss.lv.
-    3. With ss.lv paused, a pasted URL in another shape (period, buy, page 2)
-       starts a scrape of the category's sell list, 1 page.
+    3. A pasted URL in another shape (period, buy, page 2) opens the filter
+       prompt of the category's sell list; with ss.lv paused, Start starts a
+       scrape of it, 1 page.
     4. A second /scrape is refused while the first runs.
     5. ss.lv resumes; the summary and CSV arrive as a channel message. One
        detail page fails with 404: it is reported and its row left out.
-    6. ss.lv saw the list page once, then each row's detail page in list
-       order; no cookie sent, the settings' User-Agent on every request.
+    6. ss.lv saw the list page twice (the filter form, then the list), then
+       each row's detail page in list order; no cookie sent, the settings'
+       User-Agent on every request.
     7. Each row carries the detail page's description as written, line breaks
        kept; nothing stored in the database.
     8. With 20 pages asked and page 2 failing, the result is partial: page 1's
        rows still arrive as a CSV, and page 3 is never requested. Every list
        page is read before any detail page.
     9. The one-scrape guard is free again: a scrape of an unserved category is
-       accepted and reports its failure without a file.
+       not refused as busy; its filter form cannot be read, so nothing starts.
     """
     app.sslv.serve(url=LIST_URL, html=LIST_HTML)
     app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
     app.sslv.fail(url=FAILING_DETAIL_URL, status_code=404)
 
-    with step("1. boot: /ping and /scrape registered, /scrape takes url and pages"):
+    with step(
+        "1. boot: /ping and /scrape registered, /scrape takes url, search, pages"
+    ):
         commands = {
             command["name"]: command for command in app.discord.registered_commands
         }
@@ -152,28 +172,33 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
                 option.get("max_value"),
             )
             for option in commands["scrape"]["options"]
-        ] == [("url", 3, True, None, None), ("pages", 4, False, 1, 20)]
+        ] == [
+            ("url", 3, False, None, None),
+            ("search", 3, False, None, None),
+            ("pages", 4, False, 1, 20),
+        ]
 
     with step("2. a detail, a search and a foreign URL are refused at once"):
         for bad_url in (FIXTURE_ADS[0].url, SEARCH_URL, FOREIGN_URL):
-            reply = await app.discord.invoke("scrape", url=bad_url)
-            assert reply.ephemeral is True, bad_url
-            assert reply.content is not None, bad_url
-            assert reply.content.startswith("Cannot scrape that URL:"), reply.content
+            refused = await scrape_reply(app=app, url=bad_url)
+            assert refused.content.startswith("Cannot scrape that URL:"), (
+                refused.content
+            )
+            assert refused.components == [], bad_url
         assert app.sslv.requests == []
 
     with step("3. a pasted URL in another shape starts a scrape of the sell list"):
+        prompt = await scrape_reply(app=app, url=PASTED_URL)
+        assert prompt.content == f"Filters for <{LIST_URL}>, 1 page(s)\nNo filters yet."
         app.sslv.pause()
-        started = await app.discord.invoke("scrape", url=PASTED_URL)
-        assert started.ephemeral is True
+        started = await app.discord.click(message=prompt, label=START_LABEL)
         assert started.content == (
-            f"Scrape started: {LIST_URL}, 1 page(s), about 1 min."
+            f"Scrape started: <{LIST_URL}>, 1 page(s), about 1 min."
             " The CSV will be posted in this channel."
         )
 
     with step("4. a second /scrape is refused while the first runs"):
-        busy = await app.discord.invoke("scrape", url=LIST_URL)
-        assert busy.ephemeral is True
+        busy = await scrape_reply(app=app, url=LIST_URL)
         assert busy.content == (
             "A scrape is already running. Wait for its CSV, then try again."
         )
@@ -213,6 +238,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
     with step("6. ss.lv was used politely"):
         assert [str(request.url) for request in app.sslv.requests] == [
             LIST_URL,
+            LIST_URL,
             *(ad.url for ad in FIXTURE_ADS),
         ]
         for request in app.sslv.requests:
@@ -234,9 +260,8 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
     with step("8. a failed list page gives a partial result"):
         app.sslv.fail(url=LIST_URL + "page2.html", status_code=404)
         requests_before = len(app.sslv.requests)
-        started = await app.discord.invoke("scrape", url=LIST_URL, pages=20)
-        assert started.content is not None
-        assert ", 20 page(s), " in started.content, started.content
+        started_text = await start_scrape(app=app, url=LIST_URL, pages=20)
+        assert ", 20 page(s), " in started_text, started_text
         message = await app.discord.wait_for_channel_message()
         first_line, *error_lines = message.content.splitlines()
         assert summary_line(
@@ -252,20 +277,18 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             str(request.url) for request in app.sslv.requests[requests_before:]
         ] == [
             LIST_URL,
+            LIST_URL,
             LIST_URL + "page2.html",
             *(ad.url for ad in FIXTURE_ADS),
         ]
 
     with step("9. the guard is free again"):
         requests_before = len(app.sslv.requests)
-        started = await app.discord.invoke("scrape", url=UNSERVED_LIST_URL)
-        assert started.content is not None
-        assert started.content.startswith(f"Scrape started: {UNSERVED_LIST_URL}, ")
-        message = await app.discord.wait_for_channel_message()
-        assert message.files == {}
-        assert "| products 0 |" in message.content, message.content
-        assert "| errors 1 |" in message.content, message.content
+        refused = await scrape_reply(app=app, url=UNSERVED_LIST_URL)
+        assert refused.content == (
+            "Could not read the filters for that category. See the log."
+        )
+        assert refused.components == []
         assert [
             str(request.url) for request in app.sslv.requests[requests_before:]
         ] == [UNSERVED_LIST_URL]
-        await app.wait_for_scrape_to_end()
