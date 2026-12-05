@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock
@@ -129,6 +130,86 @@ class TestListPages:
                 yielded_pages.append(page)
 
         assert [page.page_number for page in yielded_pages] == [1]
+        assert error_info.value.url == failing_url
+
+    async def test_redirect_on_later_page_ends_the_list(
+        self, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The list shrank after page 1 was read (sslv_site.md "Pagination").
+        html = read_fixture("video_list.html")
+        redirected_url = f"{VIDEO_LIST_URL}page3.html"
+
+        async def fetch(*, url: str) -> str:
+            if url == redirected_url:
+                raise SslvError(
+                    f"redirected to {VIDEO_LIST_URL}",
+                    url=url,
+                    status_code=302,
+                    retryable=False,
+                )
+            return html
+
+        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
+        client.fetch.side_effect = fetch
+        scraper = SslvScraper(client=client)
+        caplog.set_level(logging.INFO, logger="src.scrapers.sslv.scraper")
+
+        pages = await collect_pages(scraper=scraper, url=VIDEO_LIST_URL, max_pages=20)
+
+        assert [page.page_number for page in pages] == [1, 2]
+        assert fetched_urls(client=client) == [
+            VIDEO_LIST_URL,
+            f"{VIDEO_LIST_URL}page2.html",
+            redirected_url,
+        ]
+        [record] = [
+            record
+            for record in caplog.records
+            if record.name == "src.scrapers.sslv.scraper"
+        ]
+        assert record.levelno == logging.INFO
+        assert redirected_url in record.getMessage()
+
+    async def test_redirect_on_first_page_propagates(
+        self, mocker: MockerFixture
+    ) -> None:
+        async def fetch(*, url: str) -> str:
+            raise SslvError(
+                "redirected to https://www.ss.lv/",
+                url=url,
+                status_code=301,
+                retryable=False,
+            )
+
+        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
+        client.fetch.side_effect = fetch
+        scraper = SslvScraper(client=client)
+
+        with pytest.raises(SslvError) as error_info:
+            await collect_pages(scraper=scraper, url=VIDEO_LIST_URL, max_pages=20)
+
+        assert error_info.value.status_code == 301
+        assert fetched_urls(client=client) == [VIDEO_LIST_URL]
+
+    @pytest.mark.parametrize("status_code", [None, 304, 404, 503])
+    async def test_non_redirect_failure_on_later_page_propagates(
+        self, mocker: MockerFixture, status_code: int | None
+    ) -> None:
+        html = read_fixture("video_list.html")
+        failing_url = f"{VIDEO_LIST_URL}page2.html"
+
+        async def fetch(*, url: str) -> str:
+            if url == failing_url:
+                raise SslvError("failed", url=url, status_code=status_code)
+            return html
+
+        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
+        client.fetch.side_effect = fetch
+        scraper = SslvScraper(client=client)
+
+        with pytest.raises(SslvError) as error_info:
+            await collect_pages(scraper=scraper, url=VIDEO_LIST_URL, max_pages=20)
+
         assert error_info.value.url == failing_url
 
 

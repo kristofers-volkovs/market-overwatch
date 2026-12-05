@@ -1,6 +1,6 @@
 """Provider-owned Protocol every scraper implements, and the models it exchanges."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import datetime
 from typing import Protocol
 
@@ -39,8 +39,8 @@ class ScraperProtocol(Protocol):
 
     def list_pages(
         self, *, target: ScanTarget, max_pages: int
-    ) -> AsyncIterator[ListingPage]:
-        """An async generator: iterate it with `async for`, called without `await`."""
+    ) -> AsyncGenerator[ListingPage]:
+        """An async generator: iterate it with `async for`, called without `await`; has `aclose()`."""
         ...
 
     async def fetch_product(
