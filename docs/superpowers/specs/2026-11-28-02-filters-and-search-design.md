@@ -58,7 +58,7 @@ def with_filters(self, *, target: ScanTarget, filters: list[FilterValue]) -> Sca
 
 ### Reading the form
 
-`describe_filters` fetches the category page (one cookieless request) and parses `#filter_tbl` only. Named fields become `FilterField`s by the shapes in `sslv_site.md`. The `sid` select and every unnamed select (mode, region, section) are ignored.
+`describe_filters` fetches the category page (one cookieless request) and reads the controls of `#filter_frm` whose name is `topt[N]`, `topt[N][min]`, `topt[N][max]` or `opt[N]`. Named fields become `FilterField`s by the shapes in `sslv_site.md`. The `sid` select, the row checkboxes (`mid[]`) and every unnamed select (mode, region, section) are ignored. (Corrected 2026-12-05. Was: parses `#filter_tbl` only. The flats street select `opt[11]` sits below that table, in `div.filter_second_line_dv`, so it would have been lost.)
 
 ### Filtered scan
 

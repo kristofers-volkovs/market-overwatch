@@ -181,7 +181,8 @@ No `sell/` category list page seen so far had a row without a number in its pric
 
 Form `#filter_frm` on a category list page, `method=post`. Action = the page's own path plus `filter/`, keeping the action segment: `/lv/.../video/sell/filter/`.
 
-- The form wraps the whole result table and nav. Scope field lookups to `#filter_tbl`, or the row checkboxes (`mid[]`) are picked up.
+- The form wraps the whole result table and nav, so it also holds the row checkboxes (`mid[]`) and nav links (`nav_id`). Filter fields sit in `#filter_tbl` and, below it, in `div.filter_second_line_dv` (flats street `opt[11]`, next to the unnamed navigation selects and `sid`). Pick filter fields by name (`topt[N]`, `topt[N][min]`, `topt[N][max]`, `opt[N]`), not by container (saved flats page, 2026-11-29).
+- Field label: the text before the `<br>` in the control's `td.filter_name` (in `#filter_tbl`) or `span.filter_opt_dv` (second line), ending in a colon: `Cena:`, `Apjoms, Mb:`, `Iela:`.
 - No hidden inputs. Submit button has no name.
 
 | Field shape | Name | Example |
