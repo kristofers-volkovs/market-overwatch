@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, ConfigDict
 
+from src.products import FilterChoice, FilterField
+
 
 class StatusReport(BaseModel):
     """Health snapshot for /ping."""
@@ -37,6 +39,10 @@ class ScanStats(BaseModel):
     elapsed_seconds: float
     # A list page failed, so later pages were not read.
     partial: bool
+    # Search words, empty without search.
+    search: str = ""
+    # One "Label: display" line per applied filter.
+    filters: tuple[str, ...] = ()
 
 
 class ScrapeStarted(BaseModel):
@@ -48,3 +54,25 @@ class ScrapeStarted(BaseModel):
     # After the page cap.
     pages: int
     estimated_seconds: float
+    # Search words, empty without search.
+    search: str = ""
+    # One "Label: display" line per applied filter.
+    filters: tuple[str, ...] = ()
+
+
+class FilterForm(BaseModel):
+    """The filters a scrape target offers; empty for a search."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target_url: str
+    fields: tuple[FilterField, ...]
+
+
+class ChoiceMatch(BaseModel):
+    """Typed text matched against a choice field: one choice, or labels to suggest."""
+
+    model_config = ConfigDict(frozen=True)
+
+    choice: FilterChoice | None
+    suggestions: tuple[str, ...]

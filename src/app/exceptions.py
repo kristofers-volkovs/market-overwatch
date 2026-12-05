@@ -9,3 +9,11 @@ class InvalidScrapeUrlError(BaseAppError):
 
 class ScrapeAlreadyRunningError(BaseAppError):
     """A scrape is still running; only one runs at a time."""
+
+
+class FilterFormError(BaseAppError):
+    """The filter form could not be read, or the scraper refused the filters."""
+
+
+class FilterInputError(BaseAppError):
+    """Filter input the owner typed or picked is not usable; msg is shown to the owner."""

@@ -64,7 +64,7 @@ class TestScrape:
         await invoke_scrape(cog=cog, interaction=interaction, url=URL, pages=2)
 
         scrape_service_mock.start_scrape.assert_awaited_once_with(
-            url=URL, pages=2, channel_id=CHANNEL_ID
+            url=URL, search=None, pages=2, channel_id=CHANNEL_ID
         )
         assert sent_reply(interaction=interaction) == (
             f"Scrape started: {URL}, 2 page(s), about 2 min."

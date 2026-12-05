@@ -25,6 +25,13 @@ TARGET = ScanTarget(
     display_url="https://www.ss.lv/lv/electronics/computers/video/sell/",
     payload={},
 )
+SITE_WIDE_SEARCH_TARGET = ScanTarget(
+    source="sslv",
+    category_path="",
+    display_url="https://www.ss.lv/lv/",
+    query="rtx 3060",
+    payload={},
+)
 
 type ServePages = Callable[..., None]
 type WaitForNotification = Callable[[], Awaitable[None]]

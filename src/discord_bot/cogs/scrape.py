@@ -72,7 +72,7 @@ class ScrapeCog(commands.Cog):
             if channel_id is None:
                 raise RuntimeError("the /scrape interaction has no channel id")
             started = await self.__scrape_service.start_scrape(
-                url=url, pages=pages, channel_id=channel_id
+                url=url, search=None, pages=pages, channel_id=channel_id
             )
             await interaction.response.send_message(
                 format_scrape_started(started=started),
