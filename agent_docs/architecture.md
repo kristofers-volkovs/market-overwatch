@@ -115,4 +115,6 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 ## Not Decided
 
-Ask the owner before adding any of: database schema / domain models, scheduler, crawl cadence and depth, alert rules, raw HTML retention, multi-store routing (choosing a scraper per URL).
+Ask the owner before adding any of: alert rules, multi-store routing (choosing a scraper per URL).
+
+Not built yet but decided in `docs/superpowers/specs/` (build from the chunk's spec, do not ask again): database schema and domain models (chunks 3 and 4), scheduler and scan cadence and depth (chunk 6). Raw HTML is never stored (overview).

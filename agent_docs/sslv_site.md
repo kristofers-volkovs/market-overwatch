@@ -121,7 +121,7 @@ Columns by page type:
 | Deal type | last part of the h2 breadcrumb (`/ Pārdod`) |
 | Location | `td.ads_contacts` in the last row of `table.contacts_table`, label `Vieta:` |
 
-`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Its children in the saved video card: a newline, an empty `div#content_sys_div_msg` (float), the ad text, `<br><br>`, then the options table and the price table; nothing after them. The fixture's description was replaced before it was committed: that the seller's line breaks are `<br>`, and whether the text can hold inline markup, is unverified. Select the tables and cells directly for fields; never read a field from the div's text.
+`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Its children in the saved video card: a newline, an empty `div#content_sys_div_msg` (float), the ad text, `<br><br>`, then the options table and the price table; nothing after them. The fixture's description was replaced before it was committed. A live scrape of 82 video-card ads (2026-12-05) confirmed the seller's line breaks arrive as `<br>`; whether the text can hold inline markup is unverified. ss.lv alters the text it serves: a space after commas inside numbers (`6788, 07 EUR`) and changed capitals (`Rtx`, `Gpu`), seen in that scrape's output, not checked against page source. Select the tables and cells directly for fields; never read a field from the div's text.
 
 The description (`read_description` in `detail_parser.py`) is the div's own text, walked child by child:
 

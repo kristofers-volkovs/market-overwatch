@@ -134,3 +134,18 @@ The bot needs the Send Messages and Attach Files permissions in that channel.
 ## Left to the builder
 
 Module names inside the packages, exact DTO field names, wording of Discord messages, how the single-scrape guard is implemented, the order in which `build_app` wires the notifier, the service and the bot.
+
+## As built (2026-12-05)
+
+Where the build departed from this doc. Detail: `chunk-1-summary.md` (repository root) and `agent_docs/`.
+
+- All list pages are read before any detail page. A redirect on a page after the first ends the list (no error). A list page that fails stops listing, but the rows already read still get their detail pages; the result is partial.
+- Any exception on one ad is an error line and the scrape goes on; any exception while listing gives a partial result. "Failed unexpectedly" is only for the service's own code. A failed result post is retried once without the CSV (`csv_attach_failed`) and is never a failed scrape.
+- A second `/scrape` is refused by a guard on the one running task; there is no queue.
+- URLs: query strings are refused; every category segment must match `[a-z0-9]+(?:-[a-z0-9]+)*`; dot segments are refused by `resolve_target` and again by `SslvClient`.
+- No owner check and no `DISCORD_OWNER_ID`. `/scrape` first checks that the bot may post and attach files in the channel.
+- The description is read and is a CSV column after `title`. `title` is the list row's link text, the description's first ~75 characters; `row_fields` hold the data cells only, not that text cell. `category_path` comes from the ad's detail URL.
+- Skip reasons: `not_an_ad` (banner rows), `no_price`, `column_mismatch`, `duplicate` (an ad repeated on a later page is fetched once).
+- `list_pages` returns an `AsyncGenerator`; `SslvError.redirected`; the client clears cookies after every request and runs one request at a time, retry waits outside the gate.
+- Scenarios fake ss.lv (`FakeSslvSite`) through `build_app`'s `sslv_transport` seam, and live in a top-level `scenarios/` package.
+- Live run on 2026-12-05: 82 video card ads, no errors, detail fetches about 2.0 s apart. Its findings are in the chunk 3 doc and the overview's open questions.
