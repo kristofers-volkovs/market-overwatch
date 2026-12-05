@@ -43,6 +43,12 @@ class ScraperProtocol(Protocol):
         """The filters the target's source offers; empty when it cannot be filtered."""
         ...
 
+    def with_filters(
+        self, *, target: ScanTarget, filters: list[FilterValue]
+    ) -> ScanTarget:
+        """The target with `filters` set; unchanged when there are none."""
+        ...
+
     def list_pages(
         self, *, target: ScanTarget, max_pages: int
     ) -> AsyncGenerator[ListingPage]:

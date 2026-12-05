@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app import ScrapeService, StatusService
 from src.app.protocols import ScrapeNotifierProtocol
-from src.products import ListingRow, RawField, ScrapedProduct
+from src.products import FilterValue, ListingRow, RawField, ScrapedProduct
 from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
 
 FIXED_NOW = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
@@ -71,6 +71,14 @@ async def product_from_row(*, row: ListingRow, scraped_at: datetime) -> ScrapedP
     )
 
 
+def target_with_filters(
+    *, target: ScanTarget, filters: list[FilterValue]
+) -> ScanTarget:
+    if not filters:
+        return target
+    return target.model_copy(update={"filters": tuple(filters)})
+
+
 @pytest.fixture
 def status_service(session_factory: async_sessionmaker[AsyncSession]) -> StatusService:
     """StatusService on the test database, inside the test's rolled-back transaction."""
@@ -79,11 +87,12 @@ def status_service(session_factory: async_sessionmaker[AsyncSession]) -> StatusS
 
 @pytest.fixture
 def scraper_mock(mocker: MockerFixture) -> MagicMock:
-    """Scraper resolving to TARGET, building each product from its row, no pages by default."""
+    """Scraper resolving to TARGET, setting filters, building products from rows, no pages by default."""
     mock: MagicMock = mocker.MagicMock(spec=ScraperProtocol)
     mock.source = "sslv"
     mock.resolve_target.return_value = TARGET
     mock.describe_filters.return_value = []
+    mock.with_filters.side_effect = target_with_filters
     fetch_product: AsyncMock = mocker.AsyncMock(side_effect=product_from_row)
     mock.fetch_product = fetch_product
     return mock

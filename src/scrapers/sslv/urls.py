@@ -145,6 +145,12 @@ def list_page_url(*, target: ScanTarget, page_number: int) -> str:
     return page_url_from_payload(payload=target.payload, page_number=page_number)
 
 
+def filter_page_url(*, target: ScanTarget, page_number: int) -> str:
+    """A filtered list page: the list URL plus filter/ (sslv_site.md "Category Filters")."""
+    filter_url = f"{target.payload[LIST_URL_KEY]}{FILTER_SEGMENT}/"
+    return filter_url if page_number == 1 else f"{filter_url}page{page_number}.html"
+
+
 def page_url_from_payload(*, payload: dict[str, str], page_number: int) -> str:
     list_url = payload[LIST_URL_KEY]
     page_url = list_url if page_number == 1 else f"{list_url}page{page_number}.html"
