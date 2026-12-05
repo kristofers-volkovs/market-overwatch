@@ -106,4 +106,4 @@ Shared builders are fixtures in nearest `conftest.py` — never copy-pasted `mak
 - Repositories: against real database via `session`.
 - Cogs: formatting of DTO into reply; error reply path once a command can fail.
 - Client: each required `SslvClient` behaviour (URL guard, spacing, cookieless, status/content-type/redirect handling, retries).
-- Scraper: `SslvScraper` over a mocked `SslvClientProtocol` serving saved pages: which URLs, in what order, page cap, a redirect after page 1 as the end of the list.
+- Scraper: `SslvScraper` over a mocked `SslvClientProtocol` serving saved pages: which URLs, in what order, page cap, a redirect after page 1 as the end of the list (on a filtered list, as a failure).

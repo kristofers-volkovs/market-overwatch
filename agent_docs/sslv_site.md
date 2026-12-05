@@ -47,7 +47,7 @@ Pagination:
 - Page numbers are windowed: page 1 shows only 1–9, a late page shows `1` and the eight before it. Never read the total from the numbers (verified 2026-11-28).
 - Total pages: on page 1, "Iepriekšējie" (`rel="prev"`) wraps to the last page; the `N` in its `pageN.html` href is the total (flats centre: `page30.html`; a search: `page50.html`). On the last page "Nākamie" wraps to page 1.
 - Past the last page: a category list redirects to page 1 (verified 2026-09-30); a search returns 200 with no rows and the text "netika atrasts neviens sludinājums" (verified 2026-11-28). No 404 either way. The empty search page still has `tr#head_line` (`Sludinājumi`, `Cena`), so `parse_listing_rows` reads it as a page with no rows, not as a failure (saved page `search_empty.html`, 2026-12-05).
-- So a list that shrinks between reading page 1 and requesting page N redirects page N. `SslvScraper.list_pages` takes a redirect on any page after the first as the end of the list (logged at INFO, not an error); a redirect on page 1 is a failure.
+- So a list that shrinks between reading page 1 and requesting page N redirects page N. `SslvScraper.list_pages` takes a redirect on any page after the first as the end of the list (logged at INFO, not an error); a redirect on page 1 is a failure. A filtered list is the exception: a redirect on `.../filter/pageN.html` fails the scan (`filter was lost or the list shrank`), since a lost filter session answers the same way (see Category Filters).
 
 `/ru/` mirrors `/lv/` one to one: `/ru/{same path}/sell/` returned the same ads in the same order, detail links are `/msg/ru/{same path}/{same slug}.html` (verified 2026-11-28).
 
@@ -211,7 +211,7 @@ Applying a filter needs a cookie jar and three steps:
 - A second POST in the same session replaces the stored filter.
 - How a typed text field (`topt[24]`) is echoed is unknown.
 - Range maximum is inclusive.
-- Filter not stored, or no cookie: GET `.../filter/` → 302 to the unfiltered category.
+- Filter not stored, or no cookie: GET `.../filter/` → 302 to the unfiltered category. The same holds for `.../filter/pageN.html`, where it cannot be told apart from a list that shrank: `SslvScraper` fails the scan on it, keeping the pages already read.
 
 ## Sessions and Cookies (verified 2026-09-30; leak behaviour 2026-10-03; corrected 2026-11-28)
 
