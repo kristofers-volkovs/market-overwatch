@@ -65,12 +65,13 @@ All in `src.configs.exceptions` unless noted.
 - `BaseAppError(msg)` — root; field `msg`; calls `super().__init__(msg)`. `compose_message()` → `"{ClassName}: {msg}"`.
 - `error_context(message, **fields)` — context manager; on any `Exception` adds note `message | key=value ...` (`add_note`) and re-raises the same exception. Never wraps: type, identity and traceback kept, `except ScraperError` still works. `CancelledError`/`KeyboardInterrupt` pass untouched.
 - `collect_chain(exc)` — walks `__cause__`, falls back to `__context__` unless `__suppress_context__`; dedupes by `id()`.
+- `describe_exception(exc)` — one line: `compose_message()` for a `BaseAppError`, else `"{ClassName}: {text}"`. `ScrapeService` error lines use it with whitespace collapsed.
 - `handle_error(exc)` — single renderer for any exception. Per chain link one ERROR line (head, then `  caused by [n] ...`), each followed by its notes outermost first as `while ...`; every line reports the link's raise site as `(file:line)`. Then `Trace:` with full traceback: DEBUG when head is `BaseAppError`, ERROR otherwise (likely bug).
 - Package errors subclass `BaseAppError` in that package's `exceptions.py`: `db` → `StorageError`, `MigrationError`; `scrapers` → `ScraperError`, with each source's error under it (`scrapers/sslv` → `SslvError`); `app` → `InvalidScrapeUrlError`, `ScrapeAlreadyRunningError` (what `discord_bot` catches).
 - Layers above a scraper catch `ScraperError`, never a source's subclass. `ScrapeService` re-raises a rejected URL as `InvalidScrapeUrlError(exc.msg)`.
 - Raise with cause: `raise StorageError("...") from exc`. Do not repeat the cause's text in the message; it is logged as the next `caused by` link.
 
-`SslvError` adds keyword-only `url`, `status_code`, `retryable`; `compose_message()` pipe-joined.
+`SslvError` adds keyword-only `url`, `status_code`, `retryable`; `compose_message()` pipe-joined. Property `redirected` is true for status 301, 302, 303, 307, 308; `SslvScraper.list_pages` ends the list on one after page 1 (`sslv_site.md` "Pagination").
 
 | Failure | `retryable` |
 |---------|-------------|

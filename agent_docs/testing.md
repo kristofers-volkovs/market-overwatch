@@ -45,7 +45,7 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 | Database in service tests | Real — `session_factory` fixture |
 | Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: owner, text channel, bot permissions to post) and mocked service returning fixed DTO; scenarios use `FakeDiscordServer` |
 
-Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`video_list.html`, `flats_list.html`, `video_detail.html`), never live pages; small inline HTML covers edge cases a saved page lacks. Save a fresh page when markup drifts. Before committing a detail page, strip `table.contacts_table` down to its `Vieta:` row, remove the `<script id="contacts_js">` tag (its per-ad URL carries the encoded contact data behind the phone reveal) and replace the ad description (the own text of `#msg_div_msg`) with `Description removed from fixture.`; no seller name, phone or free text in the repository.
+Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`video_list.html`, `flats_list.html`, `video_detail.html`), never live pages; small inline HTML covers edge cases a saved page lacks. Save a fresh page when markup drifts. Before committing a detail page, strip `table.contacts_table` down to its `Vieta:` row, remove the `<script id="contacts_js">` tag (its per-ad URL carries the encoded contact data behind the phone reveal) and replace the ad description (the own text of `#msg_div_msg`) with `Description removed from fixture.`; no seller name, phone or description body in the repository. Saved list pages keep each row's title link as served: the first ~75 characters of the ad's description.
 
 `ScrapeService` runs the scrape as a background task. Service tests start it, then `await wait_for_notification()` (`tests/app/conftest.py`): the notifier mock sets an event, the wait times out after 1 s, then re-arms. Never sleep a fixed time to wait for it: await an event the mock sets (`wait_for_notification`, or an `asyncio.Event` in a side effect), or the task itself, found by its name `SCRAPE_TASK_NAME`. The `scrape_service` fixture calls `close()` at teardown.
 
@@ -102,4 +102,4 @@ Shared builders are fixtures in nearest `conftest.py` — never copy-pasted `mak
 - Repositories: against real database via `session`.
 - Cogs: formatting of DTO into reply; error reply path once a command can fail.
 - Client: each required `SslvClient` behaviour (URL guard, spacing, cookieless, status/content-type/redirect handling, retries).
-- Scraper: `SslvScraper` over a mocked `SslvClientProtocol` serving saved pages: which URLs, in what order, page cap.
+- Scraper: `SslvScraper` over a mocked `SslvClientProtocol` serving saved pages: which URLs, in what order, page cap, a redirect after page 1 as the end of the list.

@@ -46,6 +46,7 @@ Pagination:
 - Page numbers are windowed: page 1 shows only 1–9, a late page shows `1` and the eight before it. Never read the total from the numbers (verified 2026-11-28).
 - Total pages: on page 1, "Iepriekšējie" (`rel="prev"`) wraps to the last page; the `N` in its `pageN.html` href is the total (flats centre: `page30.html`; a search: `page50.html`). On the last page "Nākamie" wraps to page 1.
 - Past the last page: a category list redirects to page 1 (verified 2026-09-30); a search returns 200 with no rows and the text "netika atrasts neviens sludinājums" (verified 2026-11-28). No 404 either way.
+- So a list that shrinks between reading page 1 and requesting page N redirects page N. `SslvScraper.list_pages` takes a redirect on any page after the first as the end of the list (logged at INFO, not an error); a redirect on page 1 is a failure.
 
 `/ru/` mirrors `/lv/` one to one: `/ru/{same path}/sell/` returned the same ads in the same order, detail links are `/msg/ru/{same path}/{same slug}.html` (verified 2026-11-28).
 
@@ -102,7 +103,7 @@ Columns by page type:
 | Site-wide search | Checkbox, thumbnail, text cell, one price cell. Categories mixed; labelled in `div.ads_cat_names` (full path site-wide, leaf name in category search) |
 
 - Region line `div.ads_region` (e.g. `Rīga`) under the ad text: present on every video card row, list and search alike; absent on flats rows, where the path already names the district (verified 2026-11-28). Treat it as optional.
-- Row text truncated: video-card list ~74–76 chars cut mid-word, no ellipsis; site-wide search ~95 chars. Full text only on detail page.
+- Row text truncated: video-card list ~74–76 chars cut mid-word, no ellipsis; site-wide search ~95 chars. Full text only on detail page. This row text is the start of the ad's description; the list parser keeps it as the row `title` (the CSV `title` column), so a title holds whatever the seller typed there.
 - Video-card "Marka" cell: brand and second line split by `<br>`; second line is seller free text (`3070`, `Rtx`, `Suprim x`) — not a reliable model field.
 
 ## Detail Page (verified 2026-09-30; video card 2026-11-28)
@@ -119,7 +120,7 @@ Columns by page type:
 | Deal type | last part of the h2 breadcrumb (`/ Pārdod`) |
 | Location | `td.ads_contacts` in the last row of `table.contacts_table`, label `Vieta:` |
 
-`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Select those tables and cells directly; never take text from `#msg_div_msg` itself, or the description comes along.
+`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Select those tables and cells directly; never take text from `#msg_div_msg` itself, or the description comes along. The description body is never read; the only description text kept is the list row's title snippet (see List and Search Rows).
 
 Flats `tdo_N`: `20` city, `856` district, `11` street, `1` rooms, `3` area, `4` floor, `6` series, `2` house type, `1734` amenities. Other categories use other `N`; read labels from `td.ads_opt_name`.
 
