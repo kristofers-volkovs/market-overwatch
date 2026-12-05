@@ -12,22 +12,22 @@ stop-db:
 	docker compose stop db
 
 check:
-	uv run ruff check src tests --fix
-	uv run ruff format src tests
+	uv run ruff check src tests scenarios conftest.py --fix
+	uv run ruff format src tests scenarios conftest.py
 	uv run mypy
 	uv run lint-imports
 
 lint:
-	uv run ruff format --check src tests
-	uv run ruff check src tests
+	uv run ruff format --check src tests scenarios conftest.py
+	uv run ruff check src tests scenarios conftest.py
 	uv run mypy
 	uv run lint-imports
 
 test: run-db
-	uv run pytest
+	uv run pytest tests
 
 scenarios: run-db
-	uv run pytest -m scenario
+	uv run pytest scenarios
 
 migrations: run-db
 	@test -n "$(title)" || { echo 'title is required: make migrations title="add listings table"' >&2; exit 1; }

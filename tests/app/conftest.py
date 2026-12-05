@@ -1,12 +1,156 @@
 """Service-test fixtures: services wired to the per-test transactional session factory."""
 
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
+from itertools import count
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app import StatusService
+from src.app import ScrapeService, StatusService
+from src.app.protocols import ScrapeNotifierProtocol
+from src.products import ListingRow, RawField, ScrapedProduct
+from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
+
+FIXED_NOW = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
+REQUEST_DELAY_SECONDS = 2.0
+MONOTONIC_STEP_SECONDS = 7.5
+TARGET = ScanTarget(
+    source="sslv",
+    category_path="electronics/computers/video",
+    display_url="https://www.ss.lv/lv/electronics/computers/video/sell/",
+    payload={},
+)
+
+type ServePages = Callable[..., None]
+type WaitForNotification = Callable[[], Awaitable[None]]
+
+
+def make_row(*, source_id: str) -> ListingRow:
+    return ListingRow(
+        source="sslv",
+        source_id=source_id,
+        url=f"https://www.ss.lv/msg/lv/electronics/computers/video/{source_id}.html",
+        title=f"Card {source_id}",
+        price=Decimal("100"),
+        currency="EUR",
+        row_fields=(RawField(key="", label="Modelis:", value=source_id),),
+    )
+
+
+def make_page(
+    *,
+    page_number: int,
+    source_ids: Sequence[str],
+    skipped_rows: dict[str, int] | None = None,
+) -> ListingPage:
+    return ListingPage(
+        page_number=page_number,
+        total_pages=page_number,
+        rows=tuple(make_row(source_id=source_id) for source_id in source_ids),
+        skipped_rows=skipped_rows or {},
+    )
+
+
+async def product_from_row(*, row: ListingRow, scraped_at: datetime) -> ScrapedProduct:
+    return ScrapedProduct(
+        source=row.source,
+        source_id=row.source_id,
+        url=row.url,
+        category_path=TARGET.category_path,
+        title=row.title,
+        description=f"Description of {row.source_id}.\nSecond line.",
+        price=row.price,
+        currency=row.currency,
+        raw_fields=row.row_fields,
+        scraped_at=scraped_at,
+    )
 
 
 @pytest.fixture
 def status_service(session_factory: async_sessionmaker[AsyncSession]) -> StatusService:
     """StatusService on the test database, inside the test's rolled-back transaction."""
     return StatusService(session_factory=session_factory)
+
+
+@pytest.fixture
+def scraper_mock(mocker: MockerFixture) -> MagicMock:
+    """Scraper resolving to TARGET, building each product from its row, no pages by default."""
+    mock: MagicMock = mocker.MagicMock(spec=ScraperProtocol)
+    mock.source = "sslv"
+    mock.resolve_target.return_value = TARGET
+    fetch_product: AsyncMock = mocker.AsyncMock(side_effect=product_from_row)
+    mock.fetch_product = fetch_product
+    return mock
+
+
+@pytest.fixture
+def notification_received() -> asyncio.Event:
+    return asyncio.Event()
+
+
+@pytest.fixture
+def notifier_mock(
+    mocker: MockerFixture, notification_received: asyncio.Event
+) -> AsyncMock:
+    """Notifier whose calls set `notification_received`, so tests can await the background task."""
+
+    async def record_finished(**_: object) -> None:
+        notification_received.set()
+
+    async def record_failed(**_: object) -> None:
+        notification_received.set()
+
+    mock: AsyncMock = mocker.AsyncMock(spec=ScrapeNotifierProtocol)
+    mock.scrape_finished.side_effect = record_finished
+    mock.scrape_failed.side_effect = record_failed
+    return mock
+
+
+@pytest.fixture
+def wait_for_notification(notification_received: asyncio.Event) -> WaitForNotification:
+    """Wait (at most 1 s) for the next notifier call, then re-arm."""
+
+    async def wait() -> None:
+        await asyncio.wait_for(notification_received.wait(), timeout=1)
+        notification_received.clear()
+
+    return wait
+
+
+@pytest.fixture
+def serve_pages(scraper_mock: MagicMock) -> ServePages:
+    """Make `list_pages` yield the given pages, then optionally raise `error`."""
+
+    def serve(*, pages: Sequence[ListingPage], error: Exception | None = None) -> None:
+        async def listing(**_: object) -> AsyncIterator[ListingPage]:
+            for page in pages:
+                yield page
+            if error is not None:
+                raise error
+
+        scraper_mock.list_pages.side_effect = listing
+
+    serve(pages=[])
+    return serve
+
+
+@pytest.fixture
+async def scrape_service(
+    scraper_mock: MagicMock, notifier_mock: AsyncMock
+) -> AsyncIterator[ScrapeService]:
+    """ScrapeService on the mocks, fixed clock, closed at teardown."""
+    monotonic_values: Iterator[float] = count(start=100.0, step=MONOTONIC_STEP_SECONDS)
+    service = ScrapeService(
+        scraper=scraper_mock,
+        notifier=notifier_mock,
+        request_delay_seconds=REQUEST_DELAY_SECONDS,
+        now=lambda: FIXED_NOW,
+        monotonic=lambda: next(monotonic_values),
+    )
+    yield service
+    await service.close()

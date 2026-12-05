@@ -32,8 +32,8 @@ overwatch_targets  id, source, category_path, display_url, query, filters (json)
                    payload (json), created_at, is_deleted, deleted_at
 products           id, source, source_id, url, category_path, first_seen_at
                    unique (source, source_id)
-snapshots          id, product_id, title, price, currency, raw_fields (json),
-                   row_fields (json), created_at
+snapshots          id, product_id, title, description, price, currency,
+                   raw_fields (json), row_fields (json), created_at
 reads              id, product_id, snapshot_id, scan_id, read_at
 scans              id, target_id (nullable), kind (shallow|deep|manual), status
                    (running|finished|partial|failed), stats (json),
@@ -41,12 +41,13 @@ scans              id, target_id (nullable), kind (shallow|deep|manual), status
 ```
 
 - `payload` and `filters` are the `ScanTarget` parts, stored as given and handed back to the scraper unchanged.
-- `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped.
+- `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped. `description` is the detail page's ad text as the seller wrote it.
+- `title` is the list row's text, the description's first ~75 characters. `row_fields` hold the row's data cells only, not that text.
 - Repositories follow `agent_docs/conventions.md`; this chunk adds `BaseRepository`.
 
 ### Scan of a target
 
-For each list row:
+As in chunk 1, all list pages are read first, then each row is handled:
 
 | Case | Action |
 |------|--------|
@@ -58,13 +59,14 @@ For each list row:
 
 - The row's labels are the same set as the latest snapshot's `row_fields` labels: changed when the price or any value differs.
 - The label sets differ: changed only when the price differs.
+- A change of the description or of `title` alone is not a change (owner): no new snapshot.
 - If the detail fetch for a changed product fails: insert a read pointing at the old snapshot, count the error.
 - If the detail fetch for a new product fails: nothing is inserted for it, count the error; the next scan tries again.
-- Commit after each list page, so a crash loses at most one page.
+- Commit after every ad (owner): a crash loses at most the ad being handled.
 - Stats gain: new products, seen products, snapshots written, detail pages fetched.
 - A `scans` row is inserted at start (`running`) and completed at the end. Kind is `deep` in this chunk.
 
-Scans run one at a time through a simple queue shared with `/scrape`. Chunk 5 replaces it with the pool.
+Scans run one at a time. Chunk 1's guard, which refuses a second `/scrape`, becomes a simple queue shared with `/scrape`: a `/scrape` waits behind a running scan instead of being refused (owner). Chunk 5 replaces it with the pool.
 
 ### `/overwatch add`
 

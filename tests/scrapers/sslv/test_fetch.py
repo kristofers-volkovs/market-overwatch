@@ -1,15 +1,18 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 
 import httpx
 import pytest
 
-from src.sslv import SslvClient, SslvError
+from src.scrapers import ScraperError
+from src.scrapers.sslv import SslvClient, SslvError
 
 LIST_URL = "https://www.ss.lv/lv/real-estate/flats/riga/sell/"
 MIN_DELAY_SECONDS = 2.0
 REQUEST_DURATION_SECONDS = 0.5
 HTML_BODY = "<html><body>listing</body></html>"
+ATTEMPT_COUNT = 4  # one try plus three retries
 
 
 def html_response(*, headers: dict[str, str] | None = None) -> httpx.Response:
@@ -109,6 +112,42 @@ class TestFetch:
         assert exc_info.value.retryable is False
         assert fake_sslv.requests == []
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.ss.lv/lv/../w_inc/calc/sell/",
+            "https://www.ss.lv/lv/./real-estate/flats/sell/",
+            "https://www.ss.lv/lv/real-estate/flats/..",
+            "https://www.ss.lv/lv/%2e%2e/w_inc/calc/sell/",
+            "https://www.ss.lv/msg/lv/electronics/%2E%2E/%2E%2E/en/abcde.html",
+        ],
+    )
+    async def test_rejects_dot_segment_before_any_request(
+        self, sslv_client: SslvClient, fake_sslv: FakeSsLv, url: str
+    ) -> None:
+        with pytest.raises(SslvError) as exc_info:
+            await sslv_client.fetch(url=url)
+
+        assert exc_info.value.retryable is False
+        assert exc_info.value.url == url
+        assert fake_sslv.requests == []
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            LIST_URL,
+            f"{LIST_URL}page2.html",
+            "https://www.ss.lv/msg/lv/electronics/computers/completing-pc/video/abcde.html",
+        ],
+    )
+    async def test_fetches_list_and_detail_url_as_given(
+        self, sslv_client: SslvClient, fake_sslv: FakeSsLv, url: str
+    ) -> None:
+        fake_sslv.queue(html_response())
+
+        assert await sslv_client.fetch(url=url) == HTML_BODY
+        assert [str(request.url) for request in fake_sslv.requests] == [url]
+
     async def test_rejects_soft_200_with_wrong_content_type(
         self, sslv_client: SslvClient, fake_sslv: FakeSsLv
     ) -> None:
@@ -131,7 +170,13 @@ class TestFetch:
         status_code: int,
         retryable: bool,
     ) -> None:
-        fake_sslv.queue(httpx.Response(status_code, html="<html>error</html>"))
+        # Queued once per attempt, so retryable codes still fail after every retry.
+        fake_sslv.queue(
+            *(
+                httpx.Response(status_code, html="<html>error</html>")
+                for _ in range(ATTEMPT_COUNT)
+            )
+        )
 
         with pytest.raises(SslvError) as exc_info:
             await sslv_client.fetch(url=LIST_URL)
@@ -143,7 +188,9 @@ class TestFetch:
     async def test_transport_error_is_retryable(
         self, sslv_client: SslvClient, fake_sslv: FakeSsLv
     ) -> None:
-        fake_sslv.queue(httpx.ConnectError("connection refused"))
+        fake_sslv.queue(
+            *(httpx.ConnectError("connection refused") for _ in range(ATTEMPT_COUNT))
+        )
 
         with pytest.raises(SslvError) as exc_info:
             await sslv_client.fetch(url=LIST_URL)
@@ -235,3 +282,109 @@ class TestFetch:
         await sslv_client.fetch(url=LIST_URL)
 
         assert "cookie" not in fake_sslv.requests[1].headers
+
+
+class TestFetchRetries:
+    async def test_retries_retryable_failure_then_succeeds(
+        self,
+        sslv_client: SslvClient,
+        fake_sslv: FakeSsLv,
+        fake_clock: FakeClock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        fake_sslv.queue(httpx.Response(503), httpx.Response(503), html_response())
+
+        assert await sslv_client.fetch(url=LIST_URL) == HTML_BODY
+        assert len(fake_sslv.requests) == 3
+        assert fake_clock.sleeps == [5.0, 15.0]
+        assert [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno == logging.WARNING
+        ] == [
+            f"GET {LIST_URL} failed on attempt 1 (HTTP 503), retrying in 5 s",
+            f"GET {LIST_URL} failed on attempt 2 (HTTP 503), retrying in 15 s",
+        ]
+
+    async def test_gives_up_after_three_retries(
+        self, sslv_client: SslvClient, fake_sslv: FakeSsLv, fake_clock: FakeClock
+    ) -> None:
+        fake_sslv.queue(*(httpx.Response(503) for _ in range(ATTEMPT_COUNT)))
+
+        with pytest.raises(SslvError) as exc_info:
+            await sslv_client.fetch(url=LIST_URL)
+
+        assert exc_info.value.status_code == 503
+        assert len(fake_sslv.requests) == ATTEMPT_COUNT
+        assert fake_clock.sleeps == [5.0, 15.0, 45.0]
+
+    async def test_retries_transport_error(
+        self, sslv_client: SslvClient, fake_sslv: FakeSsLv
+    ) -> None:
+        fake_sslv.queue(httpx.ConnectError("boom"), html_response())
+
+        assert await sslv_client.fetch(url=LIST_URL) == HTML_BODY
+        assert len(fake_sslv.requests) == 2
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            httpx.Response(404),
+            httpx.Response(302, headers={"location": LIST_URL}),
+            httpx.Response(
+                200, headers={"content-type": "application/json"}, content=b"{}"
+            ),
+        ],
+    )
+    async def test_does_not_retry_non_retryable(
+        self,
+        sslv_client: SslvClient,
+        fake_sslv: FakeSsLv,
+        fake_clock: FakeClock,
+        reply: httpx.Response,
+    ) -> None:
+        fake_sslv.queue(reply)
+
+        with pytest.raises(SslvError):
+            await sslv_client.fetch(url=LIST_URL)
+
+        assert len(fake_sslv.requests) == 1
+        assert fake_clock.sleeps == []
+
+    async def test_retry_wait_does_not_hold_the_gate(
+        self, fake_sslv: FakeSsLv, fake_clock: FakeClock
+    ) -> None:
+        retry_wait_reached = asyncio.Event()
+        release_retry_wait = asyncio.Event()
+
+        async def sleep(seconds: float) -> None:
+            if seconds == 5.0:
+                retry_wait_reached.set()
+                await release_retry_wait.wait()
+            await fake_clock.sleep(seconds)
+
+        fake_sslv.queue(httpx.Response(503), html_response(), html_response())
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(fake_sslv.handle), follow_redirects=False
+        ) as http_client:
+            client = SslvClient(
+                client=http_client,
+                min_delay_seconds=MIN_DELAY_SECONDS,
+                sleep=sleep,
+                clock=fake_clock.monotonic,
+            )
+            fetch_a = asyncio.create_task(client.fetch(url=LIST_URL))
+            await asyncio.wait_for(retry_wait_reached.wait(), timeout=1)
+
+            assert (
+                await asyncio.wait_for(client.fetch(url=LIST_URL), timeout=1)
+                == HTML_BODY
+            )
+
+            release_retry_wait.set()
+            assert await fetch_a == HTML_BODY
+        assert len(fake_sslv.requests) == 3
+
+
+def test_sslv_error_is_a_scraper_error() -> None:
+    assert issubclass(SslvError, ScraperError)

@@ -2,26 +2,26 @@
 
 ## Project Overview
 
-Market Overwatch: personal ss.lv classifieds watcher. Crawls listings, stores them in PostgreSQL, alerts through a Discord bot. Single user, runs via Docker Compose.
+Market Overwatch: personal ss.lv classifieds watcher driven by a Discord bot. `/scrape` reads an ss.lv category in the background and posts the ads as a CSV in the channel. PostgreSQL is migrated at start and stores no ads. Single user, runs via Docker Compose.
 
 ## Stack
 
-Python 3.14, uv, asyncio, discord.py, httpx, SQLAlchemy 2 (async) + asyncpg + Alembic, PostgreSQL 17, pydantic + pydantic-settings, ruff, mypy, import-linter, pytest
+Python 3.14, uv, asyncio, discord.py, httpx, selectolax, SQLAlchemy 2 (async) + asyncpg + Alembic, PostgreSQL 17, pydantic + pydantic-settings, ruff, mypy, import-linter, pytest
 
 ## Commands
 
 - `make run-db` — start PostgreSQL in Docker
 - `make run` — run app on host (needs `run-db`)
-- `make check` — lint-fix + format + type-check on `src/` and `tests/`, import contracts on `src`. Must pass before work done.
-- `make test` — run test suite (starts db first)
-- `make scenarios` — run whole-application scenario tests against a fake Discord (starts db first)
+- `make check` — lint-fix + format + type-check on `src/`, `tests/`, `scenarios/` and root `conftest.py`, import contracts on `src`. Must pass before work done.
+- `make test` — run test suite in `tests/`, harness tests included (starts db first)
+- `make scenarios` — run whole-application scenario tests in `scenarios/` against a fake Discord (starts db first)
 - `make migrations title="..."` — autogenerate migration; app applies pending migrations at start
 - `make prod` — full stack (app + db) in Docker
 
 ## Architecture
 
-Package `src` (the `src/` directory is the importable package; run with `python -m src`). Dependency direction, enforced by import-linter: `discord_bot` → `app` → `db` | `sslv` → `configs`.
-Composition root: `src.composition.build_app()` — async context-managed factory wiring engine, migrations, sessions, ss.lv client, services, bot.
+Package `src` (the `src/` directory is the importable package; run with `python -m src`). Dependency direction, enforced by import-linter: `discord_bot` → `app` → `db` | `scrapers` → `products` → `configs`.
+Composition root: `src.composition.build_app()` — async context-managed factory wiring engine, migrations, sessions, ss.lv client and scraper, scrape notifier, services, bot.
 Entry point: `src.__main__.main()` — builds `Settings`, configures logging, runs the wired application, top-level error guard.
 `app` is the only layer coordinating others. `discord_bot` sees only services and their DTOs.
 

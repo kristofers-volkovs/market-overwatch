@@ -27,7 +27,7 @@ The schedule (chunk 6). Application logs in the database (chunk 7).
 
 ### Pool (`src/app`)
 
-- A coordinator accepts scan requests (a target scan, or a `/scrape`) and runs at most 3 at once. It replaces the single queue from chunks 1 and 4.
+- A coordinator accepts scan requests (a target scan, or a `/scrape`) and runs at most 3 at once; further requests, a `/scrape` included, wait as `queued` (owner). It replaces chunk 1's one-scrape guard and chunk 4's queue.
 - A worker is one running scan. A request for a target that is already queued or running is refused and logged.
 - Each worker logs its goal at start (target, kind, page limit), one INFO line per finished list page, and its stats and error UUIDs at finish.
 - The coordinator can be asked whether a target is queued or running, so callers can check without triggering a refusal. A refused request creates no `scans` row.
@@ -35,8 +35,8 @@ The schedule (chunk 6). Application logs in the database (chunk 7).
 
 ### Live state
 
-- Each worker keeps its stats in memory with a short status text: `queued`, `listing page 3/7`, `fetching details 12/30`, `finishing`.
-- After each list page the worker writes its stats and status to its `scans` row. At the end it sets the final status and `finished_at`.
+- Each worker keeps its stats in memory with a short status text: `queued`, `listing page 3/7`, `fetching details 12/85`, `finishing`. All list pages come before any detail page (chunk 1), so the detail count runs over the rows of every page read.
+- The worker writes its stats and status to its `scans` row after every ad, in the same commit as that ad (owner), and after each list page while listing. At the end it sets the final status and `finished_at`.
 - `/scrape` now also gets a `scans` row: kind `manual`, `target_id` empty. Its product data is still not stored.
 - `scans` gains `label` (what was scanned, in words: URL or search plus filters) so history can show manual scans and scans of removed targets.
 - `scans.status` gains `queued` and `interrupted`. At startup every row still `queued` or `running` is set to `interrupted`.
@@ -56,8 +56,8 @@ errors  id (uuid), scan_id (nullable), error_type, message, stack_trace, created
 
 ```
 Running workers, page 1/1
-1. deep · video, Cena max 300 · fetching details 12/30
-   pages 2/3 · new 9 · seen 41 · snapshots 10 · errors 2 · 4m 12s
+1. deep · video, Cena max 300 · fetching details 12/85
+   pages 3/3 · new 9 · seen 41 · snapshots 10 · errors 2 · 4m 12s
 2. manual · search "rtx 3060" · queued
 [Errors 1] [Errors 2]
 [◀ Prev] [Refresh] [Next ▶]
@@ -76,7 +76,7 @@ Same layout, finished scans from the database, newest first, 5 per page, with fi
 - "Errors N" sends a new message listing that scan's errors, 5 per page: short UUID and message, with "View 1" to "View 5", paging, and "Back".
 - "View N" changes that message in place to the error type, message, UUID and stack trace. A trace too long for one message is attached as a text file. It has "Back", which changes the message back to the list.
 - "Back" on the list deletes the errors message; the workers message is still above it.
-- All these messages are visible only to the owner and stop working after 15 minutes without use.
+- All these messages are visible only to the user who ran the command and stop working after 15 minutes without use. Any server member who can see `/workers` can run it and open stack traces (no owner check since chunk 1; accepted by the owner).
 
 ## Tests
 
@@ -96,4 +96,4 @@ Same layout, finished scans from the database, newest first, 5 per page, with fi
 
 ## Left to the builder
 
-How the coordinator is structured, how often in-memory stats are copied to the row beyond "after each page", wording.
+How the coordinator is structured, wording.

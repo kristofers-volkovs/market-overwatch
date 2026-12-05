@@ -20,7 +20,7 @@ The proof of concept delivers the harness and one scenario, `/ping`.
 
 - Scenarios for commands that do not exist yet.
 - Buttons, select menus, modals, autocomplete, deferred replies and follow-ups. The harness should not make them hard to add, but none are built now.
-- ss.lv in scenarios. Later scenarios will fetch live ss.lv and check the shape of the result, not specific listings (owner's decision). Not part of this work.
+- ss.lv in scenarios. Not part of this work. (Changed 2026-11-29 in chunk 1: scenarios fake ss.lv with `FakeSslvSite`, serving saved pages through `build_app`'s `sslv_transport` seam. Was: later scenarios fetch live ss.lv and check the shape of the result (owner's decision).)
 - Testing the gateway connection, the real token, or how Discord renders a message. Those stay with the owner's manual check.
 
 ## Anti-goals
@@ -44,9 +44,9 @@ The owner picked A.
 
 ### Where it lives
 
-`tests/scenarios/`, with its own `conftest.py` and a `harness/` package beside the scenario files. It stays under `tests/` so `make check` covers it and it can reuse `PostgresConnectionSettings` and `head_revision` from `tests/conftest.py`.
+`scenarios/`, a top-level package beside `tests/`, with a `harness/` package beside the scenario files. It never imports from `tests`. Its fixtures (`scenario_settings`, `app`) are in `scenarios/harness/fixtures.py`, registered as a plugin by the repository-root `conftest.py`, which also holds `settings` and `head_revision`, shared with `tests/`. `make check` covers it. The harness's own tests are `tests/scenarios/test_harness.py` and run with `make test`.
 
-Scenarios are excluded from `make test` and selected by `make scenarios` (which starts the database first, like `make test`).
+Selected by path, no marker: `make scenarios` runs `uv run pytest scenarios`, `make test` runs `uv run pytest tests`. Both start the database first.
 
 ### Booting the application
 
@@ -59,7 +59,7 @@ Per scenario:
 5. Enter `build_app(settings=...)` and the bot, then `await bot.login(token)`. Login authenticates against the fake server and runs `setup_hook`, which registers the cog and syncs commands. `bot.start()` and `bot.connect()` are never called, so there is no gateway.
 6. On exit: close the bot, leave `build_app`, stop the fake server, drop the database.
 
-No change to `src/` is expected. If one turns out to be needed, stop and ask the owner.
+No change to `src/` is expected. If one turns out to be needed, stop and ask the owner. (Chunk 1 added one: `build_app`'s `sslv_transport`, passed only by scenarios.)
 
 ### Fake Discord REST server
 
@@ -107,7 +107,7 @@ State checks go straight to the scenario database with SQL through a session the
 
 1. Boot.
    - `alembic_version` in the scenario database equals `head_revision`.
-   - The sync request went to the guild route for the configured guild id and contains exactly the commands the application defines today (`ping`), with its description.
+   - The sync request went to the guild route for the configured guild id and contains exactly the commands the application defines (`ping`; `scrape` since chunk 1), with their descriptions.
 2. Invoke `/ping`.
    - One callback recorded, a message reply, ephemeral.
    - Content has `Pong!`, `Database: reachable`, `Migration revision: <head_revision>`.
@@ -125,7 +125,6 @@ State checks go straight to the scenario database with SQL through a session the
 
 ## Left to the builder
 
-- How scenarios are kept out of `make test` (marker, ignore rule or other).
 - Whether the application is booted per scenario function or per file.
 - Exact shape of the reply object and the recorded-request log.
 - How `invoke` waits for the reply, as long as a command that raises produces a clear failure rather than a bare timeout.

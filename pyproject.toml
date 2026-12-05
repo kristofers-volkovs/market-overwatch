@@ -15,6 +15,7 @@ dependencies = [
     "httpx>=0.28.1",
     "pydantic>=2.13.5",
     "pydantic-settings>=2.15.0",
+    "selectolax>=1.0.2",
     "sqlalchemy[asyncio]>=2.1.3",
 ]
 
@@ -55,7 +56,7 @@ ignore = [
 python_version = "3.14"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "tests"]
+files = ["src", "tests", "scenarios", "conftest.py"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
@@ -68,8 +69,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
-markers = ["scenario: whole-application scenario test (run with make scenarios)"]
-addopts = "-m 'not scenario'"
 
 [tool.importlinter]
 root_package = "src"
@@ -83,7 +82,8 @@ layers = [
     "composition",
     "discord_bot",
     "app",
-    "db | sslv",
+    "db | scrapers",
+    "products",
     "configs",
 ]
 exhaustive = true
@@ -92,5 +92,5 @@ exhaustive = true
 name = "discord_bot sees only app and configs"
 type = "forbidden"
 source_modules = ["src.discord_bot"]
-forbidden_modules = ["src.db", "src.sslv"]
+forbidden_modules = ["src.db", "src.scrapers"]
 allow_indirect_imports = true

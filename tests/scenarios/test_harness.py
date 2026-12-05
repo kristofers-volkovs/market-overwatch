@@ -1,33 +1,42 @@
 import asyncio
+import io
 
 import aiohttp
 import discord
 import discord.http
+import httpx
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from src.app import StatusReport, StatusService
-from src.configs import Settings
-from src.discord_bot import OverwatchBot
-from tests.scenarios.harness import driver, step
-from tests.scenarios.harness.app import (
+from scenarios.harness import driver, step
+from scenarios.harness.app import (
     ScenarioApp,
     recreate_scenario_database,
     run_scenario_app,
     scenario_database_exists,
 )
-from tests.scenarios.harness.errors import ScenarioHarnessError
-from tests.scenarios.harness.fake_discord import FakeDiscordServer
-from tests.scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME
-
-pytestmark = pytest.mark.scenario
+from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.fake_discord import FakeDiscordServer
+from scenarios.harness.fake_sslv import FakeSslvSite
+from scenarios.harness.ids import (
+    CHANNEL_ID,
+    GUILD_ID,
+    SCENARIO_DATABASE_NAME,
+)
+from src.app import StatusReport, StatusService
+from src.configs import Settings
+from src.discord_bot import OverwatchBot
 
 REAL_DISCORD_BASE = "https://discord.com/api/v10"
 # Fixed, not the patched driver constant: the late reply needs real I/O.
 LATE_REPLY_TIMEOUT_SECONDS = 5.0
+# Long enough for a request that is not held to be answered.
+HELD_REQUEST_CHECK_SECONDS = 0.05
+SSLV_PAGE = "https://www.ss.lv/lv/scenario/sell/"
+SSLV_DETAIL_PREFIX = "https://www.ss.lv/msg/lv/scenario/"
 
 
 async def create_leftover_scenario_database(*, scenario_settings: Settings) -> None:
@@ -59,7 +68,7 @@ class TestBoot:
 
     async def test_syncs_commands_to_configured_guild(self, app: ScenarioApp) -> None:
         commands = app.server.synced_commands(guild_id=GUILD_ID)
-        assert [command["name"] for command in commands] == ["ping"]
+        assert [command["name"] for command in commands] == ["ping", "scrape"]
         assert all("id" in command for command in commands)
 
     async def test_no_unknown_routes_during_boot(self, app: ScenarioApp) -> None:
@@ -189,7 +198,100 @@ class TestInvoke:
             )
 
     async def test_registered_commands_expose_the_sync(self, app: ScenarioApp) -> None:
-        assert [c["name"] for c in app.discord.registered_commands] == ["ping"]
+        assert [c["name"] for c in app.discord.registered_commands] == [
+            "ping",
+            "scrape",
+        ]
+
+
+class TestChannelMessages:
+    async def test_records_multipart_message_with_file(self, app: ScenarioApp) -> None:
+        channel = app.bot.get_partial_messageable(CHANNEL_ID)
+        sent = await channel.send(
+            "hello", file=discord.File(io.BytesIO(b"a,b\n"), filename="x.csv")
+        )
+        message = await app.discord.wait_for_channel_message()
+        assert message.content == "hello"
+        assert message.files == {"x.csv": b"a,b\n"}
+        # The fake's answer parsed into a real discord.Message.
+        assert sent.content == "hello"
+        assert [attachment.filename for attachment in sent.attachments] == ["x.csv"]
+
+    async def test_records_json_message_without_file(self, app: ScenarioApp) -> None:
+        await app.bot.get_partial_messageable(CHANNEL_ID).send("plain")
+        message = await app.discord.wait_for_channel_message()
+        assert message.content == "plain"
+        assert message.files == {}
+
+    async def test_returns_messages_in_order_once_each(self, app: ScenarioApp) -> None:
+        channel = app.bot.get_partial_messageable(CHANNEL_ID)
+        await channel.send("first")
+        await channel.send("second")
+        first = await app.discord.wait_for_channel_message()
+        second = await app.discord.wait_for_channel_message()
+        assert [first.content, second.content] == ["first", "second"]
+
+    async def test_times_out_when_nothing_is_sent(self, app: ScenarioApp) -> None:
+        with pytest.raises(
+            ScenarioHarnessError, match=r"no message in channel .* within 0\.05 seconds"
+        ):
+            await app.discord.wait_for_channel_message(timeout_seconds=0.05)
+
+
+class TestFakeSslvSite:
+    async def test_serves_exact_before_prefix_and_404_otherwise(self) -> None:
+        site = FakeSslvSite()
+        site.serve_prefix(url_prefix=SSLV_DETAIL_PREFIX, html="<p>prefix</p>")
+        site.serve(url=SSLV_DETAIL_PREFIX + "exact.html", html="<p>exact</p>")
+        async with httpx.AsyncClient(transport=site.transport) as client:
+            exact = await client.get(SSLV_DETAIL_PREFIX + "exact.html")
+            prefixed = await client.get(SSLV_DETAIL_PREFIX + "other.html")
+            unserved = await client.get(SSLV_PAGE)
+        assert (exact.status_code, exact.text) == (200, "<p>exact</p>")
+        assert exact.headers["content-type"].startswith("text/html")
+        assert (prefixed.status_code, prefixed.text) == (200, "<p>prefix</p>")
+        assert unserved.status_code == 404
+        assert [str(request.url) for request in site.requests] == [
+            SSLV_DETAIL_PREFIX + "exact.html",
+            SSLV_DETAIL_PREFIX + "other.html",
+            SSLV_PAGE,
+        ]
+
+    async def test_every_response_sets_a_session_cookie(self) -> None:
+        site = FakeSslvSite()
+        site.serve(url=SSLV_PAGE, html="<p>page</p>")
+        site.fail(url=SSLV_DETAIL_PREFIX + "failing.html", status_code=404)
+        async with httpx.AsyncClient(transport=site.transport) as client:
+            responses = [
+                await client.get(SSLV_PAGE),
+                await client.get(SSLV_DETAIL_PREFIX + "failing.html"),
+                await client.get(SSLV_DETAIL_PREFIX + "unserved.html"),
+            ]
+            # A client that keeps cookies sends it back, so step 7 can fail.
+            assert site.requests[-1].headers["cookie"] == "PHPSESSID=scenario"
+        for response in responses:
+            assert response.headers["set-cookie"] == "PHPSESSID=scenario; Path=/"
+
+    async def test_failure_wins_over_served_page(self) -> None:
+        site = FakeSslvSite()
+        site.serve(url=SSLV_PAGE, html="<p>page</p>")
+        site.fail(url=SSLV_PAGE, status_code=404)
+        async with httpx.AsyncClient(transport=site.transport) as client:
+            response = await client.get(SSLV_PAGE)
+        assert response.status_code == 404
+
+    async def test_holds_requests_while_paused(self) -> None:
+        site = FakeSslvSite()
+        site.serve(url=SSLV_PAGE, html="<p>page</p>")
+        site.pause()
+        async with httpx.AsyncClient(transport=site.transport) as client:
+            pending = asyncio.create_task(client.get(SSLV_PAGE))
+            done, _ = await asyncio.wait({pending}, timeout=HELD_REQUEST_CHECK_SECONDS)
+            assert done == set()
+            site.resume()
+            response = await pending
+        assert response.status_code == 200
+        assert len(site.requests) == 1
 
 
 class TestStep:

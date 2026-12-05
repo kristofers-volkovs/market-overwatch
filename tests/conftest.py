@@ -1,12 +1,11 @@
-"""Shared fixtures: test settings, the throwaway test database, per-test rollback."""
+"""Database fixtures: the throwaway test database, per-test rollback.
+
+`settings` and `head_revision` come from the repository-root `conftest.py`.
+"""
 
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import pytest
-from alembic.script import ScriptDirectory
-from pydantic import SecretStr, ValidationError
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -17,61 +16,18 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-import src.db
 from src.configs import Settings
 from src.db import run_migrations
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-ENV_FILE = REPOSITORY_ROOT / ".env"
-MIGRATIONS_DIRECTORY = Path(src.db.__file__).resolve().parent / "migrations"
-
-TEST_DATABASE_NAME = "market_overwatch_test"
 MAINTENANCE_DATABASE_NAME = "postgres"
-DROP_TEST_DATABASE = f'DROP DATABASE IF EXISTS "{TEST_DATABASE_NAME}" WITH (FORCE)'
-CREATE_TEST_DATABASE = f'CREATE DATABASE "{TEST_DATABASE_NAME}"'
-
-
-class PostgresConnectionSettings(BaseSettings):
-    """The only values tests take from the environment / `.env`: where PostgreSQL is."""
-
-    model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
-
-    POSTGRES_HOST: str = "localhost"
-    POSTGRES_PORT: int = 54329
-    POSTGRES_USER: str
-    POSTGRES_PASSWORD: SecretStr
-
-
-@pytest.fixture(scope="session")
-def settings() -> Settings:
-    """Explicit test Settings; only the connection values come from the environment."""
-    try:
-        postgres = PostgresConnectionSettings()
-    except ValidationError as exc:
-        pytest.fail(
-            f"PostgreSQL credentials missing ({exc.error_count()} errors). "
-            "Copy .env.template to .env (or export POSTGRES_USER and "
-            "POSTGRES_PASSWORD) before running the tests.",
-            pytrace=False,
-        )
-    return Settings(
-        _env_file=None,
-        LOGGING_LEVEL="DEBUG",
-        POSTGRES_HOST=postgres.POSTGRES_HOST,
-        POSTGRES_PORT=postgres.POSTGRES_PORT,
-        POSTGRES_DB=TEST_DATABASE_NAME,
-        POSTGRES_USER=postgres.POSTGRES_USER,
-        POSTGRES_PASSWORD=postgres.POSTGRES_PASSWORD,
-        DISCORD_BOT_TOKEN=SecretStr("test-token-never-sent"),
-        DISCORD_GUILD_ID=None,
-        SSLV_REQUEST_DELAY_SECONDS=0.0,
-        SSLV_USER_AGENT="market-overwatch-tests",
-    )
 
 
 @pytest.fixture(scope="session")
 async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     """Create, migrate and finally drop `market_overwatch_test`; yield an engine bound to it."""
+    test_database_name = settings.POSTGRES_DB
+    drop_test_database = f'DROP DATABASE IF EXISTS "{test_database_name}" WITH (FORCE)'
+    create_test_database = f'CREATE DATABASE "{test_database_name}"'
     maintenance_engine = create_async_engine(
         settings.database_url(database=MAINTENANCE_DATABASE_NAME),
         # CREATE/DROP DATABASE cannot run inside a transaction.
@@ -80,12 +36,12 @@ async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     )
     try:
         async with maintenance_engine.connect() as maintenance:
-            await maintenance.execute(text(DROP_TEST_DATABASE))
-            await maintenance.execute(text(CREATE_TEST_DATABASE))
+            await maintenance.execute(text(drop_test_database))
+            await maintenance.execute(text(create_test_database))
     except Exception as exc:
         await maintenance_engine.dispose()
         pytest.fail(
-            f"Cannot prepare test database {TEST_DATABASE_NAME!r} on "
+            f"Cannot prepare test database {test_database_name!r} on "
             f"{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}: "
             f"{type(exc).__name__}: {exc}\n"
             "Is PostgreSQL running? Start it with `make run-db` "
@@ -101,16 +57,8 @@ async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     finally:
         await test_engine.dispose()
         async with maintenance_engine.connect() as maintenance:
-            await maintenance.execute(text(DROP_TEST_DATABASE))
+            await maintenance.execute(text(drop_test_database))
         await maintenance_engine.dispose()
-
-
-@pytest.fixture(scope="session")
-def head_revision() -> str:
-    """Head revision according to the migration scripts on disk."""
-    head = ScriptDirectory(str(MIGRATIONS_DIRECTORY)).get_current_head()
-    assert head is not None, f"no Alembic revisions found in {MIGRATIONS_DIRECTORY}"
-    return head
 
 
 @pytest.fixture

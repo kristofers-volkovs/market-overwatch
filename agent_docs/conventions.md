@@ -6,7 +6,7 @@
 
 ## Quality Pipeline
 
-`make check` (mutating) runs in sequence; steps 1–3 cover `src/` and `tests/`:
+`make check` (mutating) runs in sequence; steps 1–3 cover `src/`, `tests/`, `scenarios/` and the root `conftest.py`:
 
 1. `ruff check --fix` — lint + auto-fix
 2. `ruff format` — formatting
@@ -25,12 +25,12 @@ No blanket `# type: ignore`. When unavoidable (untyped third party): scoped `[[t
 
 ## Parsing and Mapping
 
-Parsers (ss.lv HTML → Pydantic) and mappers (Pydantic → ORM) are pure functions:
+Parsers (ss.lv HTML → Pydantic, selectolax `LexborHTMLParser`) and mappers (Pydantic → ORM) are pure functions:
 
 - No I/O, no logging, no global state.
 - All inputs explicit args. Wall-clock time passed in, never read inside.
 - Imported directly, never injected.
-- Value cleanup (price strings, whitespace, thousands separators) in Pydantic validators on the row model, not in parse function. Parse function selects; model normalises.
+- Parse function selects; cleanup of a source's own formats (ss.lv price text, thousands separators, `€`) is a pure function in that source's package (`scrapers/sslv/prices.py`, `parse_price`). Generic `products` models only trim whitespace in validators; they know no source format.
 
 ## Runtime Config
 
@@ -63,18 +63,22 @@ Parsers (ss.lv HTML → Pydantic) and mappers (Pydantic → ORM) are pure functi
 All in `src.configs.exceptions` unless noted.
 
 - `BaseAppError(msg)` — root; field `msg`; calls `super().__init__(msg)`. `compose_message()` → `"{ClassName}: {msg}"`.
-- `error_context(message, **fields)` — context manager; on any `Exception` adds note `message | key=value ...` (`add_note`) and re-raises the same exception. Never wraps: type, identity and traceback kept, `except SslvError` still works. `CancelledError`/`KeyboardInterrupt` pass untouched.
+- `error_context(message, **fields)` — context manager; on any `Exception` adds note `message | key=value ...` (`add_note`) and re-raises the same exception. Never wraps: type, identity and traceback kept, `except ScraperError` still works. `CancelledError`/`KeyboardInterrupt` pass untouched.
 - `collect_chain(exc)` — walks `__cause__`, falls back to `__context__` unless `__suppress_context__`; dedupes by `id()`.
+- `describe_exception(exc)` — one line: `compose_message()` for a `BaseAppError`, else `"{ClassName}: {text}"`. `ScrapeService` error lines use it with whitespace collapsed.
 - `handle_error(exc)` — single renderer for any exception. Per chain link one ERROR line (head, then `  caused by [n] ...`), each followed by its notes outermost first as `while ...`; every line reports the link's raise site as `(file:line)`. Then `Trace:` with full traceback: DEBUG when head is `BaseAppError`, ERROR otherwise (likely bug).
-- Package errors subclass `BaseAppError` in that package's `exceptions.py`: `db` → `StorageError`, `MigrationError`; `sslv` → `SslvError`.
+- Package errors subclass `BaseAppError` in that package's `exceptions.py`: `db` → `StorageError`, `MigrationError`; `scrapers` → `ScraperError`, with each source's error under it (`scrapers/sslv` → `SslvError`); `app` → `InvalidScrapeUrlError`, `ScrapeAlreadyRunningError` (what `discord_bot` catches).
+- Layers above a scraper catch `ScraperError`, never a source's subclass. `ScrapeService` re-raises a rejected URL as `InvalidScrapeUrlError(exc.msg)`.
 - Raise with cause: `raise StorageError("...") from exc`. Do not repeat the cause's text in the message; it is logged as the next `caused by` link.
 
-`SslvError` adds keyword-only `url`, `status_code`, `retryable`; `compose_message()` pipe-joined.
+`SslvError` adds keyword-only `url`, `status_code`, `retryable`; `compose_message()` pipe-joined. Property `redirected` is true for status 301, 302, 303, 307, 308; `SslvScraper.list_pages` ends the list on one after page 1 (`sslv_site.md` "Pagination").
 
 | Failure | `retryable` |
 |---------|-------------|
 | HTTP 429, 5xx, `httpx.TransportError` | `True` |
 | Other non-200, redirect, non-HTML 200, non-ss.lv URL | `False` |
+
+`SslvClient.fetch` retries a retryable failure after each wait in `RETRY_WAITS_SECONDS = (5.0, 15.0, 45.0)` (four attempts), logging a WARNING per retry, then raises the last `SslvError`. Waits run outside the gate lock; every attempt still keeps the request spacing. Non-retryable errors raise at once.
 
 ## Logging
 
@@ -103,7 +107,8 @@ Any function or method with more than one argument takes keyword-only params (af
 
 - Single process, single event loop. All I/O async: `httpx.AsyncClient`, `AsyncSession`/asyncpg, discord.py.
 - No blocking calls in async code: no `time.sleep`, `requests`, sync DB drivers, sync file-heavy work. Ruff `ASYNC` rules enforce part of this.
-- Sleeps and clocks that tests must control are injected or patchable (see `SslvClient`).
+- Sleeps and clocks that tests must control are injected or patchable (see `SslvClient`, `ScrapeService`).
+- Background work: `asyncio.create_task` held on the owning object, which also cancels and awaits it on shutdown (`ScrapeService.close`). A background task catches every `Exception`, logs it with `handle_error` and reports through its notifier; nothing escapes unobserved.
 
 ## Module Layout
 
@@ -111,4 +116,4 @@ New modules start as single files in the owning package. Make a subpackage only 
 
 ## Commits
 
-Conventional Commits with scope, usually the package: `feat(sslv): ...`, `fix(db): ...`, `test(app): ...`, `docs(agent_docs): ...`.
+Conventional Commits with scope, usually the package: `feat(scrapers): ...`, `fix(db): ...`, `test(app): ...`, `docs(agent_docs): ...`.

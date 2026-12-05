@@ -11,7 +11,7 @@ Prove the riskiest part first: fetching and parsing ss.lv. At the end the owner 
 - A scraper Protocol that the rest of the app uses, with ss.lv as its first implementation.
 - List page and detail page parsers for ss.lv.
 - Retries on top of the existing rate gate.
-- `/scrape url pages`, answering only the owner, posting a CSV.
+- `/scrape url pages`, posting a CSV. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them.)
 
 ## Non-goals
 
@@ -21,7 +21,7 @@ Filters, search, typed product classes, any database table, the worker pool, liv
 
 - ss.lv labels, selectors, `tdo` numbers or URL rules appearing outside the ss.lv package.
 - A row dropped silently. Every skipped row is counted with a reason.
-- Personal data (anything in `table.contacts_table` except the location row, or the ad description) leaving the parser.
+- Personal data (anything in `table.contacts_table` except the location row) leaving the parser. (Changed 2026-12-05: the owner decided the ad description is read and carried to the CSV. Was: "anything in `table.contacts_table` except the location row, or the ad description".)
 
 ## Approaches
 
@@ -47,7 +47,7 @@ Update every doc the move and the new decisions touch: `CLAUDE.md`, `agent_docs/
 
 - `RawField`: `key` (the source's own field key, `tdo_127` for ss.lv, may be empty), `label`, `value`. Label and value are the source's text, whitespace-trimmed and nothing else.
 - `ListingRow`: `source`, `source_id`, `url`, `title`, `price` (Decimal), `currency`, `row_fields` (list of `RawField` built from the header row and the row's cells).
-- `ScrapedProduct`: `source`, `source_id`, `url`, `category_path`, `title`, `price` (Decimal), `currency`, `raw_fields`, `scraped_at`.
+- `ScrapedProduct`: `source`, `source_id`, `url`, `category_path`, `title`, `price` (Decimal), `currency`, `raw_fields`, `scraped_at`. (Changed 2026-12-05: `description` added after `title`, the detail page's ad text with its line breaks; see "Detail Page" in `sslv_site.md`.)
 
 For ss.lv: `title` is the list row's ad text (the short public headline). `raw_fields` are the detail page attribute pairs in page order, followed by two extra pairs: key `location`, label `Vieta:`, and key `posted_at`, label `Datums:`, values as the page shows them. Price and currency come from the detail page price cell; when it differs from the list row, the detail page wins. A detail page with no number in its price cell is a counted error and yields no product.
 
@@ -98,7 +98,7 @@ One scrape at a time in this chunk. A second `/scrape` while one runs is refused
 
 ### CSV (`src/app`, pure function)
 
-- Columns: `source`, `source_id`, `url`, `category_path`, `title`, `price`, `currency`, `scraped_at`, then one column per raw field label in first-seen order, trailing colon removed.
+- Columns: `source`, `source_id`, `url`, `category_path`, `title`, `price`, `currency`, `scraped_at`, then one column per raw field label in first-seen order, trailing colon removed. (Changed 2026-12-05: `description` added directly after `title`, newlines kept inside the quoted cell. Was: the list above.)
 - A product that lacks a label gets an empty cell.
 - UTF-8. Sent as `.csv`; gzipped to `.csv.gz` only when the plain file is over 8 MB.
 
@@ -106,7 +106,7 @@ Chunk 3 replaces the raw label columns with typed ones.
 
 ### Discord
 
-- New required setting `DISCORD_OWNER_ID`. Every command except `/ping` refuses other users with a short ephemeral message.
+- No user check. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them. Was: a required `DISCORD_OWNER_ID` setting, and every command except `/ping` refused other users.)
 - `/scrape url:<category url> pages:<1-20, default 1>`.
   1. Invalid URL: ephemeral error, nothing else happens.
   2. Otherwise an ephemeral reply: started, target, page count, rough duration.
@@ -121,11 +121,11 @@ The bot needs the Send Messages and Attach Files permissions in that channel.
 - Client retry tests with `httpx.MockTransport` and a fake sleep.
 - Service tests with a mocked `ScraperProtocol`.
 - CSV tests on hand-built products.
-- Cog tests: owner check, invalid URL reply, summary formatting.
+- Cog tests: invalid URL reply, summary formatting. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them.)
 
 ## Owner's check
 
-1. Put `DISCORD_OWNER_ID` in `.env`, then `make run`.
+1. `make run`. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them. Was: put `DISCORD_OWNER_ID` in `.env` first.)
 2. `/scrape url:https://www.ss.lv/lv/electronics/computers/completing-pc/video/ pages:1`.
 3. About a minute later a message with a CSV appears. It has about 30 rows; each has a price, a url, and the columns `Marka`, `Atmiņas apjoms, Mb`, `Slots`, `Stāvoklis`, `Vieta`, `Datums`.
 4. `/scrape` with a detail page URL is refused at once.
@@ -134,3 +134,18 @@ The bot needs the Send Messages and Attach Files permissions in that channel.
 ## Left to the builder
 
 Module names inside the packages, exact DTO field names, wording of Discord messages, how the single-scrape guard is implemented, the order in which `build_app` wires the notifier, the service and the bot.
+
+## As built (2026-12-05)
+
+Where the build departed from this doc. Detail: `chunk-1-summary.md` (repository root) and `agent_docs/`.
+
+- All list pages are read before any detail page. A redirect on a page after the first ends the list (no error). A list page that fails stops listing, but the rows already read still get their detail pages; the result is partial.
+- Any exception on one ad is an error line and the scrape goes on; any exception while listing gives a partial result. "Failed unexpectedly" is only for the service's own code. A failed result post is retried once without the CSV (`csv_attach_failed`) and is never a failed scrape.
+- A second `/scrape` is refused by a guard on the one running task; there is no queue.
+- URLs: query strings are refused; every category segment must match `[a-z0-9]+(?:-[a-z0-9]+)*`; dot segments are refused by `resolve_target` and again by `SslvClient`.
+- No owner check and no `DISCORD_OWNER_ID`. `/scrape` first checks that the bot may post and attach files in the channel.
+- The description is read and is a CSV column after `title`. `title` is the list row's link text, the description's first ~75 characters; `row_fields` hold the data cells only, not that text cell. `category_path` comes from the ad's detail URL.
+- Skip reasons: `not_an_ad` (banner rows), `no_price`, `column_mismatch`, `duplicate` (an ad repeated on a later page is fetched once).
+- `list_pages` returns an `AsyncGenerator`; `SslvError.redirected`; the client clears cookies after every request and runs one request at a time, retry waits outside the gate.
+- Scenarios fake ss.lv (`FakeSslvSite`) through `build_app`'s `sslv_transport` seam, and live in a top-level `scenarios/` package.
+- Live run on 2026-12-05: 82 video card ads, no errors, detail fetches about 2.0 s apart. Its findings are in the chunk 3 doc and the overview's open questions.

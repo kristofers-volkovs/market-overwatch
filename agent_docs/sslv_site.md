@@ -5,6 +5,7 @@ How www.ss.lv behaves, as observed. Each section carries its verification date. 
 ## Data Rules
 
 - Store only ad data (ad ID, URL, category, text, columns, price, region, date). Never store seller names or phone numbers. Never republish.
+- The ad text (description) is seller free text and may hold a phone number or name the seller typed. It is stored as written, never extracted into a contact field.
 - Never fetch phone numbers. HTML shows only a masked number (`span#ph_td_1`, e.g. `27-78-***`); reveal runs `_show_phone()` JS that loads a script with click coordinates and references reCAPTCHA — bot-protected, personal data.
 
 ## Access and Transport (verified 2026-09-30; search 2026-10-03, 2026-11-28)
@@ -46,6 +47,7 @@ Pagination:
 - Page numbers are windowed: page 1 shows only 1–9, a late page shows `1` and the eight before it. Never read the total from the numbers (verified 2026-11-28).
 - Total pages: on page 1, "Iepriekšējie" (`rel="prev"`) wraps to the last page; the `N` in its `pageN.html` href is the total (flats centre: `page30.html`; a search: `page50.html`). On the last page "Nākamie" wraps to page 1.
 - Past the last page: a category list redirects to page 1 (verified 2026-09-30); a search returns 200 with no rows and the text "netika atrasts neviens sludinājums" (verified 2026-11-28). No 404 either way.
+- So a list that shrinks between reading page 1 and requesting page N redirects page N. `SslvScraper.list_pages` takes a redirect on any page after the first as the end of the list (logged at INFO, not an error); a redirect on page 1 is a failure.
 
 `/ru/` mirrors `/lv/` one to one: `/ru/{same path}/sell/` returned the same ads in the same order, detail links are `/msg/ru/{same path}/{same slug}.html` (verified 2026-11-28).
 
@@ -86,9 +88,9 @@ Same markup on category lists and search results, across categories (checked: fl
 | Element | Selector / rule |
 |---------|-----------------|
 | Header row | `tr#head_line` — column names; map cells to header names |
-| Ad row | `tr` with id matching `^tr_\d+$`. `tr[id^=tr_]` alone also matches banner rows (`tr_bnr_712`) — skip them |
+| Ad row | `tr` with id matching `^tr_\d+$`. `tr[id^=tr_]` alone also matches banner rows (`tr_bnr_712`; one per saved video and flats list page, 2026-11-29) — skip them, counted as `not_an_ad` |
 | Ad ID | Digits in row id `tr_<ID>`. Also in title link id `dm_<ID>` and checkbox `name="mid[]"` value prefix. Not in detail URL |
-| Title link | `a.am` (id `dm_<ID>`), href = detail URL |
+| Title link | `a.am` (id `dm_<ID>`), href = detail URL. Text may hold inner newlines; the list parser collapses every whitespace run to one space |
 | Data cells | `td.msga2-o`; cars mileage uses `td.msga2-r` |
 | Thumbnail | `a#im<ID>`, image from `i.ss.lv` |
 | Search match highlight | `<span class="y">` in text cell |
@@ -97,12 +99,12 @@ Columns by page type:
 
 | Page type | Columns |
 |-----------|---------|
-| Category list (leaf) | Category-specific, from `tr#head_line`. Video cards: Sludinājumi, Marka, Apjoms Mb, Slots, Stāv., Cena (5 `td.msga2-o` per row) |
+| Category list (leaf) | Category-specific, from `tr#head_line`. Video cards: Sludinājumi, Marka, `Apjoms, Mb`, Slots, Stāv., Cena (5 `td.msga2-o` per row) |
 | Leaf-category search | Same structured columns as the leaf list |
 | Site-wide search | Checkbox, thumbnail, text cell, one price cell. Categories mixed; labelled in `div.ads_cat_names` (full path site-wide, leaf name in category search) |
 
 - Region line `div.ads_region` (e.g. `Rīga`) under the ad text: present on every video card row, list and search alike; absent on flats rows, where the path already names the district (verified 2026-11-28). Treat it as optional.
-- Row text truncated: video-card list ~74–76 chars cut mid-word, no ellipsis; site-wide search ~95 chars. Full text only on detail page.
+- Row text truncated: video-card list ~74–76 chars cut mid-word, no ellipsis; site-wide search ~95 chars. Full text only on detail page. This row text is the start of the ad's description; the list parser keeps it as the row `title` (the CSV `title` column), so a title holds whatever the seller typed there.
 - Video-card "Marka" cell: brand and second line split by `<br>`; second line is seller free text (`3070`, `Rtx`, `Suprim x`) — not a reliable model field.
 
 ## Detail Page (verified 2026-09-30; video card 2026-11-28)
@@ -110,14 +112,25 @@ Columns by page type:
 | Field | Selector |
 |-------|----------|
 | Attribute table | `table.options_list`; label `td.ads_opt_name`, value `td.ads_opt#tdo_N` |
-| Price | `td.ads_price#tdo_8`, label `td.ads_opt_name_big`; sits outside `table.options_list` |
-| Ad text | `#msg_div_msg` |
+| Price | `td.ads_price#tdo_8`, label `td.ads_opt_name_big`; its own table, outside `table.options_list` |
+| Ad text | own text of `#msg_div_msg` |
 | Date | `td.msg_footer`, text `Datums: 30.09.2026 20:27` |
 | Views | `#show_cnt_stat` |
 | Coordinates | gmap link `onclick`, `c=<lat>, <lon>, <zoom>`; absent on video cards, not universal |
 | Ad ID | `onclick="af('58034844','lv')"` on `#add-to-favorites-lnk` |
 | Deal type | last part of the h2 breadcrumb (`/ Pārdod`) |
 | Location | `td.ads_contacts` in the last row of `table.contacts_table`, label `Vieta:` |
+
+`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Its children in the saved video card: a newline, an empty `div#content_sys_div_msg` (float), the ad text, `<br><br>`, then the options table and the price table; nothing after them. The fixture's description was replaced before it was committed. A live scrape of 82 video-card ads (2026-12-05) confirmed the seller's line breaks arrive as `<br>`; whether the text can hold inline markup is unverified. ss.lv alters the text it serves: a space after commas inside numbers (`6788, 07 EUR`) and changed capitals (`Rtx`, `Gpu`), seen in that scrape's output, not checked against page source. Select the tables and cells directly for fields; never read a field from the div's text.
+
+The description (`read_description` in `detail_parser.py`) is the div's own text, walked child by child:
+
+- Left out: `table` (options and price tables; each counts as a line break), `script`, `style`, `noscript`, `iframe`, `template`, comments, `div#content_sys_div_msg`. Other inline elements contribute their text.
+- `<br>` is a line break (`\n`). Raw newlines and tabs in the HTML are layout: every whitespace run within a line becomes one space, each line is trimmed.
+- 3+ consecutive line breaks become 2; the whole text is trimmed.
+- No `#msg_div_msg` gives an empty description, not a failed ad: the price decides whether a page is usable.
+
+`table.contacts_table` lies outside `#msg_div_msg`, so no contact text reaches the description. The list row's title snippet (see List and Search Rows) is kept apart as the title.
 
 Flats `tdo_N`: `20` city, `856` district, `11` street, `1` rooms, `3` area, `4` floor, `6` series, `2` house type, `1734` amenities. Other categories use other `N`; read labels from `td.ads_opt_name`.
 
@@ -206,6 +219,8 @@ Applying a filter needs a cookie jar and three steps:
 ## robots.txt (verified 2026-09-30 and 2026-10-03)
 
 Re-read `https://www.ss.lv/robots.txt` before adding a new URL shape.
+
+`resolve_target` (`scrapers/sslv/urls.py`) refuses a pasted URL with any path segment from the disallowed patterns below (`new-step-N` / `new_step_N` matched for any number), and one with a list modifier (action, period, `filter/`, `pageN.html`) left inside the category path once the trailing modifiers are removed. Every category segment must also be lowercase letters and digits in hyphen-separated groups (`completing-pc`, `krasta-st-area`): the shape of every category segment seen on the site, so `.`, `..`, `%`-escapes and uppercase are refused. `SslvClient` refuses any URL with a `.` or `..` path segment, percent-encoded or not, before a request: a client or server resolving it would leave the path that was checked.
 
 Allowed: `/ru/` (apart from the subpaths below), category paths, `/lv/search/`, `/lv/search-result/` (with category, `sell/` and `pageN.html`), `/msg/lv/...`, `/rss/`, `/filter/` (with `sell/` and `pageN.html`).
 

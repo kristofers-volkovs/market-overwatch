@@ -21,15 +21,6 @@ def status_service_mock(mocker: MockerFixture) -> AsyncMock:
     return mock
 
 
-@pytest.fixture
-def interaction(mocker: MockerFixture) -> MagicMock:
-    """Mocked discord.Interaction: awaitable response.send_message, 42 ms latency."""
-    mock: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-    mock.response = mocker.AsyncMock(spec=discord.InteractionResponse)
-    mock.client.latency = 0.042
-    return mock
-
-
 async def invoke_ping(*, cog: StatusCog, interaction: MagicMock) -> None:
     """Await the /ping callback the way discord.py would, minus the gateway."""
     callback = cast(PingCallback, cog.ping.callback)

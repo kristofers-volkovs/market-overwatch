@@ -27,9 +27,9 @@ Storage (chunk 4). Filtering by typed fields. More classes than the two below.
 
 ### Classes (`src/products`, Pydantic, frozen)
 
-- `Product`: the common fields (`source`, `source_id`, `url`, `category_path`, `title`, `price`, `currency`, `scraped_at`) and `raw_fields`. Two class-level names: `product_type` and `product_category`.
+- `Product`: the common fields (`source`, `source_id`, `url`, `category_path`, `title`, `description`, `price`, `currency`, `scraped_at`) and `raw_fields`. Two class-level names: `product_type` and `product_category`. `description` is the ad text as the seller wrote it, line breaks kept; it is not parsed in this chunk. `title` is the list row's text, the description's first ~75 characters.
 - `GenericProduct(Product)`: `product_type = "generic"`, no extra fields.
-- `VideoCard(Product)`: `product_type = "video_card"`, `product_category = "electronics"`. Fields: `brand`, `model`, `memory_mb`, `slot`, `condition`.
+- `VideoCard(Product)`: `product_type = "video_card"`, `product_category = "electronics"`. Fields: `brand`, `model`, `memory_mb`, `slot`, `condition`. A memory value too small to be megabytes, such as `16`, is read as gigabytes (owner); the threshold and the factor are left to the builder.
 - `Flat(Product)`: `product_type = "flat"`, `product_category = "real_estate"`. Fields: `city`, `district`, `street`, `rooms`, `area_m2`, `floor`, `total_floors`, `series`, `house_type`, `price_per_m2`.
 
 Every typed field is optional. These two are first because their `tdo` numbers are already verified.
@@ -48,7 +48,9 @@ CATEGORY_MAPPERS = {
 - Lookup is by longest matching prefix of `category_path`. No match gives `GenericProduct`.
 - A mapping function is pure: it takes a `ScrapedProduct` and returns a typed product. It reads raw fields by `key` (`tdo_127`), never by label.
 - Each typed value is parsed on its own. A value that does not parse leaves that field empty; the other fields are unaffected.
-- Video card `tdo_127` holds brand and model joined by a space: the first word is the brand, the rest is the model.
+- Video card `tdo_127` holds brand and model joined by a space: the first word is the brand, the rest is the model. The model is seller free text (`MSI Rtx 5060 ti`), nearly unique per ad.
+- Values are the seller's own entries and can be wrong (an RTX 4080 Super with slot `PCI`) or in mixed units: `Atmiņas apjoms, Mb` (`tdo_41`) held `8000`, `8192` and `16` in the 2026-12-05 run.
+- The raw `posted_at` pair (`Datums`) is Latvian local time, `DD.MM.YYYY HH:MM`, no zone; `scraped_at` is UTC. `posted_at` becomes a typed common field of `Product`: an aware date-time, the raw value read as Riga local time (owner).
 - Flat `price_per_m2` is computed from price and area; the per-unit text in the price cell is not kept in the raw fields.
 
 ### Protocol addition
@@ -73,7 +75,7 @@ The owner asked for CSV column names to match what is stored. Typed values are n
 
 ## Tests
 
-- Mapping functions on the saved video card detail fixture and on a new flats detail fixture (one request through the client at build time, contact block stripped).
+- Mapping functions on the saved video card detail fixture and on a new flats detail fixture (one request through the client at build time, contacts and description stripped as `agent_docs/testing.md` says).
 - Unparseable values: field empty, product still returned.
 - Prefix lookup, including the fallback.
 - CSV for the three cases in the table.

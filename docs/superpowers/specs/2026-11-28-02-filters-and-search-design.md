@@ -51,9 +51,10 @@ def with_filters(self, *, target: ScanTarget, filters: list[FilterValue]) -> Sca
 | `search` only | Site-wide search, `/lv/search-result/sell/?q=`, no filters |
 
 - Search results are not filtered by ss.lv, so no filter message is shown for them.
-- Site-wide search mixes categories. Each product's `category_path` comes from its detail URL (`/msg/lv/{category path}/{slug}.html`).
+- Site-wide search mixes categories. Each product's `category_path` already comes from its detail URL (`/msg/lv/{category path}/{slug}.html`), as in chunk 1.
 - A search page past the last one is an empty 200, not a redirect; treat it as the end of the results. Searches stop at 50 pages on ss.lv's side, above the 20-page cap.
 - Search matches whole tokens and ignores quotes (see "Search" in `sslv_site.md`); the query is passed through as typed.
+- `resolve_target` today refuses query strings and `search`/`search-result` segments in a pasted URL; that stays, search comes only through the `search` option.
 
 ### Reading the form
 
@@ -61,7 +62,7 @@ def with_filters(self, *, target: ScanTarget, filters: list[FilterValue]) -> Sca
 
 ### Filtered scan
 
-`SslvClient` gains a session: a context manager that owns one cookie jar, shares the same gate and retries, and is closed when the scan's listing ends. The session's cookies are kept apart from the shared HTTP client and sent explicitly on the session's own requests: `fetch` clears the shared client's cookies after every request, and detail fetches and other workers run in between a session's pages. Inside it:
+`SslvClient` gains a session: a context manager that owns one cookie jar, shares the same gate and retries, and is closed when the scan's listing ends. The session's cookies are kept apart from the shared HTTP client and sent explicitly on the session's own requests: `fetch` clears the shared client's cookies after every request, and from chunk 5 other scans' requests run in between a session's pages. A scan's own detail fetches come after all its list pages, so the session is closed before them. Inside it:
 
 1. GET `.../filter/`, expect a redirect (this starts the session; a POST without it stores nothing).
 2. POST every form field, empty for unused ones, expect a redirect to `.../filter/`.
@@ -75,7 +76,9 @@ A redirect in step 3 means the filter was not stored: fail the scan, do not fall
 
 ### Discord flow
 
-After `/scrape url:...` the bot defers and asks an `app` service for the filter fields (the service calls `describe_filters`). If that fails, the reply is a short error and nothing starts. Otherwise it shows an ephemeral message:
+With a scrape already running, `/scrape` is refused at once, before any filter message, as in chunk 1 (owner).
+
+After `/scrape url:...` passes chunk 1's channel permission check, the bot defers and asks an `app` service for the filter fields (the service calls `describe_filters`). If that fails, the reply is a short error and nothing starts. Otherwise it shows an ephemeral message:
 
 ```
 Filters for electronics/computers/completing-pc/video (sell), 1 page

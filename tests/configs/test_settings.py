@@ -3,7 +3,11 @@ from pydantic import SecretStr, ValidationError
 
 from src.configs import Settings
 
-REQUIRED_FIELDS = {"POSTGRES_USER", "POSTGRES_PASSWORD", "DISCORD_BOT_TOKEN"}
+REQUIRED_FIELDS = {
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "DISCORD_BOT_TOKEN",
+}
 
 
 @pytest.fixture

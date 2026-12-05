@@ -12,7 +12,7 @@ Every chunk ends with something the owner can do in Discord to see that it works
 
 | # | Chunk | Owner's check |
 |---|-------|---------------|
-| 1 | Scrape to CSV: scraper Protocol, ss.lv list and detail parsers, retries, `/scrape url pages` | `/scrape` a category, open the CSV |
+| 1 | Scrape to CSV: scraper Protocol, ss.lv list and detail parsers, retries, `/scrape url pages`. Built; as built: end of its doc | `/scrape` a category, open the CSV |
 | 2 | Filters and search: read the filter form, one-at-a-time filter message, filtered scan, `search` option | `/scrape` with a price maximum, every row is under it |
 | 3 | Typed products: typed classes, ss.lv mapping table, typed CSV columns | Same `/scrape`, CSV has typed columns |
 | 4 | Storage and overwatch: targets, products, snapshots, reads, scans; `/overwatch add`, `/overwatch list` with Scan now, Remove, Download CSV | Add a target, list it, download its CSV, scan again and see only reads written |
@@ -36,6 +36,7 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (owner) A seen product gets a new snapshot when its price or any list-row column changed since the last scan; only then is its detail page fetched again. Edits not visible in the list row go unnoticed.
 - (call) Search targets get no filters. Search result pages have no filter form.
 - (owner) Several workers may run at once, but every request goes through one rate gate.
+- (call) A scan reads all its list pages before any detail page, so the list cannot shift under it. A list page that fails ends the listing; the rows already read still get their detail pages and the scan is partial.
 - (call) A worker is one scan of one target. At most 3 run at once.
 
 ### Data
@@ -47,15 +48,16 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (owner) No soft delete on snapshots. Soft delete (`created_at`, `is_deleted`, `deleted_at`) only on overwatch targets.
 - (owner) The table that records one scan of one target is `scans`, kind `shallow`, `deep` or `manual`. Reads, errors and logs point at a scan.
 - (call) Title and price sit on the snapshot, since sellers edit both. The product row keeps identity only.
-- (call) The full ad description is not stored. It is free text where sellers type phone numbers and names.
-- (owner) No personal data and no original HTML is stored.
+- (owner) The full ad description is read and kept as the seller wrote it; it will later be parsed to extract information. (Changed 2026-12-05: the owner overruled the call. Was: (call) The full ad description is not stored. It is free text where sellers type phone numbers and names.)
+- (owner) No personal data and no original HTML is stored. (Note 2026-12-05: the description is stored as the seller wrote it, so it may hold a phone number or name the seller typed; nothing from it goes into a contact field, and the contacts table stays unread except its location row.)
 
 ### Discord
 
 - (owner) Filters are entered one at a time: a message lists the chosen filters with an "Add filter" dropdown; a range field opens a min/max popup, a choice field opens a dropdown.
+- (owner) A `/scrape` asked for while scans are running waits in a queue. Until the queue exists (chunk 4) it is refused, as chunk 1 does.
 - (owner) `/workers running` shows only scans that have not finished (running, and waiting in the queue). `/workers history` shows finished scans, 5 per page.
 - (call) Scan results are posted as a normal channel message, not as a reply to the command. A 20-page scan takes about 20 minutes and Discord's reply window is 15.
-- (call) Commands answer only the owner (`DISCORD_OWNER_ID`).
+- (owner) Commands answer anyone who can see them. (Changed 2026-12-05: the owner check and `DISCORD_OWNER_ID` were removed. Was: (call) commands answer only the owner.)
 
 ### Cron, logs
 
@@ -64,3 +66,7 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (call) `/overwatch add` starts a deep scan of the new target at once.
 - (owner) Application logs are saved in the database and deleted after 3 months by a daily cleaner.
 - (call) Only INFO and above is saved. Scans, errors, products, snapshots and reads are never cleaned.
+
+## Open questions
+
+- Parsing the description for information is in no chunk yet (owner, 2026-12-05: not now). When it is planned: ss.lv alters description text (a space after commas inside numbers, "6788, 07 EUR"; changed capitals, "Rtx"), which matters for reading numbers from it.

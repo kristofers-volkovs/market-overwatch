@@ -1,6 +1,6 @@
 # Market Overwatch
 
-Personal ss.lv classifieds watcher: crawls listings, stores them in PostgreSQL, alerts through a Discord bot.
+Personal ss.lv classifieds watcher: crawls listings, stores them in PostgreSQL, alerts through a Discord bot. Its `/scrape` command scrapes an ss.lv category on request and posts the ads in the channel as a CSV.
 
 ## What it is
 
@@ -43,8 +43,9 @@ make run
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. On its Bot page, reset the token and copy it into `DISCORD_BOT_TOKEN` in `.env`. No privileged intents are needed.
-3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes.
+3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes and the Send Messages, Send Messages in Threads and Attach Files permissions. `/scrape` refuses to start where the bot lacks the ones it needs to post its CSV: Send Messages (Send Messages in Threads in a thread) and Attach Files.
 4. For instant command sync during development, enable Developer Mode in Discord, right-click the server, copy its ID, and set `DISCORD_GUILD_ID` to it in `.env`. Without it, commands sync globally, which can take a while to appear.
+5. The bot answers anyone who can see its commands. To keep it to one server, set `DISCORD_GUILD_ID` (commands then exist only there) and turn off Public Bot on the Bot page so no one else can invite it.
 
 ## Migrations
 

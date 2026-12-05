@@ -5,8 +5,10 @@ import logging
 import discord
 from discord.ext import commands
 
-from src.app import StatusService
+from src.app import ScrapeService, StatusService
+from src.discord_bot.cogs.scrape import ScrapeCog
 from src.discord_bot.cogs.status import StatusCog
+from src.discord_bot.notifier import ChannelNotifier
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,8 @@ class OverwatchBot(commands.Bot):
         *,
         intents: discord.Intents,
         status_service: StatusService,
+        scrape_service: ScrapeService,
+        scrape_notifier: ChannelNotifier,
         guild_id: int | None,
     ) -> None:
         super().__init__(
@@ -25,10 +29,13 @@ class OverwatchBot(commands.Bot):
             help_command=None,
         )
         self.__status_service = status_service
+        self.__scrape_service = scrape_service
         self.__guild_id = guild_id
+        scrape_notifier.bind(client=self)
 
     async def setup_hook(self) -> None:
         await self.add_cog(StatusCog(status_service=self.__status_service))
+        await self.add_cog(ScrapeCog(scrape_service=self.__scrape_service))
         await self.__sync_commands()
 
     async def on_ready(self) -> None:
@@ -45,10 +52,20 @@ class OverwatchBot(commands.Bot):
         logger.info("Synced %d slash commands to guild %d", len(synced), guild.id)
 
 
-def build_bot(*, status_service: StatusService, guild_id: int | None) -> OverwatchBot:
+def build_bot(
+    *,
+    status_service: StatusService,
+    scrape_service: ScrapeService,
+    scrape_notifier: ChannelNotifier,
+    guild_id: int | None,
+) -> OverwatchBot:
     """Build the bot with minimal intents. Start it with `async with bot: await bot.start(token)`."""
     intents = discord.Intents.none()
     intents.guilds = True
     return OverwatchBot(
-        intents=intents, status_service=status_service, guild_id=guild_id
+        intents=intents,
+        status_service=status_service,
+        scrape_service=scrape_service,
+        scrape_notifier=scrape_notifier,
+        guild_id=guild_id,
     )

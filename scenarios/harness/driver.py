@@ -8,16 +8,17 @@ from typing import TYPE_CHECKING, Any, cast
 import discord
 from discord import app_commands
 
+from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.fake_discord import ChannelMessage, FakeDiscordServer
+from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
 from src.discord_bot import OverwatchBot
-from tests.scenarios.harness.errors import ScenarioHarnessError
-from tests.scenarios.harness.fake_discord import FakeDiscordServer
-from tests.scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
 
 if TYPE_CHECKING:
     # discord.types modules are circular at runtime; typing only.
     from discord.types.gateway import InteractionCreateEvent
 
 REPLY_TIMEOUT_SECONDS = 5.0
+CHANNEL_MESSAGE_TIMEOUT_SECONDS = 5.0
 FIRST_INTERACTION_ID = 920000000000000001
 EPHEMERAL_FLAG = 64
 SLASH_COMMAND_INTERACTION = 2
@@ -28,6 +29,10 @@ STRING_OPTION = 3
 INTEGER_OPTION = 4
 BOOLEAN_OPTION = 5
 NUMBER_OPTION = 10
+# What the bot may do in the scenario channel: enough for /scrape to post its CSV.
+BOT_CHANNEL_PERMISSIONS = discord.Permissions(
+    view_channel=True, send_messages=True, attach_files=True
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -54,6 +59,7 @@ def interaction_create_payload(
     interaction_id: int,
     token: str,
     guild_id: int,
+    user_id: int,
     command: dict[str, Any],
     options: dict[str, str | int | float | bool],
 ) -> dict[str, Any]:
@@ -75,8 +81,8 @@ def interaction_create_payload(
         },
         "member": {
             "user": {
-                "id": str(USER_ID),
-                "username": "scenario-user",
+                "id": str(user_id),
+                "username": f"scenario-user-{user_id}",
                 "discriminator": "0",
                 "avatar": None,
             },
@@ -87,7 +93,7 @@ def interaction_create_payload(
             "permissions": "0",
             "flags": 0,
         },
-        "app_permissions": "0",
+        "app_permissions": str(BOT_CHANNEL_PERMISSIONS.value),
         "locale": "en-US",
         "guild_locale": "en-US",
         "entitlements": [],
@@ -117,6 +123,7 @@ class DiscordDriver:
         self.__server = server
         self.__guild_id = guild_id
         self.__interaction_ids = itertools.count(FIRST_INTERACTION_ID)
+        self.__read_channel_messages = 0
         self.__command_errors: dict[
             int, asyncio.Future[app_commands.AppCommandError]
         ] = {}
@@ -138,12 +145,14 @@ class DiscordDriver:
         return self.__server.synced_commands(guild_id=self.__guild_id)
 
     async def invoke(self, name: str, /, **options: str | int | float | bool) -> Reply:
+        """Invoke as USER_ID."""
         command = self.__find_command(name=name)
         interaction_id = next(self.__interaction_ids)
         payload = interaction_create_payload(
             interaction_id=interaction_id,
             token=f"scenario-interaction-token-{interaction_id}",
             guild_id=self.__guild_id,
+            user_id=USER_ID,
             command=command,
             options=options,
         )
@@ -190,6 +199,23 @@ class DiscordDriver:
             ephemeral=bool(data.get("flags", 0) & EPHEMERAL_FLAG),
             payload=body,
         )
+
+    async def wait_for_channel_message(
+        self, *, timeout_seconds: float = CHANNEL_MESSAGE_TIMEOUT_SECONDS
+    ) -> ChannelMessage:
+        """The next message in CHANNEL_ID this driver has not returned yet."""
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                message = await self.__server.wait_for_channel_message(
+                    channel_id=CHANNEL_ID, index=self.__read_channel_messages
+                )
+        except TimeoutError:
+            raise ScenarioHarnessError(
+                f"no message in channel {CHANNEL_ID} within {timeout_seconds} seconds; "
+                "a background task may have failed, check the captured log"
+            ) from None
+        self.__read_channel_messages += 1
+        return message
 
     def __find_command(self, *, name: str) -> dict[str, Any]:
         commands = self.registered_commands
