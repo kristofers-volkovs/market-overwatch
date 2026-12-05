@@ -22,6 +22,8 @@ def build_stats(
     skipped_rows: dict[str, int] | None = None,
     errors: tuple[str, ...] = (),
     partial: bool = False,
+    search: str = "",
+    filters: tuple[str, ...] = (),
 ) -> ScanStats:
     return ScanStats(
         target_url=target_url,
@@ -32,6 +34,8 @@ def build_stats(
         errors=errors,
         elapsed_seconds=64.2,
         partial=partial,
+        search=search,
+        filters=filters,
     )
 
 
@@ -62,6 +66,38 @@ class TestFormatScanSummary:
             f"Scrape finished: {TARGET_URL} | pages 1 | rows 30 | products 30"
             " | skipped 0 | errors 0 | 64 s"
         )
+
+    def test_lists_filters_after_the_target(self) -> None:
+        summary = format_scan_summary(
+            stats=build_stats(filters=("Cena: max 300", "Stāv.: lietota"))
+        )
+
+        assert summary == (
+            f"Scrape finished: {TARGET_URL} | filters Cena: max 300, Stāv.: lietota"
+            " | pages 1 | rows 30 | products 30 | skipped 0 | errors 0 | 64 s"
+        )
+
+    def test_lists_search_words_as_typed(self) -> None:
+        summary = format_scan_summary(stats=build_stats(search="spēļu & co"))
+
+        assert summary.startswith(
+            f"Scrape finished: {TARGET_URL} | search spēļu & co | pages 1 |"
+        )
+
+    def test_many_long_filters_stay_within_discord_limit(self) -> None:
+        filters = tuple(f"Field {index}: " + "x" * 200 for index in range(25))
+
+        summary = format_scan_summary(
+            stats=build_stats(
+                target_url=TARGET_URL + "a/" * 1000,
+                search="w" * 1500,
+                filters=filters,
+                errors=tuple("x" * 500 for _ in range(40)),
+            )
+        )
+
+        assert len(summary) <= DISCORD_MESSAGE_LIMIT
+        assert summary.splitlines()[0].endswith("| errors 40 | 64 s")
 
     def test_lists_skip_reasons(self) -> None:
         summary = format_scan_summary(

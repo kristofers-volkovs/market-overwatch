@@ -27,9 +27,19 @@ def format_scan_summary(*, stats: ScanStats) -> str:
             f"{reason} {count}" for reason, count in stats.skipped_rows.items()
         )
         skipped = f"{skipped} ({reasons})"
-    target_url = shorten(text=stats.target_url, limit=MAX_TARGET_URL_LENGTH)
+    scope = [shorten(text=stats.target_url, limit=MAX_TARGET_URL_LENGTH)]
+    if stats.search:
+        scope.append(
+            "search " + shorten(text=stats.search, limit=MAX_TARGET_URL_LENGTH)
+        )
+    if stats.filters:
+        scope.append(
+            "filters "
+            + shorten(text=", ".join(stats.filters), limit=MAX_TARGET_URL_LENGTH)
+        )
     lines = [
-        f"{opening} {target_url} | pages {stats.pages_read} | rows {stats.rows_seen}"
+        f"{opening} {' | '.join(scope)} | pages {stats.pages_read}"
+        f" | rows {stats.rows_seen}"
         f" | products {stats.products_fetched} | {skipped}"
         f" | errors {len(stats.errors)} | {stats.elapsed_seconds:.0f} s"
     ]
