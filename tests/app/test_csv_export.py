@@ -19,6 +19,7 @@ def make_product(
     *,
     source_id: str = "abcde",
     title: str = "Dell OptiPlex 7050",
+    description: str = "Strādā.\nAr lādētāju.",
     price: Decimal = Decimal("150"),
     raw_fields: tuple[RawField, ...] = (),
 ) -> ScrapedProduct:
@@ -28,6 +29,7 @@ def make_product(
         url=f"https://www.ss.lv/msg/lv/electronics/computers/{source_id}.html",
         category_path="electronics/computers",
         title=title,
+        description=description,
         price=price,
         currency="EUR",
         raw_fields=raw_fields,
@@ -101,6 +103,7 @@ class TestProductsToCsv:
         assert row["url"] == product.url
         assert row["category_path"] == "electronics/computers"
         assert row["title"] == product.title
+        assert row["description"] == product.description
         assert row["price"] == "290.50"
         assert row["currency"] == "EUR"
         assert datetime.fromisoformat(row["scraped_at"]) == SCRAPED_AT
@@ -132,6 +135,22 @@ class TestProductsToCsv:
         assert len(rows) == 1
         assert rows[0]["Atmiņas apjoms, Mb"] == value
         assert rows[0]["title"] == title
+
+    def test_description_column_follows_title(self) -> None:
+        assert FIXED_COLUMNS[FIXED_COLUMNS.index("title") + 1] == "description"
+
+    def test_multi_line_description_round_trips_through_csv_reader(self) -> None:
+        description = 'Pārdodu, jo "jauna" nopirkta.\nOtrā rinda, ar komatu.\n\nBeigas'
+        product = make_product(description=description)
+
+        content = products_to_csv(products=[product])
+        records = list(csv.reader(io.StringIO(content.decode("utf-8"), newline="")))
+
+        assert len(records) == 2
+        [header, record] = records
+        assert record[header.index("description")] == description
+        assert record[header.index("title")] == product.title
+        assert record[header.index("price")] == "150"
 
     def test_latvian_text_is_utf8(self) -> None:
         product = make_product(raw_fields=(field(label="Stāvoklis:", value="lietota"),))

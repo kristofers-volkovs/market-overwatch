@@ -27,7 +27,7 @@ Storage (chunk 4). Filtering by typed fields. More classes than the two below.
 
 ### Classes (`src/products`, Pydantic, frozen)
 
-- `Product`: the common fields (`source`, `source_id`, `url`, `category_path`, `title`, `price`, `currency`, `scraped_at`) and `raw_fields`. Two class-level names: `product_type` and `product_category`.
+- `Product`: the common fields (`source`, `source_id`, `url`, `category_path`, `title`, `price`, `currency`, `scraped_at`) and `raw_fields`. Two class-level names: `product_type` and `product_category`. (Note 2026-12-05: `ScrapedProduct` gained `description` after `title` in chunk 1; the common fields carry it too.)
 - `GenericProduct(Product)`: `product_type = "generic"`, no extra fields.
 - `VideoCard(Product)`: `product_type = "video_card"`, `product_category = "electronics"`. Fields: `brand`, `model`, `memory_mb`, `slot`, `condition`.
 - `Flat(Product)`: `product_type = "flat"`, `product_category = "real_estate"`. Fields: `city`, `district`, `street`, `rooms`, `area_m2`, `floor`, `total_floors`, `series`, `house_type`, `price_per_m2`.

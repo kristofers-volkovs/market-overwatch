@@ -27,6 +27,7 @@ CSV_FIXED_COLUMNS = [
     "url",
     "category_path",
     "title",
+    "description",
     "price",
     "currency",
     "scraped_at",
@@ -39,7 +40,12 @@ DETAIL_FIELD_COLUMNS = [
     "Vieta",
     "Datums",
 ]
-REMOVED_DESCRIPTION = b"Description removed from fixture."
+# The synthetic description in video_detail.html, its `<br>` breaks as newlines.
+FIXTURE_DESCRIPTION = (
+    "Pārdodu video karti, strādā bez problēmām.\n"
+    "Spēlēm vairs nelietoju, kastītes nav.\n"
+    "Apskate pēc vienošanās."
+)
 CSV_FILENAME = re.compile(r"sslv-video-\d{8}-\d{6}\.csv")
 AD_ROW_ID = re.compile(r"tr_(\d+)")
 
@@ -120,7 +126,8 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
        detail page fails with 404: it is reported and its row left out.
     6. ss.lv saw the list page once, then each row's detail page in list
        order; no cookie sent, the settings' User-Agent on every request.
-    7. Nothing personal in the CSV, nothing stored in the database.
+    7. Each row carries the detail page's description as written, line breaks
+       kept; nothing stored in the database.
     8. With 20 pages asked and page 2 failing, the result is partial: page 1's
        rows still arrive as a CSV, and page 3 is never requested. Every list
        page is read before any detail page.
@@ -195,6 +202,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert row["category_path"] == CATEGORY_PATH
             assert Decimal(row["price"]) > 0, row["price"]
             assert row["currency"] == "EUR"
+            assert row["description"] == FIXTURE_DESCRIPTION
         assert [row["source_id"] for row in rows] == [
             ad.source_id for ad in FETCHED_ADS
         ]
@@ -211,9 +219,9 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT
 
-    with step("7. nothing personal in the CSV, nothing stored"):
-        assert REMOVED_DESCRIPTION in DETAIL_HTML.encode("utf-8")
-        assert REMOVED_DESCRIPTION not in csv_bytes
+    with step("7. the description as written, nothing stored"):
+        assert FIXTURE_DESCRIPTION.replace("\n", "<br>") in DETAIL_HTML
+        assert FIXTURE_DESCRIPTION.encode("utf-8") in csv_bytes
         async with app.session_factory() as session:
             tables = await session.scalars(
                 text(

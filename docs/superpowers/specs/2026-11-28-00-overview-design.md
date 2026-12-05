@@ -47,8 +47,8 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (owner) No soft delete on snapshots. Soft delete (`created_at`, `is_deleted`, `deleted_at`) only on overwatch targets.
 - (owner) The table that records one scan of one target is `scans`, kind `shallow`, `deep` or `manual`. Reads, errors and logs point at a scan.
 - (call) Title and price sit on the snapshot, since sellers edit both. The product row keeps identity only.
-- (call) The full ad description is not stored. It is free text where sellers type phone numbers and names.
-- (owner) No personal data and no original HTML is stored.
+- (owner) The full ad description is read and kept as the seller wrote it; it will later be parsed to extract information. (Changed 2026-12-05: the owner overruled the call. Was: (call) The full ad description is not stored. It is free text where sellers type phone numbers and names.)
+- (owner) No personal data and no original HTML is stored. (Note 2026-12-05: the description is stored as the seller wrote it, so it may hold a phone number or name the seller typed; nothing from it goes into a contact field, and the contacts table stays unread except its location row.)
 
 ### Discord
 

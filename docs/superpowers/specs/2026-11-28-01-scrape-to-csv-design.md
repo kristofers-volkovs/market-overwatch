@@ -21,7 +21,7 @@ Filters, search, typed product classes, any database table, the worker pool, liv
 
 - ss.lv labels, selectors, `tdo` numbers or URL rules appearing outside the ss.lv package.
 - A row dropped silently. Every skipped row is counted with a reason.
-- Personal data (anything in `table.contacts_table` except the location row, or the ad description) leaving the parser.
+- Personal data (anything in `table.contacts_table` except the location row) leaving the parser. (Changed 2026-12-05: the owner decided the ad description is read and carried to the CSV. Was: "anything in `table.contacts_table` except the location row, or the ad description".)
 
 ## Approaches
 
@@ -47,7 +47,7 @@ Update every doc the move and the new decisions touch: `CLAUDE.md`, `agent_docs/
 
 - `RawField`: `key` (the source's own field key, `tdo_127` for ss.lv, may be empty), `label`, `value`. Label and value are the source's text, whitespace-trimmed and nothing else.
 - `ListingRow`: `source`, `source_id`, `url`, `title`, `price` (Decimal), `currency`, `row_fields` (list of `RawField` built from the header row and the row's cells).
-- `ScrapedProduct`: `source`, `source_id`, `url`, `category_path`, `title`, `price` (Decimal), `currency`, `raw_fields`, `scraped_at`.
+- `ScrapedProduct`: `source`, `source_id`, `url`, `category_path`, `title`, `price` (Decimal), `currency`, `raw_fields`, `scraped_at`. (Changed 2026-12-05: `description` added after `title`, the detail page's ad text with its line breaks; see "Detail Page" in `sslv_site.md`.)
 
 For ss.lv: `title` is the list row's ad text (the short public headline). `raw_fields` are the detail page attribute pairs in page order, followed by two extra pairs: key `location`, label `Vieta:`, and key `posted_at`, label `Datums:`, values as the page shows them. Price and currency come from the detail page price cell; when it differs from the list row, the detail page wins. A detail page with no number in its price cell is a counted error and yields no product.
 
@@ -98,7 +98,7 @@ One scrape at a time in this chunk. A second `/scrape` while one runs is refused
 
 ### CSV (`src/app`, pure function)
 
-- Columns: `source`, `source_id`, `url`, `category_path`, `title`, `price`, `currency`, `scraped_at`, then one column per raw field label in first-seen order, trailing colon removed.
+- Columns: `source`, `source_id`, `url`, `category_path`, `title`, `price`, `currency`, `scraped_at`, then one column per raw field label in first-seen order, trailing colon removed. (Changed 2026-12-05: `description` added directly after `title`, newlines kept inside the quoted cell. Was: the list above.)
 - A product that lacks a label gets an empty cell.
 - UTF-8. Sent as `.csv`; gzipped to `.csv.gz` only when the plain file is over 8 MB.
 

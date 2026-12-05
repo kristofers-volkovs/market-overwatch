@@ -63,6 +63,7 @@ async def product_from_row(*, row: ListingRow, scraped_at: datetime) -> ScrapedP
         url=row.url,
         category_path=TARGET.category_path,
         title=row.title,
+        description=f"Description of {row.source_id}.\nSecond line.",
         price=row.price,
         currency=row.currency,
         raw_fields=row.row_fields,

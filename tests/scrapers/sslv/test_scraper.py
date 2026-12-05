@@ -260,6 +260,11 @@ class TestFetchProduct:
         assert fetched_urls(client=client) == [VIDEO_DETAIL_URL]
         assert product.source == SSLV_SOURCE
         assert product.title == "Hand-built row"
+        assert product.description == (
+            "Pārdodu video karti, strādā bez problēmām.\n"
+            "Spēlēm vairs nelietoju, kastītes nav.\n"
+            "Apskate pēc vienošanās."
+        )
         assert product.source_id == "12345"
         assert product.url == VIDEO_DETAIL_URL
         assert product.price == Decimal(55)

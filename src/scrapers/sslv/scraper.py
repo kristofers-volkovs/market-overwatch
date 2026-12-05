@@ -80,6 +80,7 @@ class SslvScraper:
             url=row.url,
             category_path=category_path,
             title=row.title,
+            description=detail.description,
             price=detail.price,
             currency=detail.currency,
             raw_fields=detail.raw_fields,

@@ -5,6 +5,7 @@ How www.ss.lv behaves, as observed. Each section carries its verification date. 
 ## Data Rules
 
 - Store only ad data (ad ID, URL, category, text, columns, price, region, date). Never store seller names or phone numbers. Never republish.
+- The ad text (description) is seller free text and may hold a phone number or name the seller typed. It is stored as written, never extracted into a contact field.
 - Never fetch phone numbers. HTML shows only a masked number (`span#ph_td_1`, e.g. `27-78-***`); reveal runs `_show_phone()` JS that loads a script with click coordinates and references reCAPTCHA — bot-protected, personal data.
 
 ## Access and Transport (verified 2026-09-30; search 2026-10-03, 2026-11-28)
@@ -120,7 +121,16 @@ Columns by page type:
 | Deal type | last part of the h2 breadcrumb (`/ Pārdod`) |
 | Location | `td.ads_contacts` in the last row of `table.contacts_table`, label `Vieta:` |
 
-`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Select those tables and cells directly; never take text from `#msg_div_msg` itself, or the description comes along. The description body is never read; the only description text kept is the list row's title snippet (see List and Search Rows).
+`#msg_div_msg` wraps the ad text, `table.options_list` and the `tdo_8` price table (verified 2026-11-29). Its children in the saved video card: a newline, an empty `div#content_sys_div_msg` (float), the ad text, `<br><br>`, then the options table and the price table; nothing after them. The fixture's description was replaced before it was committed: that the seller's line breaks are `<br>`, and whether the text can hold inline markup, is unverified. Select the tables and cells directly for fields; never read a field from the div's text.
+
+The description (`read_description` in `detail_parser.py`) is the div's own text, walked child by child:
+
+- Left out: `table` (options and price tables; each counts as a line break), `script`, `style`, `noscript`, `iframe`, `template`, comments, `div#content_sys_div_msg`. Other inline elements contribute their text.
+- `<br>` is a line break (`\n`). Raw newlines and tabs in the HTML are layout: every whitespace run within a line becomes one space, each line is trimmed.
+- 3+ consecutive line breaks become 2; the whole text is trimmed.
+- No `#msg_div_msg` gives an empty description, not a failed ad: the price decides whether a page is usable.
+
+`table.contacts_table` lies outside `#msg_div_msg`, so no contact text reaches the description. The list row's title snippet (see List and Search Rows) is kept apart as the title.
 
 Flats `tdo_N`: `20` city, `856` district, `11` street, `1` rooms, `3` area, `4` floor, `6` series, `2` house type, `1734` amenities. Other categories use other `N`; read labels from `td.ads_opt_name`.
 

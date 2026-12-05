@@ -42,6 +42,7 @@ scans              id, target_id (nullable), kind (shallow|deep|manual), status
 
 - `payload` and `filters` are the `ScanTarget` parts, stored as given and handed back to the scraper unchanged.
 - `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped.
+- (Note 2026-12-05: the owner decided the ad description must be stored; the tables above do not hold it yet.)
 - Repositories follow `agent_docs/conventions.md`; this chunk adds `BaseRepository`.
 
 ### Scan of a target

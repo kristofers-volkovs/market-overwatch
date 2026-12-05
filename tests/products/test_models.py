@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -43,8 +43,26 @@ def test_scraped_product_rejects_naive_scraped_at() -> None:
             url="https://www.ss.lv/msg/lv/electronics/abcde.html",
             category_path="electronics",
             title="Asus RTX 4070",
+            description="",
             price=Decimal("450.00"),
             currency="EUR",
             raw_fields=(),
             scraped_at=datetime(2026, 11, 29, 12, 0),
         )
+
+
+def test_scraped_product_description_trims_ends_keeps_line_breaks() -> None:
+    product = ScrapedProduct(
+        source="sslv",
+        source_id="abcde",
+        url="https://www.ss.lv/msg/lv/electronics/abcde.html",
+        category_path="electronics",
+        title="Asus RTX 4070",
+        description="\n  Pirmā rinda\n\nOtrā rinda \n",
+        price=Decimal("450.00"),
+        currency="EUR",
+        raw_fields=(),
+        scraped_at=datetime(2026, 11, 29, 12, 0, tzinfo=UTC),
+    )
+
+    assert product.description == "Pirmā rinda\n\nOtrā rinda"

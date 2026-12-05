@@ -35,7 +35,7 @@ class ListingRow(BaseModel):
 
 
 class ScrapedProduct(BaseModel):
-    """A listing row completed with its product page."""
+    """A listing row completed with its product page; the description keeps its line breaks."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -44,7 +44,13 @@ class ScrapedProduct(BaseModel):
     url: str
     category_path: str
     title: str
+    description: str
     price: Decimal
     currency: str
     raw_fields: tuple[RawField, ...]
     scraped_at: AwareDatetime
+
+    @field_validator("description")
+    @classmethod
+    def strip_surrounding_whitespace(cls, text: str) -> str:
+        return text.strip()
