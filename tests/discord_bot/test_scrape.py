@@ -444,6 +444,7 @@ class TestFilterPrompt:
         scrape_service_mock: AsyncMock,
         interaction: MagicMock,
         component_interaction: MagicMock,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         with_fields(scrape_service_mock=scrape_service_mock)
         scrape_service_mock.start_scrape.side_effect = FilterFormError(
@@ -451,13 +452,17 @@ class TestFilterPrompt:
         )
         await invoke_scrape(cog=cog, interaction=interaction)
 
-        await shown_prompt(interaction=interaction).confirm(
-            interaction=component_interaction
-        )
+        with caplog.at_level(logging.ERROR):
+            await shown_prompt(interaction=interaction).confirm(
+                interaction=component_interaction
+            )
 
         assert confirm_reply(interaction=component_interaction) == (
-            "Could not read the filters for that category. See the log."
+            "Could not apply those filters. See the log."
         )
+        assert "FilterFormError: the filters could not be applied" in [
+            record.getMessage() for record in caplog.records
+        ]
 
     async def test_unexpected_error_at_start_has_no_internals(
         self,

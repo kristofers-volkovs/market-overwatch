@@ -20,9 +20,8 @@ from src.products import FilterValue
 ALREADY_RUNNING_MESSAGE = (
     "A scrape is already running. Wait for its CSV, then try again."
 )
-FILTER_FORM_FAILED_MESSAGE = (
-    "Could not read the filters for that category. See the log."
-)
+FILTERS_NOT_READ_MESSAGE = "Could not read the filters for that category. See the log."
+FILTERS_NOT_APPLIED_MESSAGE = "Could not apply those filters. See the log."
 UNEXPECTED_ERROR_MESSAGE = "Something went wrong. See the log."
 START_LABEL = "Start"
 
@@ -41,8 +40,14 @@ def format_scrape_started(*, started: ScrapeStarted) -> str:
     )
 
 
-def scrape_error_reply(*, error: Exception, url: str | None) -> str:
-    """The owner's reply for an error from the scrape service; a failed form and unknown errors are logged."""
+def scrape_error_reply(
+    *, error: Exception, url: str | None, filter_error_reply: str
+) -> str:
+    """The owner's reply for an error from the scrape service; filter and unknown errors are logged.
+
+    `filter_error_reply` is the reply for a `FilterFormError`, which depends on
+    the step that failed: reading the form or applying the picked filters.
+    """
     if isinstance(error, InvalidScrapeTargetError):
         # With no URL given the reason is about the options, not a URL.
         subject = "that URL" if url is not None else "that"
@@ -51,7 +56,7 @@ def scrape_error_reply(*, error: Exception, url: str | None) -> str:
         return ALREADY_RUNNING_MESSAGE
     if isinstance(error, FilterFormError):
         handle_error(error)
-        return FILTER_FORM_FAILED_MESSAGE
+        return filter_error_reply
     handle_error(error)
     return UNEXPECTED_ERROR_MESSAGE
 
@@ -104,7 +109,11 @@ class ScrapeCog(commands.Cog):
             form = await self.__scrape_service.describe_filters(url=url, search=search)
         except Exception as exc:
             await interaction.edit_original_response(
-                content=scrape_error_reply(error=exc, url=url)
+                content=scrape_error_reply(
+                    error=exc,
+                    url=url,
+                    filter_error_reply=FILTERS_NOT_READ_MESSAGE,
+                )
             )
             return
 
@@ -119,7 +128,11 @@ class ScrapeCog(commands.Cog):
                     filters=filters,
                 )
             except Exception as exc:
-                return scrape_error_reply(error=exc, url=url)
+                return scrape_error_reply(
+                    error=exc,
+                    url=url,
+                    filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE,
+                )
             return format_scrape_started(started=started)
 
         if not form.fields:
