@@ -40,7 +40,8 @@ scans              id, target_id (nullable), kind (shallow|deep|manual), status
                    started_at, finished_at
 ```
 
-- `payload` and `filters` are the `ScanTarget` parts, stored as given and handed back to the scraper unchanged.
+- `payload` and `filters` are the `ScanTarget` parts, stored as given and handed back to the scraper unchanged. As built in chunk 2: `payload` is `{"list_url": ...}`, `search` is the search words with whitespace collapsed (empty without search), `filters` is a list of `FilterValue` (`key`, `label`, `minimum`, `maximum`, `value`, `display`). `category_path` is empty for a site-wide search.
+- A stored filter is not checked when the target is loaded. The filtered scan reads the category's form again on every scan and refuses a key or option that is no longer in it, so a target whose filter ss.lv dropped fails every scan with an error line and reads nothing; there is no unfiltered fallback. The owner removes the target and adds it again.
 - `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped. `description` is the detail page's ad text as the seller wrote it.
 - `title` is the list row's text, the description's first ~75 characters. `row_fields` hold the row's data cells only, not that text.
 - Repositories follow `agent_docs/conventions.md`; this chunk adds `BaseRepository`.
@@ -65,13 +66,19 @@ As in chunk 1, all list pages are read first, then each row is handled:
 - Commit after every ad (owner): a crash loses at most the ad being handled.
 - Stats gain: new products, seen products, snapshots written, detail pages fetched.
 - A `scans` row is inserted at start (`running`) and completed at the end. Kind is `deep` in this chunk.
+- Filter failures (chunk 2: `filter was not stored`, `filter did not apply: ...`, `filter was lost or the list shrank`) arrive as an exception from the listing, like any failed list page: the rows of the pages already read are handled, the scan is `partial`. When the first page fails this way no row was read; whether that scan is `partial` or `failed` is left to the builder.
+- A filtered list has the same columns as the plain list of its category, so adding or changing nothing but a filter never changes the row shape.
 
 Scans run one at a time. Chunk 1's guard, which refuses a second `/scrape`, becomes a simple queue shared with `/scrape`: a `/scrape` waits behind a running scan instead of being refused (owner). Chunk 5 replaces it with the pool.
 
+As built in chunk 2 the guard is checked twice, in `ScrapeService.describe_filters` (before the filter message) and in `start_scrape` (on Start). Both checks go, with `ScrapeAlreadyRunningError` and its reply. The filter message is then shown while a scan runs; its one form request passes the same gate as the scan's requests. The started reply's "about N min" counts from the scan's start, so a waiting `/scrape` says it is queued instead. The scenario step in `scenarios/test_scrape.py` that expects the refusal changes with it.
+
 ### `/overwatch add`
 
-- Options `url`, `search`, as `/scrape`. Same filter message, final button "Add".
-- A target equal to an existing, not deleted one (same source, resolved target, search and filters) is refused.
+- Options `url`, `search`, as `/scrape`. Same filter message, final button "Add": `FilterPrompt(form=, pages=, confirm_label=, on_confirm=)` from chunk 2. Three things in it are still `/scrape`'s and need loosening: the heading always ends in `, N page(s)` and there is no `pages` option here; a second press of the confirm button answers `Already started.`; and the form comes from `ScrapeService.describe_filters`, which this command needs too.
+- A search, and a category whose form has no filter fields, get no filter message (chunk 2): the target is added at once, as `/scrape` starts at once. (Call.)
+- A form that cannot be read, or filters the scraper refuses, give chunk 2's short replies and add nothing.
+- A target equal to an existing, not deleted one (same source, resolved target, search and filters) is refused. Filters are equal when the same keys carry the same `minimum`, `maximum` and `value`, in any order; `label` and `display` are not compared. (Call.)
 - On Add: insert the target, reply with a confirmation, queue a deep scan (20 pages). No CSV is posted for this scan; the confirmation says the data will be under `/overwatch list`.
 
 ### `/overwatch list`
@@ -89,7 +96,8 @@ Overwatch targets, page 1/2
 ```
 
 - 5 targets per page, only targets that are not deleted, oldest first.
-- Type and category come from the scraper's mapping for the target's category path (`generic` when unmapped or mixed).
+- Type and category come from the scraper's mapping for the target's category path (`generic` when unmapped or mixed; a site-wide search has an empty path, so always `generic`).
+- URL, search words and filters are written as chunk 2 writes them (`link_without_preview`, `search_and_filter_parts` in `discord_bot/formatting.py`); the mock-up above shows the content only.
 - "Scan N" queues a deep scan of that target now and says so; refused with a short message if one is already queued or running. (Call: added so a target can be rescanned before the schedule exists in chunk 6; it stays afterwards.)
 - "Remove N" asks for confirmation ("Remove" / "Back"), then sets `is_deleted` and `deleted_at`. Products, snapshots, reads and scans stay. A scan in progress finishes.
 - "CSV N" posts a separate message with the file: every product that has a read from any scan of that target, latest snapshot each, built through `to_product`, columns by the chunk 3 rule. No products: a short message instead.
@@ -101,6 +109,7 @@ Overwatch targets, page 1/2
 - The scan service with a mocked scraper: the three row cases, both failure cases, a second identical scan writing only reads, the same product seen through two row shapes.
 - Latest-snapshot query for the CSV, with a product seen by two targets.
 - Cogs: list formatting and paging, remove confirmation, duplicate refusal.
+- Scenario: the harness drives buttons, selects and modals since chunk 2, and the fake ss.lv plays the filter session, so one scenario can add a filtered target, list it, download its CSV and scan it again, checking the tables with SQL.
 
 ## Owner's check
 

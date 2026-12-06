@@ -34,7 +34,9 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (owner) Only ads that are for sale and have a price. Page cap is 20.
 - (owner) Detail pages are fetched only for products not seen before.
 - (owner) A seen product gets a new snapshot when its price or any list-row column changed since the last scan; only then is its detail page fetched again. Edits not visible in the list row go unnoticed.
-- (call) Search targets get no filters. Search result pages have no filter form.
+- (call) Search targets get no filters. Search result pages have no filter form. A search starts at once, with no filter message (chunk 2).
+- (call) Any doubt about a filter fails the scan with an error; a scan never falls back to unfiltered rows. A filtered scan reads the category's form again every time and refuses a filter whose field or option is no longer in it, so this also holds for stored targets (chunks 4 and 6). A category page with no filter form is refused before anything starts. (Chunk 2, as built.)
+- (call) On a filtered list a redirect on a later page is an error (`filter was lost or the list shrank`), not the end of the list as on a plain list: a lost filter session answers the same way. The pages already read are kept and the scan is partial. (Chunk 2, as built.)
 - (owner) Several workers may run at once, but every request goes through one rate gate.
 - (call) A scan reads all its list pages before any detail page, so the list cannot shift under it. A list page that fails ends the listing; the rows already read still get their detail pages and the scan is partial.
 - (call) A worker is one scan of one target. At most 3 run at once.
@@ -53,7 +55,8 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 
 ### Discord
 
-- (owner) Filters are entered one at a time: a message lists the chosen filters with an "Add filter" dropdown; a range field opens a min/max popup, a choice field opens a dropdown.
+- (owner) Filters are entered one at a time: a message lists the chosen filters with an "Add filter" dropdown; a range field opens a min/max popup, a choice field opens a dropdown. (As built in chunk 2: a choice field with more than 25 options takes typed text matched against its options, and a range of choices takes two dropdowns. The message is `FilterPrompt`, reused by every command that takes filters.)
+- (call) An ss.lv URL in a bot message is wrapped in `<...>` so Discord shows no link preview; search words and filters are written `search rtx 3060` and `filters Cena: max 300, Stāv.: lietota` (`discord_bot/formatting.py`, chunk 2). Later chunks' message mock-ups show content, not this wording.
 - (owner) A `/scrape` asked for while scans are running waits in a queue. Until the queue exists (chunk 4) it is refused, as chunk 1 does.
 - (owner) `/workers running` shows only scans that have not finished (running, and waiting in the queue). `/workers history` shows finished scans, 5 per page.
 - (call) Scan results are posted as a normal channel message, not as a reply to the command. A 20-page scan takes about 20 minutes and Discord's reply window is 15.

@@ -32,13 +32,15 @@ The schedule (chunk 6). Application logs in the database (chunk 7).
 - Each worker logs its goal at start (target, kind, page limit), one INFO line per finished list page, and its stats and error UUIDs at finish.
 - The coordinator can be asked whether a target is queued or running, so callers can check without triggering a refusal. A refused request creates no `scans` row.
 - Workers only speed up the work between requests; the gate still spaces every request.
+- Filtered scans need nothing new here: each holds its own cookies in its `SslvClient.session()` and sends them only on its own requests, and the client runs one request at a time (chunk 2). With three workers a filtered listing takes up to three times as long, though; how long ss.lv keeps a filter session is not known. A session lost mid-listing fails that scan as `filter was lost or the list shrank`, pages read so far kept.
 
 ### Live state
 
 - Each worker keeps its stats in memory with a short status text: `queued`, `listing page 3/7`, `fetching details 12/85`, `finishing`. All list pages come before any detail page (chunk 1), so the detail count runs over the rows of every page read.
 - The worker writes its stats and status to its `scans` row after every ad, in the same commit as that ad (owner), and after each list page while listing. At the end it sets the final status and `finished_at`.
-- `/scrape` now also gets a `scans` row: kind `manual`, `target_id` empty. Its product data is still not stored.
-- `scans` gains `label` (what was scanned, in words: URL or search plus filters) so history can show manual scans and scans of removed targets.
+- `/scrape` now also gets a `scans` row: kind `manual`, `target_id` empty. Its product data is still not stored. The row is made when the scan is asked for (Start on the filter message, or at once for a search), not when the filter message is shown.
+- `scans` gains `label` (what was scanned, in words: URL or search plus filters) so history can show manual scans and scans of removed targets. The parts exist since chunk 2: `target.display_url`, `target.search` and one `Label: display` line per filter (`filter_line`).
+- The page total is known only from page 1, and a filtered scan makes three requests before it (form read, session start, POST). The status text for that stretch is left to the builder.
 - `scans.status` gains `queued` and `interrupted`. At startup every row still `queued` or `running` is set to `interrupted`.
 
 ### Errors
@@ -50,6 +52,7 @@ errors  id (uuid), scan_id (nullable), error_type, message, stack_trace, created
 - Every exception caught inside a scan, and every unexpected exception at a command's edge, is saved. The UUID is logged with the error and listed in the worker's finish line.
 - `stack_trace` is the full chain as `handle_error` renders it, with the traceback. `handle_error` only logs today, so split its rendering into a function in `configs` that returns the text, and have `handle_error` use it.
 - Saving goes through an error service in `app`; cogs call it at the command edge. If the save itself fails (database down), the error is logged to the console and nothing is raised.
+- Since chunk 2 the command edge has two more places. `scrape_error_reply` in `cogs/scrape.py` is the one point where `/scrape` logs a `FilterFormError` or an unexpected error, from the command and from the Start button alike. Component and modal callbacks of `FilterPrompt` (and of this chunk's views) have no handler of their own; an exception there reaches only discord.py's default logging, so views get an `on_error` that saves it.
 - The error count in the stats is the number of rows for that scan.
 
 ### `/workers running`
@@ -90,7 +93,7 @@ Same layout, finished scans from the database, newest first, 5 per page, with fi
 1. Start two long scans (`/scrape ... pages:5` twice with different URLs). `/workers running` shows both progressing; "Refresh" updates the numbers.
 2. Start a third and a fourth: the fourth shows `queued`.
 3. `/workers history` shows finished scans, newest first.
-4. Force an error (for example stop the network briefly, or scrape a category with no sell listings). The scan shows an error count; "Errors N" lists it; "View 1" shows the stack trace; "Back" returns to the error list, "Back" again closes it and the workers message is still there.
+4. Force an error (for example stop the network briefly once a scan is running). The scan shows an error count; "Errors N" lists it; "View 1" shows the stack trace; "Back" returns to the error list, "Back" again closes it and the workers message is still there. (Changed 2026-12-06. Was: also "or scrape a category with no sell listings". Since chunk 2 a category URL is read for its filter form before any scan exists, so a bad category is likely refused there: an error with no scan.)
 5. The UUID in Discord matches the one in the log line.
 6. Kill the app during a scan and restart: that scan is `interrupted` in history.
 

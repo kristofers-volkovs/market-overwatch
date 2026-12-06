@@ -46,6 +46,7 @@ CATEGORY_MAPPERS = {
 ```
 
 - Lookup is by longest matching prefix of `category_path`. No match gives `GenericProduct`.
+- The path looked up is the product's own (`ScrapedProduct.category_path`, from its detail URL), never the target's: a site-wide search target has an empty `category_path` and its products come from many categories (chunk 2). A product found by a search maps the same way as one from a category list, since the mapper reads detail-page fields only.
 - A mapping function is pure: it takes a `ScrapedProduct` and returns a typed product. It reads raw fields by `key` (`tdo_127`), never by label.
 - Each typed value is parsed on its own. A value that does not parse leaves that field empty; the other fields are unaffected.
 - Video card `tdo_127` holds brand and model joined by a space: the first word is the brand, the rest is the model. The model is seller free text (`MSI Rtx 5060 ti`), nearly unique per ad.
@@ -79,13 +80,17 @@ The owner asked for CSV column names to match what is stored. Typed values are n
 - Unparseable values: field empty, product still returned.
 - Prefix lookup, including the fallback.
 - CSV for the three cases in the table.
+- Scenarios: `scenarios/test_scrape.py` and `scenarios/test_scrape_filters.py` check CSV columns by raw label (`Marka`, ...) on the video card pages; they change to the typed columns. The site-wide search scenario becomes the mixed or generic case, depending on its saved pages.
 
 ## Owner's check
+
+A category URL shows the filter message first since chunk 2; press Start on it.
 
 1. `/scrape url:<video cards>`: CSV columns are the common ones plus `brand`, `model`, `memory_mb`, `slot`, `condition`; `memory_mb` is a plain number.
 2. `/scrape url:<flats riga centre>`: columns include `rooms`, `area_m2`, `floor`, `price_per_m2`.
 3. `/scrape url:<a category with no mapping, for example dogs>`: CSV still arrives, with raw label columns.
 4. `/scrape search:rtx 3060`: mixed categories, common columns only.
+5. `/scrape url:<video cards> search:3060`: one class, so the typed video card columns.
 
 ## Left to the builder
 
