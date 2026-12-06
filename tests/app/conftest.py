@@ -29,7 +29,7 @@ SITE_WIDE_SEARCH_TARGET = ScanTarget(
     source="sslv",
     category_path="",
     display_url="https://www.ss.lv/lv/",
-    query="rtx 3060",
+    search="rtx 3060",
     payload={},
 )
 
@@ -79,7 +79,7 @@ async def product_from_row(*, row: ListingRow, scraped_at: datetime) -> ScrapedP
 
 
 def target_with_filters(
-    *, target: ScanTarget, filters: list[FilterValue]
+    *, target: ScanTarget, filters: Sequence[FilterValue]
 ) -> ScanTarget:
     if not filters:
         return target

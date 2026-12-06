@@ -10,9 +10,15 @@ from pytest_mock import MockerFixture
 
 from src.products import FilterValue
 from src.scrapers.protocols import ListingPage, ScanTarget
-from src.scrapers.sslv import SslvClient, SslvError, SslvScraper
+from src.scrapers.sslv import SslvError, SslvScraper
 from src.scrapers.sslv.protocols import SslvClientProtocol
-from tests.scrapers.sslv.conftest import MIN_DELAY_SECONDS, FakeClock, read_fixture
+from tests.scrapers.sslv.conftest import (
+    FakeClock,
+    read_fixture,
+    redirect_response,
+    request_cookies,
+    sslv_client_over,
+)
 
 VIDEO = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 VIDEO_PATH = urlsplit(VIDEO).path
@@ -30,25 +36,16 @@ USED_CONDITION = FilterValue(
 PRICE_AT_MOST_1 = FilterValue(
     key="topt[8]", label="Cena", maximum="1", display="Cena: līdz 1"
 )
+VIDEO_LIST_HTML = read_fixture("video_list.html")
+VIDEO_DETAIL_HTML = read_fixture("video_detail.html")
+FILTERED_HTML = read_fixture("video_list_filtered.html")
+FILTERED_EMPTY_HTML = read_fixture("video_list_filtered_empty.html")
 # The saved filtered page is one page; this link gives it two.
 PAGE_TWO_LINK = f'<a class="navi" rel="prev" href="{PAGE_TWO_PATH}">2</a>'
 
 
 def with_second_page(*, html: str) -> str:
     return html.replace("</form>", f"{PAGE_TWO_LINK}</form>", 1)
-
-
-def redirect_to(*, location: str, set_cookie: str | None = None) -> httpx.Response:
-    headers = {"Location": location}
-    if set_cookie is not None:
-        headers["Set-Cookie"] = set_cookie
-    return httpx.Response(302, headers=headers)
-
-
-def request_cookies(*, request: httpx.Request) -> dict[str, str]:
-    header = request.headers.get("cookie", "")
-    pairs = (pair.strip().partition("=") for pair in header.split(";") if pair)
-    return {name: value for name, _, value in pairs}
 
 
 class FakeFilterSite:
@@ -70,18 +67,18 @@ class FakeFilterSite:
         self.requests: list[httpx.Request] = []
         self.posted_forms: list[dict[str, str]] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
         has_session = request_cookies(request=request).get("PHPSESSID") == SESSION_ID
         if path == VIDEO_PATH:
-            return httpx.Response(200, html=read_fixture("video_list.html"))
+            return httpx.Response(200, html=VIDEO_LIST_HTML)
         if path.startswith("/msg/"):
-            return httpx.Response(200, html=read_fixture("video_detail.html"))
+            return httpx.Response(200, html=VIDEO_DETAIL_HTML)
         if path == FILTER_PATH and request.method == "POST":
             return self.__store(request=request, has_session=has_session)
         if path == FILTER_PATH and not has_session:
-            return redirect_to(
+            return redirect_response(
                 location=VIDEO_PATH,
                 set_cookie=f"PHPSESSID={SESSION_ID}; path=/; HttpOnly",
             )
@@ -91,7 +88,7 @@ class FakeFilterSite:
             if path == PAGE_TWO_PATH and self.__page_two_html is not None:
                 return httpx.Response(200, html=self.__page_two_html)
         if path in (FILTER_PATH, PAGE_TWO_PATH):
-            return redirect_to(location=VIDEO_PATH)
+            return redirect_response(location=VIDEO_PATH)
         return httpx.Response(404)
 
     def __store(self, *, request: httpx.Request, has_session: bool) -> httpx.Response:
@@ -99,7 +96,7 @@ class FakeFilterSite:
         self.posted_forms.append(form)
         if has_session and self.__store_posts:
             self.__stored_form = form
-        return redirect_to(
+        return redirect_response(
             location=self.__post_location, set_cookie=f"sid={FILTER_SID}; path=/"
         )
 
@@ -107,21 +104,12 @@ class FakeFilterSite:
 @asynccontextmanager
 async def scraper_on(*, site: FakeFilterSite) -> AsyncIterator[SslvScraper]:
     """The real SslvScraper on the real SslvClient over the fake site; nothing sleeps."""
-    fake_clock = FakeClock()
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(site.handle), follow_redirects=False
-    ) as http_client:
-        client = SslvClient(
-            client=http_client,
-            min_delay_seconds=MIN_DELAY_SECONDS,
-            sleep=fake_clock.sleep,
-            clock=fake_clock.monotonic,
-        )
+    async with sslv_client_over(respond=site.respond, clock=FakeClock()) as client:
         yield SslvScraper(client=client)
 
 
 def video_target(*, scraper: SslvScraper, filters: list[FilterValue]) -> ScanTarget:
-    target = scraper.resolve_target(url=VIDEO, query=None)
+    target = scraper.resolve_target(url=VIDEO, search=None)
     return scraper.with_filters(target=target, filters=filters)
 
 
@@ -147,7 +135,7 @@ def offline_scraper(mocker: MockerFixture) -> SslvScraper:
 
 class TestFilteredListing:
     async def test_happy_path_requests_and_rows(self) -> None:
-        site = FakeFilterSite(filtered_html=read_fixture("video_list_filtered.html"))
+        site = FakeFilterSite(filtered_html=FILTERED_HTML)
 
         async with scraper_on(site=site) as scraper:
             pages = await collect_pages(
@@ -169,9 +157,7 @@ class TestFilteredListing:
         assert len(site.posted_forms[-1]) == 8
 
     async def test_post_that_stores_nothing_fails_the_scan(self) -> None:
-        site = FakeFilterSite(
-            filtered_html=read_fixture("video_list_filtered.html"), store_posts=False
-        )
+        site = FakeFilterSite(filtered_html=FILTERED_HTML, store_posts=False)
         pages: list[ListingPage] = []
 
         async with scraper_on(site=site) as scraper:
@@ -187,7 +173,7 @@ class TestFilteredListing:
 
     async def test_location_outside_the_filter_path_fails_the_scan(self) -> None:
         site = FakeFilterSite(
-            filtered_html=read_fixture("video_list_filtered.html"),
+            filtered_html=FILTERED_HTML,
             post_location=VIDEO_PATH,
         )
 
@@ -198,7 +184,7 @@ class TestFilteredListing:
         assert [method for method, _ in requested(site=site)] == ["GET", "GET", "POST"]
 
     async def test_echo_mismatch_fails_the_scan(self) -> None:
-        site = FakeFilterSite(filtered_html=read_fixture("video_list.html"))
+        site = FakeFilterSite(filtered_html=VIDEO_LIST_HTML)
         pages: list[ListingPage] = []
 
         async with scraper_on(site=site) as scraper:
@@ -213,10 +199,8 @@ class TestFilteredListing:
 
     async def test_echo_is_checked_on_later_pages(self) -> None:
         site = FakeFilterSite(
-            filtered_html=with_second_page(
-                html=read_fixture("video_list_filtered.html")
-            ),
-            page_two_html=read_fixture("video_list.html"),
+            filtered_html=with_second_page(html=FILTERED_HTML),
+            page_two_html=VIDEO_LIST_HTML,
         )
         pages: list[ListingPage] = []
 
@@ -233,7 +217,7 @@ class TestFilteredListing:
     async def test_later_pages_use_the_filter_path_and_the_same_session(
         self,
     ) -> None:
-        filtered_html = with_second_page(html=read_fixture("video_list_filtered.html"))
+        filtered_html = with_second_page(html=FILTERED_HTML)
         site = FakeFilterSite(filtered_html=filtered_html, page_two_html=filtered_html)
 
         async with scraper_on(site=site) as scraper:
@@ -258,11 +242,7 @@ class TestFilteredListing:
     async def test_redirect_on_a_later_page_fails_the_scan_after_page_one(
         self,
     ) -> None:
-        site = FakeFilterSite(
-            filtered_html=with_second_page(
-                html=read_fixture("video_list_filtered.html")
-            )
-        )
+        site = FakeFilterSite(filtered_html=with_second_page(html=FILTERED_HTML))
         pages: list[ListingPage] = []
 
         async with scraper_on(site=site) as scraper:
@@ -283,9 +263,7 @@ class TestFilteredListing:
         assert cause.redirected is True
 
     async def test_filter_matching_nothing_is_an_empty_list(self) -> None:
-        site = FakeFilterSite(
-            filtered_html=read_fixture("video_list_filtered_empty.html")
-        )
+        site = FakeFilterSite(filtered_html=FILTERED_EMPTY_HTML)
 
         async with scraper_on(site=site) as scraper:
             pages = await collect_pages(scraper=scraper, filters=[PRICE_AT_MOST_1])
@@ -293,7 +271,7 @@ class TestFilteredListing:
         assert [(page.page_number, page.rows) for page in pages] == [(1, ())]
 
     async def test_cookies_are_gone_after_the_listing(self) -> None:
-        site = FakeFilterSite(filtered_html=read_fixture("video_list_filtered.html"))
+        site = FakeFilterSite(filtered_html=FILTERED_HTML)
 
         async with scraper_on(site=site) as scraper:
             pages = await collect_pages(
@@ -306,7 +284,7 @@ class TestFilteredListing:
         assert "cookie" not in detail_request.headers
 
     async def test_closing_the_generator_early_closes_the_session(self) -> None:
-        filtered_html = with_second_page(html=read_fixture("video_list_filtered.html"))
+        filtered_html = with_second_page(html=FILTERED_HTML)
         site = FakeFilterSite(filtered_html=filtered_html, page_two_html=filtered_html)
 
         async with scraper_on(site=site) as scraper:
@@ -323,7 +301,7 @@ class TestFilteredListing:
         assert "cookie" not in site.requests[-1].headers
 
     async def test_unknown_filter_key_fails_before_the_filter_steps(self) -> None:
-        site = FakeFilterSite(filtered_html=read_fixture("video_list_filtered.html"))
+        site = FakeFilterSite(filtered_html=FILTERED_HTML)
         unknown = FilterValue(key="opt[999]", label="Nav", value="1", display="Nav: 1")
 
         async with scraper_on(site=site) as scraper:
@@ -335,7 +313,7 @@ class TestFilteredListing:
     async def test_target_without_filters_is_listed_without_the_filter_steps(
         self,
     ) -> None:
-        site = FakeFilterSite(filtered_html=read_fixture("video_list_filtered.html"))
+        site = FakeFilterSite(filtered_html=FILTERED_HTML)
 
         async with scraper_on(site=site) as scraper:
             pages = await collect_pages(scraper=scraper, filters=[], max_pages=1)
@@ -346,7 +324,7 @@ class TestFilteredListing:
 
 class TestWithFilters:
     def test_with_filters_sets_them(self, offline_scraper: SslvScraper) -> None:
-        target = offline_scraper.resolve_target(url=VIDEO, query=None)
+        target = offline_scraper.resolve_target(url=VIDEO, search=None)
 
         filtered = offline_scraper.with_filters(
             target=target, filters=[PRICE_AT_MOST_300, USED_CONDITION]
@@ -358,14 +336,14 @@ class TestWithFilters:
     def test_with_no_filters_returns_the_target_unchanged(
         self, offline_scraper: SslvScraper
     ) -> None:
-        target = offline_scraper.resolve_target(url=VIDEO, query=None)
+        target = offline_scraper.resolve_target(url=VIDEO, search=None)
 
         assert offline_scraper.with_filters(target=target, filters=[]) == target
 
     def test_with_filters_refuses_a_search_target(
         self, offline_scraper: SslvScraper
     ) -> None:
-        target = offline_scraper.resolve_target(url=VIDEO, query="rtx 3060")
+        target = offline_scraper.resolve_target(url=VIDEO, search="rtx 3060")
 
         with pytest.raises(SslvError, match="a search cannot be filtered"):
             offline_scraper.with_filters(target=target, filters=[PRICE_AT_MOST_300])

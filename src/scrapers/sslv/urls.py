@@ -5,13 +5,12 @@ from urllib.parse import urlencode, urlsplit
 
 from src.scrapers.protocols import ScanTarget
 from src.scrapers.sslv.exceptions import SslvError
-from src.scrapers.sslv.list_parser import SSLV_ORIGIN, SSLV_SOURCE
+from src.scrapers.sslv.list_parser import SSLV_SOURCE
+from src.scrapers.sslv.origin import SSLV_HOST, SSLV_ORIGIN, SSLV_SCHEME
 
-SSLV_HOST = "www.ss.lv"
 LIST_PATH_PREFIX = "/lv/"
 DETAIL_PATH_PREFIX = "/msg/lv/"
 LIST_URL_KEY = "list_url"
-QUERY_KEY = "query"
 QUERY_PARAMETER = "q"
 SEARCH_SEGMENT = "search-result"
 PAGE_FILE = re.compile(r"page\d+\.html")
@@ -86,8 +85,8 @@ def strip_list_modifiers(*, segments: list[str]) -> list[str]:
 def resolve_category_path(*, url: str) -> str:
     """The category a list URL shows, its trailing list modifiers dropped."""
     parts = urlsplit(url.strip())
-    if parts.scheme != "https" or parts.netloc != SSLV_HOST:
-        raise SslvError("not an https://www.ss.lv URL", url=url, retryable=False)
+    if parts.scheme != SSLV_SCHEME or parts.netloc != SSLV_HOST:
+        raise SslvError(f"not an {SSLV_ORIGIN} URL", url=url, retryable=False)
     if parts.query:
         raise SslvError("query strings are not supported", url=url, retryable=False)
     if not parts.path.startswith(LIST_PATH_PREFIX):
@@ -109,40 +108,37 @@ def resolve_category_path(*, url: str) -> str:
     return "/".join(segments)
 
 
-def resolve_target(*, url: str | None, query: str | None) -> ScanTarget:
+def resolve_target(*, url: str | None, search: str | None) -> ScanTarget:
     """A category's sell/ list, or a sell/ search inside it or site-wide (sslv_site.md "Search")."""
-    search_words = " ".join((query or "").split())
+    search = " ".join((search or "").split())
     category_path = (
         resolve_category_path(url=url) if url is not None and url.strip() else ""
     )
-    if not category_path and not search_words:
+    if not category_path and not search:
         raise SslvError("give a url, search words or both", url="", retryable=False)
     category_url = f"{SSLV_ORIGIN}{LIST_PATH_PREFIX}" + (
         f"{category_path}/" if category_path else ""
     )
-    if not search_words:
-        list_url = f"{category_url}sell/"
-        return ScanTarget(
-            source=SSLV_SOURCE,
-            category_path=category_path,
-            display_url=list_url,
-            payload={LIST_URL_KEY: list_url},
-        )
-    payload = {
-        LIST_URL_KEY: f"{category_url}{SEARCH_SEGMENT}/sell/",
-        QUERY_KEY: search_words,
-    }
+    list_url = (
+        f"{category_url}{SEARCH_SEGMENT}/sell/" if search else f"{category_url}sell/"
+    )
     return ScanTarget(
         source=SSLV_SOURCE,
         category_path=category_path,
-        display_url=page_url_from_payload(payload=payload, page_number=1),
-        query=search_words,
-        payload=payload,
+        display_url=page_url_from_list_url(
+            list_url=list_url, search=search, page_number=1
+        ),
+        search=search,
+        payload={LIST_URL_KEY: list_url},
     )
 
 
 def list_page_url(*, target: ScanTarget, page_number: int) -> str:
-    return page_url_from_payload(payload=target.payload, page_number=page_number)
+    return page_url_from_list_url(
+        list_url=target.payload[LIST_URL_KEY],
+        search=target.search,
+        page_number=page_number,
+    )
 
 
 def filter_page_url(*, target: ScanTarget, page_number: int) -> str:
@@ -151,13 +147,11 @@ def filter_page_url(*, target: ScanTarget, page_number: int) -> str:
     return filter_url if page_number == 1 else f"{filter_url}page{page_number}.html"
 
 
-def page_url_from_payload(*, payload: dict[str, str], page_number: int) -> str:
-    list_url = payload[LIST_URL_KEY]
+def page_url_from_list_url(*, list_url: str, search: str, page_number: int) -> str:
     page_url = list_url if page_number == 1 else f"{list_url}page{page_number}.html"
-    search_words = payload.get(QUERY_KEY)
     # The page file goes before the query string (sslv_site.md "Search").
-    if search_words:
-        return f"{page_url}?{urlencode({QUERY_PARAMETER: search_words})}"
+    if search:
+        return f"{page_url}?{urlencode({QUERY_PARAMETER: search})}"
     return page_url
 
 

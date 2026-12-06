@@ -7,18 +7,14 @@ from discord.ext import commands
 from src.app import (
     MAX_PAGES,
     FilterFormError,
-    InvalidScrapeUrlError,
+    InvalidScrapeTargetError,
     ScrapeAlreadyRunningError,
     ScrapeService,
     ScrapeStarted,
 )
 from src.configs import handle_error
 from src.discord_bot.filter_view import FilterPrompt
-from src.discord_bot.formatting import (
-    MAX_TARGET_URL_LENGTH,
-    link_without_preview,
-    shorten,
-)
+from src.discord_bot.formatting import link_without_preview, search_and_filter_parts
 from src.products import FilterValue
 
 ALREADY_RUNNING_MESSAGE = (
@@ -33,16 +29,12 @@ START_LABEL = "Start"
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
     minutes = max(1, round(started.estimated_seconds / 60))
-    parts = [link_without_preview(url=started.target_url)]
-    if started.search:
-        parts.append(
-            "search " + shorten(text=started.search, limit=MAX_TARGET_URL_LENGTH)
-        )
-    if started.filters:
-        parts.append(
-            "filters "
-            + shorten(text=", ".join(started.filters), limit=MAX_TARGET_URL_LENGTH)
-        )
+    parts = [
+        link_without_preview(url=started.target_url),
+        *search_and_filter_parts(
+            search=started.search, filter_lines=started.filter_lines
+        ),
+    ]
     return (
         f"Scrape started: {', '.join(parts)}, {started.pages} page(s),"
         f" about {minutes} min. The CSV will be posted in this channel."
@@ -50,14 +42,15 @@ def format_scrape_started(*, started: ScrapeStarted) -> str:
 
 
 def scrape_error_reply(*, error: Exception, url: str | None) -> str:
-    """The owner's reply for an error from the scrape service; unknown ones are logged."""
-    if isinstance(error, InvalidScrapeUrlError):
+    """The owner's reply for an error from the scrape service; a failed form and unknown errors are logged."""
+    if isinstance(error, InvalidScrapeTargetError):
         # With no URL given the reason is about the options, not a URL.
         subject = "that URL" if url is not None else "that"
         return f"Cannot scrape {subject}: {error.msg}"
     if isinstance(error, ScrapeAlreadyRunningError):
         return ALREADY_RUNNING_MESSAGE
     if isinstance(error, FilterFormError):
+        handle_error(error)
         return FILTER_FORM_FAILED_MESSAGE
     handle_error(error)
     return UNEXPECTED_ERROR_MESSAGE
@@ -114,25 +107,34 @@ class ScrapeCog(commands.Cog):
                 content=scrape_error_reply(error=exc, url=url)
             )
             return
+
+        async def start_reply(*, filters: tuple[FilterValue, ...]) -> str:
+            """Start the scrape; the started text, or the reply for why it did not start."""
+            try:
+                started = await self.__scrape_service.start_scrape(
+                    url=url,
+                    search=search,
+                    pages=pages,
+                    channel_id=channel_id,
+                    filters=filters,
+                )
+            except Exception as exc:
+                return scrape_error_reply(error=exc, url=url)
+            return format_scrape_started(started=started)
+
         if not form.fields:
-            reply = await self.__start(
-                url=url, search=search, pages=pages, channel_id=channel_id, filters=()
+            await interaction.edit_original_response(
+                content=await start_reply(filters=())
             )
-            await interaction.edit_original_response(content=reply)
             return
 
         async def start_with_filters(
-            confirm_interaction: discord.Interaction[discord.Client],
+            *,
+            interaction: discord.Interaction[discord.Client],
             filters: tuple[FilterValue, ...],
         ) -> None:
-            reply = await self.__start(
-                url=url,
-                search=search,
-                pages=pages,
-                channel_id=channel_id,
-                filters=filters,
-            )
-            await confirm_interaction.response.edit_message(
+            reply = await start_reply(filters=filters)
+            await interaction.response.edit_message(
                 content=reply, view=None, suppress_embeds=True
             )
 
@@ -143,25 +145,3 @@ class ScrapeCog(commands.Cog):
             on_confirm=start_with_filters,
         )
         await interaction.edit_original_response(content=prompt.render(), view=prompt)
-
-    async def __start(
-        self,
-        *,
-        url: str | None,
-        search: str | None,
-        pages: int,
-        channel_id: int,
-        filters: tuple[FilterValue, ...],
-    ) -> str:
-        """Start the scrape; the started text, or the reply for why it did not start."""
-        try:
-            started = await self.__scrape_service.start_scrape(
-                url=url,
-                search=search,
-                pages=pages,
-                channel_id=channel_id,
-                filters=filters,
-            )
-        except Exception as exc:
-            return scrape_error_reply(error=exc, url=url)
-        return format_scrape_started(started=started)

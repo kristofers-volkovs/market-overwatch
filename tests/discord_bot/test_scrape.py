@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Awaitable, Callable
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
@@ -10,7 +11,7 @@ from src.app import (
     MAX_PAGES,
     FilterForm,
     FilterFormError,
-    InvalidScrapeUrlError,
+    InvalidScrapeTargetError,
     ScrapeAlreadyRunningError,
     ScrapeService,
     ScrapeStarted,
@@ -302,7 +303,7 @@ class TestStartWithoutPrompt:
             pages=20,
             estimated_seconds=1240.0,
             search=long_search,
-            filters=tuple("F" * 100 for _ in range(25)),
+            filter_lines=tuple("F" * 100 for _ in range(25)),
         )
 
         await invoke_scrape(cog=cog, interaction=interaction, url=long_url)
@@ -409,10 +410,10 @@ class TestFilterPrompt:
         edit_interaction = mocker.MagicMock(spec=discord.Interaction)
         edit_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
         await prompt.range_submitted(
-            interaction=edit_interaction, key="price", minimum="", maximum="300"
+            interaction=edit_interaction, field=PRICE, minimum="", maximum="300"
         )
         await prompt.choice_picked(
-            interaction=edit_interaction, key="condition", value="used"
+            interaction=edit_interaction, field=CONDITION, choice_value="used"
         )
 
         await prompt.confirm(interaction=component_interaction)
@@ -437,7 +438,7 @@ class TestFilterPrompt:
             target_url=URL,
             pages=1,
             estimated_seconds=62.0,
-            filters=("Cena: max 300", "Stāv.: lietota"),
+            filter_lines=("Cena: max 300", "Stāv.: lietota"),
         )
         await invoke_scrape(cog=cog, interaction=interaction, pages=1)
 
@@ -517,7 +518,7 @@ class TestRefusals:
     async def test_invalid_url_reply(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        scrape_service_mock.describe_filters.side_effect = InvalidScrapeUrlError(
+        scrape_service_mock.describe_filters.side_effect = InvalidScrapeTargetError(
             "detail pages are not supported"
         )
 
@@ -532,7 +533,7 @@ class TestRefusals:
     async def test_neither_url_nor_search_is_refused(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        scrape_service_mock.describe_filters.side_effect = InvalidScrapeUrlError(
+        scrape_service_mock.describe_filters.side_effect = InvalidScrapeTargetError(
             "give a url, search words or both"
         )
 
@@ -556,6 +557,24 @@ class TestRefusals:
             "Could not read the filters for that category. See the log."
         )
         scrape_service_mock.start_scrape.assert_not_awaited()
+
+    async def test_failed_form_is_logged(
+        self,
+        cog: ScrapeCog,
+        scrape_service_mock: AsyncMock,
+        interaction: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        scrape_service_mock.describe_filters.side_effect = FilterFormError(
+            "could not read the filter form"
+        )
+
+        with caplog.at_level(logging.ERROR):
+            await invoke_scrape(cog=cog, interaction=interaction)
+
+        assert "FilterFormError: could not read the filter form" in [
+            record.getMessage() for record in caplog.records
+        ]
 
     async def test_already_running_reply(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock

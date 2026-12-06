@@ -30,14 +30,14 @@ They live in `products`, not `scrapers`, because the Discord view must read them
 
 - `FilterField`: `key` (opaque to the app), `label`, `kind` (`range_text`, `range_choice`, `choice`, `text`), `choices` (value and label pairs, empty for text kinds).
 - `FilterValue`: `key`, `label`, and whichever of `minimum`, `maximum`, `value` apply, plus `display` (the text shown to the owner, for example `max 300` or `Asus`).
-- `ScanTarget` gains `query` (search words or empty) and `filters` (list of `FilterValue`).
+- `ScanTarget` gains `search` (search words or empty) and `filters` (list of `FilterValue`).
 
 ### Protocol changes
 
 ```python
-def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget: ...
+def resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget: ...
 async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]: ...
-def with_filters(self, *, target: ScanTarget, filters: list[FilterValue]) -> ScanTarget: ...
+def with_filters(self, *, target: ScanTarget, filters: Sequence[FilterValue]) -> ScanTarget: ...
 ```
 
 `describe_filters` returns an empty list when the target cannot be filtered.
@@ -53,7 +53,7 @@ def with_filters(self, *, target: ScanTarget, filters: list[FilterValue]) -> Sca
 - Search results are not filtered by ss.lv, so no filter message is shown for them.
 - Site-wide search mixes categories. Each product's `category_path` already comes from its detail URL (`/msg/lv/{category path}/{slug}.html`), as in chunk 1.
 - A search page past the last one is an empty 200, not a redirect; treat it as the end of the results. Searches stop at 50 pages on ss.lv's side, above the 20-page cap.
-- Search matches whole tokens and ignores quotes (see "Search" in `sslv_site.md`); the query is passed through as typed.
+- Search matches whole tokens and ignores quotes (see "Search" in `sslv_site.md`); the search words are passed through as typed.
 - `resolve_target` today refuses query strings and `search`/`search-result` segments in a pasted URL; that stays, search comes only through the `search` option.
 
 ### Reading the form
@@ -133,7 +133,7 @@ Where the build departed from this doc. Detail: `agent_docs/`.
 - `describe_filters` returns `[]` for a search target and for a category form with no filter fields; either starts at once, without a filter message. A category page without `#filter_frm` raises, so `/scrape` replies `Could not read the filters for that category. See the log.` and starts nothing; there is no unfiltered fallback.
 - The echo is checked on every filtered page, not only the first. A POST whose `Location` is not `.../filter/`, or a redirect on the filtered GET, fails the scan as `filter was not stored`. A redirect on a later filtered page (`.../filter/pageN.html`) fails the scan as `filter was lost or the list shrank`: a lost filter session answers the same way, so it is not taken as the end of the list. Pages already read are kept and the scan is reported partial.
 - The POST carries every `topt[...]` / `opt[...]` name of the form, empty for unused ones, without `sid` (ss.lv stores it, verified 2026-12-05).
-- The session is `SslvClient.session()`, an async context manager yielding `fetch` and `expect_redirect`. Its cookies sit in the session object and go out as a `Cookie` header on its own requests; the block spans the listing generator, so the cookies end with the listing.
+- The session is `SslvClient.session()`, an async context manager yielding `fetch` and `redirect_location`. Its cookies sit in the session object and go out as a `Cookie` header on its own requests; the block spans the listing generator, so the cookies end with the listing.
 - `with_filters` on a search raises; `ScrapeService` reports it as `FilterFormError`.
 - The filter message's first line is `Filters for <{list URL}>, N page(s)`, then `No filters yet.` or one `  {label}: {display}` line per filter (`Cena: max 300`). The view takes the confirm button's label and an `on_confirm` callback, for reuse in chunk 4.
 - `range_text` takes whole numbers only and refuses a minimum above the maximum; `range_choice` refuses a minimum whose option comes after the maximum's; refusals are an ephemeral reply starting with the field label (`Cena: whole numbers only`), the message unchanged.

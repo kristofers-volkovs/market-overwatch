@@ -1,14 +1,13 @@
 """ss.lv implementation of ScraperProtocol: list pages and detail pages via the client."""
 
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from datetime import datetime
 from typing import Protocol
 from urllib.parse import urlsplit
 
-from src.products import FilterField, FilterValue
-from src.products.models import ListingRow, ScrapedProduct
+from src.products import FilterField, FilterValue, ListingRow, ScrapedProduct
 from src.scrapers.protocols import ListingPage, ScanTarget
 from src.scrapers.sslv.detail_parser import parse_detail_page
 from src.scrapers.sslv.exceptions import SslvError
@@ -37,17 +36,12 @@ class FetchPage(Protocol):
     async def __call__(self, *, url: str) -> str: ...
 
 
-def require_filterable(*, target: ScanTarget) -> None:
-    if target.query:
-        raise SslvError(
-            "a search cannot be filtered", url=target.display_url, retryable=False
-        )
-
-
-def require_filter_echo(*, html: str, page_url: str, sent: dict[str, str]) -> None:
-    """Raise SslvError unless the page's form echoes every sent filter value."""
-    echoed = parse_filter_form(html=html, page_url=page_url).echoed
-    mismatches = filter_echo_mismatches(sent=sent, echoed=echoed)
+def require_filter_echo(
+    *, html: str, page_url: str, posted_filter: dict[str, str]
+) -> None:
+    """Raise SslvError unless the page's form echoes every posted filter value."""
+    echoed = parse_filter_form(html=html, page_url=page_url).echoed_values
+    mismatches = filter_echo_mismatches(posted=posted_filter, echoed=echoed)
     if mismatches:
         raise SslvError(
             f"filter did not apply: {', '.join(mismatches)}",
@@ -74,23 +68,26 @@ class SslvScraper:
     def __init__(self, *, client: SslvClientProtocol) -> None:
         self.__client = client
 
-    def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget:
-        return resolve_target(url=url, query=query)
+    def resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget:
+        return resolve_target(url=url, search=search)
 
     async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]:
         """Read the category page's filter form; search results are not filtered by ss.lv."""
-        if target.query:
+        if target.search:
             return []
         page_url = list_page_url(target=target, page_number=1)
         html = await self.__client.fetch(url=page_url)
         return list(parse_filter_form(html=html, page_url=page_url).fields)
 
     def with_filters(
-        self, *, target: ScanTarget, filters: list[FilterValue]
+        self, *, target: ScanTarget, filters: Sequence[FilterValue]
     ) -> ScanTarget:
         if not filters:
             return target
-        require_filterable(target=target)
+        if target.search:
+            raise SslvError(
+                "a search cannot be filtered", url=target.display_url, retryable=False
+            )
         return target.model_copy(update={"filters": tuple(filters)})
 
     def list_pages(
@@ -117,7 +114,7 @@ class SslvScraper:
             max_pages=max_pages,
             first_html=first_html,
             fetch=self.__client.fetch,
-            sent=None,
+            posted_filter=None,
         )
         async with aclosing(pages):
             async for page in pages:
@@ -127,16 +124,19 @@ class SslvScraper:
         self, *, target: ScanTarget, max_pages: int
     ) -> AsyncGenerator[ListingPage]:
         """The filter steps of sslv_site.md "Category Filters"; any doubt fails the scan."""
-        require_filterable(target=target)
         list_url = list_page_url(target=target, page_number=1)
         list_html = await self.__client.fetch(url=list_url)
         form = parse_filter_form(html=list_html, page_url=list_url)
-        sent = filter_post_data(form=form, filters=target.filters, page_url=list_url)
+        posted_filter = filter_post_data(
+            form=form, filters=target.filters, page_url=list_url
+        )
         filter_url = filter_page_url(target=target, page_number=1)
         # The session block spans the generator, so closing it drops the cookies.
         async with self.__client.session() as session:
-            await session.expect_redirect(url=filter_url)
-            location = await session.expect_redirect(url=filter_url, form=sent)
+            await session.redirect_location(url=filter_url)
+            location = await session.redirect_location(
+                url=filter_url, form=posted_filter
+            )
             if urlsplit(location).path != urlsplit(filter_url).path:
                 raise SslvError(
                     "filter was not stored", url=filter_url, retryable=False
@@ -154,7 +154,7 @@ class SslvScraper:
                 max_pages=max_pages,
                 first_html=first_html,
                 fetch=session.fetch,
-                sent=sent,
+                posted_filter=posted_filter,
             )
             async with aclosing(pages):
                 async for page in pages:
@@ -167,14 +167,14 @@ class SslvScraper:
         max_pages: int,
         first_html: str,
         fetch: FetchPage,
-        sent: dict[str, str] | None,
+        posted_filter: dict[str, str] | None,
     ) -> AsyncGenerator[ListingPage]:
-        """Pages from page 1's HTML on; `sent` is the filter POST each page must echo."""
+        """Pages from page 1's HTML on; each filtered page must echo `posted_filter`."""
         total_pages = parse_total_pages(html=first_html)
         for page_number in range(1, min(max_pages, total_pages) + 1):
             page_url = (
                 list_page_url(target=target, page_number=page_number)
-                if sent is None
+                if posted_filter is None
                 else filter_page_url(target=target, page_number=page_number)
             )
             if page_number == 1:
@@ -185,7 +185,7 @@ class SslvScraper:
                 except SslvError as exc:
                     if not exc.redirected:
                         raise
-                    if sent is not None:
+                    if posted_filter is not None:
                         # A lost filter session answers the same way (sslv_site.md "Category Filters").
                         raise SslvError(
                             "filter was lost or the list shrank",
@@ -200,8 +200,10 @@ class SslvScraper:
                         total_pages=total_pages,
                     )
                     return
-            if sent is not None:
-                require_filter_echo(html=html, page_url=page_url, sent=sent)
+            if posted_filter is not None:
+                require_filter_echo(
+                    html=html, page_url=page_url, posted_filter=posted_filter
+                )
             page = self.__listing_page(
                 html=html,
                 page_url=page_url,
@@ -210,7 +212,7 @@ class SslvScraper:
             )
             if (
                 page_number > 1
-                and target.query
+                and target.search
                 and not page.rows
                 and not page.skipped_rows
             ):

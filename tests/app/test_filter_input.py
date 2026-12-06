@@ -1,7 +1,6 @@
 import pytest
 
 from src.app import (
-    MAX_SUGGESTIONS,
     FilterInputError,
     build_choice_value,
     build_range_value,
@@ -9,6 +8,7 @@ from src.app import (
     filter_line,
     match_choice,
 )
+from src.app.filter_input import MAX_SUGGESTIONS
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
 from tests.scrapers.sslv.conftest import read_fixture
@@ -48,9 +48,11 @@ def street(flats_fields: dict[str, FilterField]) -> FilterField:
     return field
 
 
-def choice_labelled(*, field: FilterField, label: str) -> FilterChoice:
+def choice_filter_labelled(*, field: FilterField, label: str) -> FilterValue:
     [choice] = [choice for choice in field.choices if choice.label == label]
-    return choice
+    return FilterValue(
+        key=field.key, label=field.label, value=choice.value, display=choice.label
+    )
 
 
 class TestBuildRangeValue:
@@ -79,7 +81,7 @@ class TestBuildRangeValue:
             maximum=expected_maximum,
             display=display,
         )
-        assert filter_line(value=value) == f"Cena: {display}"
+        assert filter_line(filter_value=value) == f"Cena: {display}"
 
     @pytest.mark.parametrize(
         ("minimum", "maximum", "message"),
@@ -138,23 +140,23 @@ class TestBuildTextValue:
         assert value == FilterValue(
             key="model", label="Modelis", value="RTX 3060", display="RTX 3060"
         )
-        assert filter_line(value=value) == "Modelis: RTX 3060"
+        assert filter_line(filter_value=value) == "Modelis: RTX 3060"
         with pytest.raises(FilterInputError):
             build_text_value(field=MODEL, text="   ")
 
 
 class TestBuildChoiceValue:
     def test_choice_value_takes_the_option_label_as_display(self) -> None:
-        value = build_choice_value(field=CONDITION, value="6752")
+        value = build_choice_value(field=CONDITION, choice_value="6752")
 
         assert value == FilterValue(
             key="condition", label="Stāv.", value="6752", display="lietota"
         )
-        assert filter_line(value=value) == "Stāv.: lietota"
+        assert filter_line(filter_value=value) == "Stāv.: lietota"
 
     def test_value_not_offered_is_refused(self) -> None:
         with pytest.raises(FilterInputError) as raised:
-            build_choice_value(field=CONDITION, value="9999")
+            build_choice_value(field=CONDITION, choice_value="9999")
 
         assert "not one of the options" in raised.value.msg
 
@@ -163,40 +165,51 @@ class TestMatchChoice:
     def test_match_ignores_case_and_diacritics(self, street: FilterField) -> None:
         match = match_choice(field=street, text="BRIVIBAS")
 
-        assert match.choice == choice_labelled(field=street, label="Brīvības")
+        assert match.filter_value == choice_filter_labelled(
+            field=street, label="Brīvības"
+        )
         assert match.suggestions == ()
 
     def test_single_partial_match_is_the_choice(self, street: FilterField) -> None:
         match = match_choice(field=street, text="  brivib ")
 
-        assert match.choice == choice_labelled(field=street, label="Brīvības")
+        assert match.filter_value == choice_filter_labelled(
+            field=street, label="Brīvības"
+        )
 
     def test_several_matches_are_suggested(self, street: FilterField) -> None:
         match = match_choice(field=street, text="br")
 
-        assert match.choice is None
+        assert match.filter_value is None
         assert set(match.suggestions) == {"Brīvības", "Bruņinieku", "Pulkv. Brieža"}
-        assert match.near_misses is False
+        assert match.suggestions_are_near_misses is False
 
     def test_no_match_gives_no_choice(self, street: FilterField) -> None:
         match = match_choice(field=street, text="zzzz")
 
-        assert match.choice is None
+        assert match.filter_value is None
         assert match.suggestions == ()
 
     def test_misspelling_gives_close_suggestions(self, street: FilterField) -> None:
         match = match_choice(field=street, text="brivbas")
 
-        assert match.choice is None
+        assert match.filter_value is None
         assert "Brīvības" in match.suggestions
-        assert match.near_misses is True
+        assert match.suggestions_are_near_misses is True
 
     def test_suggestions_are_capped_at_ten(self, street: FilterField) -> None:
         match = match_choice(field=street, text="a")
 
         assert MAX_SUGGESTIONS == 10
-        assert match.choice is None
+        assert match.filter_value is None
         assert len(match.suggestions) == 10
+
+    @pytest.mark.parametrize("text", ["", "   "])
+    def test_blank_text_is_refused(self, street: FilterField, text: str) -> None:
+        with pytest.raises(FilterInputError) as raised:
+            match_choice(field=street, text=text)
+
+        assert raised.value.msg == "Iela: give some text"
 
     def test_exact_label_wins_over_longer_labels(self) -> None:
         field = FilterField(
@@ -211,5 +224,7 @@ class TestMatchChoice:
 
         match = match_choice(field=field, text="avotu")
 
-        assert match.choice == FilterChoice(value="1", label="Avotu")
+        assert match.filter_value == FilterValue(
+            key="street", label="Iela", value="1", display="Avotu"
+        )
         assert match.suggestions == ()

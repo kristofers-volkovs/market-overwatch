@@ -11,11 +11,10 @@ from urllib.parse import unquote, urlsplit
 import httpx
 
 from src.scrapers.sslv.exceptions import SslvError
+from src.scrapers.sslv.origin import SSLV_HOST, SSLV_SCHEME
 
 logger = logging.getLogger(__name__)
 
-SSLV_SCHEME = "https"
-SSLV_HOST = "www.ss.lv"
 HTML_MEDIA_TYPE = "text/html"
 RETRY_WAITS_SECONDS: tuple[float, ...] = (5.0, 15.0, 45.0)
 DOT_SEGMENTS = frozenset({".", ".."})
@@ -148,7 +147,7 @@ class SslvSession:
             method="GET", url=url, attempt=lambda: self.__fetch_once(url=url)
         )
 
-    async def expect_redirect(
+    async def redirect_location(
         self, *, url: str, form: dict[str, str] | None = None
     ) -> str:
         """GET, or POST `form`; return the Location header. SslvError when the answer is no redirect."""
@@ -156,7 +155,7 @@ class SslvSession:
         return await self.__send_with_retries(
             method="GET" if form is None else "POST",
             url=url,
-            attempt=lambda: self.__expect_redirect_once(url=url, form=form),
+            attempt=lambda: self.__redirect_location_once(url=url, form=form),
         )
 
     def close(self) -> None:
@@ -167,7 +166,7 @@ class SslvSession:
         response = await self.__send_with_cookies(url=url, form=None)
         return html_or_raise(url=url, response=response)
 
-    async def __expect_redirect_once(
+    async def __redirect_location_once(
         self, *, url: str, form: dict[str, str] | None
     ) -> str:
         response = await self.__send_with_cookies(url=url, form=form)
@@ -230,11 +229,11 @@ def is_retryable_status(status_code: int) -> bool:
 
 def location_or_raise(*, url: str, response: httpx.Response) -> str:
     """Location header of a redirect, as sent: ss.lv sends a path, not a full URL."""
-    if response.is_redirect:
+    if response.has_redirect_location:
         return response.headers["location"]
     status_code = response.status_code
     raise SslvError(
-        f"expected a redirect, got HTTP {status_code}",
+        f"expected a redirect with a Location, got HTTP {status_code}",
         url=url,
         status_code=status_code,
         retryable=is_retryable_status(status_code),

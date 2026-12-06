@@ -11,11 +11,10 @@ from src.app.dto import (
 from src.app.exceptions import (
     FilterFormError,
     FilterInputError,
-    InvalidScrapeUrlError,
+    InvalidScrapeTargetError,
     ScrapeAlreadyRunningError,
 )
 from src.app.filter_input import (
-    MAX_SUGGESTIONS,
     build_choice_value,
     build_range_value,
     build_text_value,
@@ -32,7 +31,6 @@ from src.app.status_service import StatusService
 
 __all__ = [
     "MAX_PAGES",
-    "MAX_SUGGESTIONS",
     "SCRAPE_TASK_NAME",
     "SKIP_DUPLICATE",
     "ChoiceMatch",
@@ -40,7 +38,7 @@ __all__ = [
     "FilterForm",
     "FilterFormError",
     "FilterInputError",
-    "InvalidScrapeUrlError",
+    "InvalidScrapeTargetError",
     "ScanStats",
     "ScrapeAlreadyRunningError",
     "ScrapeService",

@@ -6,8 +6,9 @@ from collections import Counter
 from pydantic import BaseModel, ConfigDict
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-from src.products.models import ListingRow, RawField
+from src.products import ListingRow, RawField
 from src.scrapers.sslv.exceptions import SslvError
+from src.scrapers.sslv.origin import SSLV_ORIGIN
 from src.scrapers.sslv.prices import parse_price
 
 SSLV_SOURCE = "sslv"
@@ -15,7 +16,6 @@ SKIP_NOT_AN_AD = "not_an_ad"
 SKIP_NO_PRICE = "no_price"
 SKIP_COLUMN_MISMATCH = "column_mismatch"
 
-SSLV_ORIGIN = "https://www.ss.lv"
 PRICE_HEADER = "Cena"
 AD_ROW_ID = re.compile(r"tr_(\d+)")
 PAGE_NUMBER = re.compile(r"page(\d+)\.html")

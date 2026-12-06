@@ -51,7 +51,7 @@ class TestParseFilterForm:
             ("opt[131]", "Slots", FilterKind.CHOICE),
             ("opt[352]", "Stāv.", FilterKind.CHOICE),
         ]
-        assert video_form.field_names == (
+        assert tuple(video_form.echoed_values) == (
             "topt[8][min]",
             "topt[8][max]",
             "opt[127]",
@@ -61,7 +61,7 @@ class TestParseFilterForm:
             "opt[131]",
             "opt[352]",
         )
-        assert set(video_form.echoed.values()) == {""}
+        assert set(video_form.echoed_values.values()) == {""}
         condition = video_form.fields[5]
         assert condition.choices == (
             FilterChoice(value="6751", label="jaun."),
@@ -82,25 +82,25 @@ class TestParseFilterForm:
             ("opt[6]", "Sērija", FilterKind.CHOICE, 10),
             ("opt[11]", "Iela", FilterKind.CHOICE, 114),
         ]
-        assert "sid" not in flats_form.field_names
-        assert "mid[]" not in flats_form.field_names
+        assert "sid" not in flats_form.echoed_values
+        assert "mid[]" not in flats_form.echoed_values
 
     def test_filtered_page_echoes_what_was_sent(self) -> None:
         form = parse_filter_form(
             html=read_fixture("video_list_filtered.html"), page_url=VIDEO_URL
         )
 
-        assert form.echoed["topt[8][max]"] == "300"
-        assert form.echoed["opt[352]"] == "6752"
-        assert form.echoed["topt[8][min]"] == ""
-        assert form.echoed["opt[127]"] == ""
+        assert form.echoed_values["topt[8][max]"] == "300"
+        assert form.echoed_values["opt[352]"] == "6752"
+        assert form.echoed_values["topt[8][min]"] == ""
+        assert form.echoed_values["opt[127]"] == ""
 
     def test_no_match_page_still_echoes(self) -> None:
         form = parse_filter_form(
             html=read_fixture("video_list_filtered_empty.html"), page_url=VIDEO_URL
         )
 
-        assert form.echoed["topt[8][max]"] == "1"
+        assert form.echoed_values["topt[8][max]"] == "1"
         assert len(form.fields) == 6
 
     def test_search_page_has_no_fields(self) -> None:
@@ -109,7 +109,7 @@ class TestParseFilterForm:
         )
 
         assert form.fields == ()
-        assert form.field_names == ()
+        assert form.echoed_values == {}
 
     def test_page_without_the_form_raises(self) -> None:
         with pytest.raises(SslvError, match="no filter form") as error_info:
@@ -136,7 +136,7 @@ class TestFilterPostData:
             form=video_form, filters=[PRICE_MAXIMUM, CONDITION_USED], page_url=VIDEO_URL
         )
 
-        assert tuple(data) == video_form.field_names
+        assert tuple(data) == tuple(video_form.echoed_values)
         assert data["topt[8][max]"] == "300"
         assert data["opt[352]"] == "6752"
         assert [
@@ -238,15 +238,15 @@ class TestFilterPostData:
 
 class TestFilterEchoMismatches:
     def test_equal_values_match(self) -> None:
-        sent = {"topt[8][max]": "300", "opt[352]": "6752"}
+        posted = {"topt[8][max]": "300", "opt[352]": "6752"}
 
-        assert filter_echo_mismatches(sent=sent, echoed=dict(sent)) == []
+        assert filter_echo_mismatches(posted=posted, echoed=dict(posted)) == []
 
     def test_differing_and_missing_names_are_listed(self) -> None:
-        sent = {"topt[8][min]": "", "topt[8][max]": "300", "opt[352]": "6752"}
+        posted = {"topt[8][min]": "", "topt[8][max]": "300", "opt[352]": "6752"}
         echoed = {"topt[8][min]": "", "topt[8][max]": "400"}
 
-        assert filter_echo_mismatches(sent=sent, echoed=echoed) == [
+        assert filter_echo_mismatches(posted=posted, echoed=echoed) == [
             "topt[8][max]",
             "opt[352]",
         ]
@@ -254,7 +254,7 @@ class TestFilterEchoMismatches:
     def test_values_are_compared_stripped(self) -> None:
         assert (
             filter_echo_mismatches(
-                sent={"topt[24]": "3060 "}, echoed={"topt[24]": " 3060"}
+                posted={"topt[24]": "3060 "}, echoed={"topt[24]": " 3060"}
             )
             == []
         )

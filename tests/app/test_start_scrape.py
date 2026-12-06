@@ -13,7 +13,7 @@ from src.app import (
     SKIP_DUPLICATE,
     CsvFile,
     FilterFormError,
-    InvalidScrapeUrlError,
+    InvalidScrapeTargetError,
     ScanStats,
     ScrapeAlreadyRunningError,
     ScrapeService,
@@ -30,6 +30,7 @@ from tests.app.conftest import (
     WaitForNotification,
     make_page,
     product_from_row,
+    target_with_filters,
 )
 
 URL = "https://www.ss.lv/lv/electronics/computers/video/"
@@ -86,7 +87,7 @@ class TestStartScrape:
         assert started.target_url == TARGET.display_url
         assert started.pages == 20
         assert started.estimated_seconds == 20 * 31 * REQUEST_DELAY_SECONDS
-        scraper_mock.resolve_target.assert_called_once_with(url=URL, query=None)
+        scraper_mock.resolve_target.assert_called_once_with(url=URL, search=None)
         scraper_mock.list_pages.assert_called_once_with(target=TARGET, max_pages=20)
 
     async def test_invalid_url_raises_before_any_fetch(
@@ -99,7 +100,7 @@ class TestStartScrape:
             "search URLs are not supported"
         )
 
-        with pytest.raises(InvalidScrapeUrlError) as raised:
+        with pytest.raises(InvalidScrapeTargetError) as raised:
             await scrape_service.start_scrape(
                 url=URL, search=None, pages=3, channel_id=CHANNEL_ID
             )
@@ -727,10 +728,10 @@ class TestStartScrape:
         scraper_mock.list_pages.assert_called_once_with(
             target=filtered_target, max_pages=1
         )
-        assert started.filters == ("Cena: max 300",)
+        assert started.filter_lines == ("Cena: max 300",)
         assert started.search == ""
         stats, _ = finished_call(notifier_mock)
-        assert stats.filters == ("Cena: max 300",)
+        assert stats.filter_lines == ("Cena: max 300",)
         assert stats.search == ""
 
     async def test_no_filters_leave_the_target_alone(
@@ -745,11 +746,10 @@ class TestStartScrape:
         )
         await wait_for_notification()
 
-        scraper_mock.with_filters.assert_not_called()
         scraper_mock.list_pages.assert_called_once_with(target=TARGET, max_pages=1)
-        assert started.filters == ()
+        assert started.filter_lines == ()
         stats, _ = finished_call(notifier_mock)
-        assert stats.filters == ()
+        assert stats.filter_lines == ()
 
     async def test_search_reaches_the_target_and_the_stats(
         self,
@@ -765,15 +765,15 @@ class TestStartScrape:
         )
         await wait_for_notification()
 
-        scraper_mock.resolve_target.assert_called_once_with(url=None, query="rtx 3060")
+        scraper_mock.resolve_target.assert_called_once_with(url=None, search="rtx 3060")
         scraper_mock.list_pages.assert_called_once_with(
             target=SITE_WIDE_SEARCH_TARGET, max_pages=1
         )
-        assert started.search == SITE_WIDE_SEARCH_TARGET.query
+        assert started.search == SITE_WIDE_SEARCH_TARGET.search
         assert started.target_url == SITE_WIDE_SEARCH_TARGET.display_url
         stats, _ = finished_call(notifier_mock)
-        assert stats.search == SITE_WIDE_SEARCH_TARGET.query
-        assert stats.filters == ()
+        assert stats.search == SITE_WIDE_SEARCH_TARGET.search
+        assert stats.filter_lines == ()
 
     async def test_scraper_refusing_the_filters_raises_filter_form_error_and_starts_nothing(
         self,
@@ -800,6 +800,7 @@ class TestStartScrape:
         ]
 
         # Nothing started, so the one-scrape guard is free.
+        scraper_mock.with_filters.side_effect = target_with_filters
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )

@@ -3,7 +3,7 @@
 from src.configs import BaseAppError
 
 
-class InvalidScrapeUrlError(BaseAppError):
+class InvalidScrapeTargetError(BaseAppError):
     """The scraper rejected the URL; msg is its reason."""
 
 

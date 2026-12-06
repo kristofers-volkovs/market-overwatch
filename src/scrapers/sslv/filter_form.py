@@ -12,20 +12,19 @@ from src.scrapers.sslv.exceptions import SslvError
 # Filter controls by name, wherever they sit in the form (sslv_site.md "Category Filters").
 FILTER_NAME = re.compile(r"(?P<key>(?:topt|opt)\[\d+\])(?:\[(?P<side>min|max)\])?")
 LABEL_CONTAINER_CLASSES = frozenset({"filter_name", "filter_opt_dv"})
-MINIMUM = "min"
-MAXIMUM = "max"
+MINIMUM_SIDE = "min"
+MAXIMUM_SIDE = "max"
 RANGE_KINDS = frozenset({FilterKind.RANGE_TEXT, FilterKind.RANGE_CHOICE})
 CHOICE_KINDS = frozenset({FilterKind.RANGE_CHOICE, FilterKind.CHOICE})
 
 
 class ParsedFilterForm(BaseModel):
-    """Filter fields of a category page, every POST name in page order, and their echoed values."""
+    """Filter fields of a category page, and every POST name's echoed value in page order."""
 
     model_config = ConfigDict(frozen=True)
 
     fields: tuple[FilterField, ...]
-    field_names: tuple[str, ...]
-    echoed: dict[str, str]
+    echoed_values: dict[str, str]
 
 
 class FormControl(BaseModel):
@@ -60,8 +59,7 @@ def parse_filter_form(*, html: str, page_url: str) -> ParsedFilterForm:
             build_field(key=key, controls=key_controls, page_url=page_url)
             for key, key_controls in controls_by_key.items()
         ),
-        field_names=tuple(control.name for control in controls),
-        echoed={control.name: control.echoed for control in controls},
+        echoed_values={control.name: control.echoed for control in controls},
     )
 
 
@@ -72,11 +70,12 @@ def read_control(*, node: LexborNode) -> FormControl | None:
     if name_match is None:
         return None
     is_select = node.tag == "select"
-    options = node.css("option") if is_select else []
     if is_select:
+        options = node.css("option")
         selected = [option for option in options if "selected" in option.attributes]
         echoed = option_value(option=selected[0]) if selected else ""
     else:
+        options = []
         echoed = node.attributes.get("value") or ""
     return FormControl(
         name=name,
@@ -121,7 +120,7 @@ def build_field(
     """A min/max pair is a range, a lone control a single field; any other shape fails."""
     sides = [control.side for control in controls]
     selects = {control.is_select for control in controls}
-    if sides == [MINIMUM, MAXIMUM] and len(selects) == 1:
+    if sides == [MINIMUM_SIDE, MAXIMUM_SIDE] and len(selects) == 1:
         if controls[0].choices != controls[1].choices:
             raise SslvError(
                 f"filter {key} has different minimum and maximum choices",
@@ -144,7 +143,7 @@ def filter_post_data(
     *, form: ParsedFilterForm, filters: Sequence[FilterValue], page_url: str
 ) -> dict[str, str]:
     """Every form name, empty unless a filter sets it; raise SslvError on a filter the form cannot take."""
-    data = dict.fromkeys(form.field_names, "")
+    post_data = dict.fromkeys(form.echoed_values, "")
     fields_by_key = {field.key: field for field in form.fields}
     for filter_value in filters:
         field = fields_by_key.get(filter_value.key)
@@ -154,13 +153,15 @@ def filter_post_data(
                 url=page_url,
                 retryable=False,
             )
-        data.update(
-            post_values(field=field, filter_value=filter_value, page_url=page_url)
+        post_data.update(
+            post_values_for_filter(
+                field=field, filter_value=filter_value, page_url=page_url
+            )
         )
-    return data
+    return post_data
 
 
-def post_values(
+def post_values_for_filter(
     *, field: FilterField, filter_value: FilterValue, page_url: str
 ) -> dict[str, str]:
     """The POST names and values one filter sets, by its field's kind."""
@@ -171,11 +172,11 @@ def post_values(
                 url=page_url,
                 retryable=False,
             )
-        values = {
+        values_by_name = {
             f"{field.key}[{side}]": bound
             for side, bound in (
-                (MINIMUM, filter_value.minimum),
-                (MAXIMUM, filter_value.maximum),
+                (MINIMUM_SIDE, filter_value.minimum),
+                (MAXIMUM_SIDE, filter_value.maximum),
             )
             if bound is not None
         }
@@ -187,9 +188,9 @@ def post_values(
                 url=page_url,
                 retryable=False,
             )
-        values = {field.key: filter_value.value}
+        values_by_name = {field.key: filter_value.value}
     # An empty value posts "", which echoes back as "" and filters nothing.
-    if not all(value.strip() for value in values.values()):
+    if not all(value.strip() for value in values_by_name.values()):
         raise SslvError(
             f"filter {field.key} has an empty minimum, maximum or value",
             url=page_url,
@@ -197,21 +198,21 @@ def post_values(
         )
     if field.kind in CHOICE_KINDS:
         offered = {choice.value for choice in field.choices}
-        if not offered.issuperset(values.values()):
+        if not offered.issuperset(values_by_name.values()):
             raise SslvError(
-                f"filter {field.key} does not offer {sorted(values.values())}",
+                f"filter {field.key} does not offer {sorted(values_by_name.values())}",
                 url=page_url,
                 retryable=False,
             )
-    return values
+    return values_by_name
 
 
 def filter_echo_mismatches(
-    *, sent: dict[str, str], echoed: dict[str, str]
+    *, posted: dict[str, str], echoed: dict[str, str]
 ) -> list[str]:
-    """Sent names whose echoed value differs or is missing, compared after strip()."""
+    """Posted names whose echoed value differs or is missing, compared after strip()."""
     return [
         name
-        for name, value in sent.items()
+        for name, value in posted.items()
         if name not in echoed or echoed[name].strip() != value.strip()
     ]

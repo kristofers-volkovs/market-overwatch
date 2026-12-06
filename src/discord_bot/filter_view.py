@@ -2,7 +2,8 @@
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Protocol
+from functools import partial
+from typing import Protocol, assert_never
 
 import discord
 
@@ -21,10 +22,6 @@ from src.products import FilterField, FilterKind, FilterValue
 
 logger = logging.getLogger(__name__)
 
-type ConfirmFilters = Callable[
-    [discord.Interaction[discord.Client], tuple[FilterValue, ...]], Awaitable[None]
-]
-
 MAX_SELECT_OPTIONS = 25
 FILTER_PROMPT_TIMEOUT_SECONDS = 900.0
 MAX_OPTION_LABEL_LENGTH = 100
@@ -34,6 +31,21 @@ MAX_INPUT_LABEL_LENGTH = 45
 MAX_PLACEHOLDER_LENGTH = 150
 # 25 lines of this length plus the heading stay under Discord's 2000 characters.
 MAX_FILTER_LINE_LENGTH = 70
+
+
+class ConfirmFilters(Protocol):
+    def __call__(
+        self,
+        *,
+        interaction: discord.Interaction[discord.Client],
+        filters: tuple[FilterValue, ...],
+    ) -> Awaitable[None]: ...
+
+
+class OnClick(Protocol):
+    def __call__(
+        self, *, interaction: discord.Interaction[discord.Client]
+    ) -> Awaitable[None]: ...
 
 
 class FilterPrompt(discord.ui.View):
@@ -48,10 +60,9 @@ class FilterPrompt(discord.ui.View):
         on_confirm: ConfirmFilters,
     ) -> None:
         super().__init__(timeout=FILTER_PROMPT_TIMEOUT_SECONDS)
-        self.__form = form
+        self.__target_url = form.target_url
         self.__pages = pages
         self.__on_confirm = on_confirm
-        self.__fields_by_key = {field.key: field for field in form.fields}
         # Insertion order; setting a field again keeps its place.
         self.__chosen: dict[str, FilterValue] = {}
         self.__confirmed = False
@@ -66,98 +77,100 @@ class FilterPrompt(discord.ui.View):
             self.add_item(
                 AddFilterSelect(prompt=self, fields=form.fields[:MAX_SELECT_OPTIONS])
             )
-        self.add_item(ActionButton(label="Clear", action=self.clear))
+        self.add_item(CallbackButton(label="Clear", on_click=self.clear))
         self.add_item(
-            ActionButton(
+            CallbackButton(
                 label=shorten(text=confirm_label, limit=MAX_BUTTON_LABEL_LENGTH),
-                action=self.confirm,
+                on_click=self.confirm,
                 style=discord.ButtonStyle.primary,
             )
         )
-        self.add_item(ActionButton(label="Cancel", action=self.cancel))
+        self.add_item(CallbackButton(label="Cancel", on_click=self.cancel))
 
     @property
     def chosen(self) -> tuple[FilterValue, ...]:
         return tuple(self.__chosen.values())
 
     def render(self) -> str:
-        target_url = link_without_preview(url=self.__form.target_url)
+        target_url = link_without_preview(url=self.__target_url)
         heading = f"Filters for {target_url}, {self.__pages} page(s)"
         if not self.__chosen:
             return f"{heading}\nNo filters yet."
         lines = [
-            "  " + shorten(text=filter_line(value=value), limit=MAX_FILTER_LINE_LENGTH)
-            for value in self.__chosen.values()
+            "  "
+            + shorten(
+                text=filter_line(filter_value=filter_value),
+                limit=MAX_FILTER_LINE_LENGTH,
+            )
+            for filter_value in self.__chosen.values()
         ]
         return "\n".join([heading, *lines])
 
     async def field_picked(
-        self, *, interaction: discord.Interaction[discord.Client], key: str
+        self, *, interaction: discord.Interaction[discord.Client], field: FilterField
     ) -> None:
-        field = self.__fields_by_key[key]
-        if field.kind == FilterKind.RANGE_TEXT:
-            await interaction.response.send_modal(RangeModal(prompt=self, field=field))
-        elif field.kind == FilterKind.TEXT or (
-            field.kind == FilterKind.CHOICE and len(field.choices) > MAX_SELECT_OPTIONS
-        ):
-            await interaction.response.send_modal(TextModal(prompt=self, field=field))
-        elif field.kind == FilterKind.CHOICE:
-            await interaction.response.edit_message(
-                view=ChoicePicker(prompt=self, field=field)
-            )
-        else:
-            await interaction.response.edit_message(
-                view=RangeChoicePicker(prompt=self, field=field)
-            )
+        match field.kind:
+            case FilterKind.RANGE_TEXT:
+                await interaction.response.send_modal(
+                    RangeModal(prompt=self, field=field)
+                )
+            case FilterKind.TEXT:
+                await interaction.response.send_modal(
+                    TextModal(prompt=self, field=field)
+                )
+            case FilterKind.CHOICE if len(field.choices) > MAX_SELECT_OPTIONS:
+                await interaction.response.send_modal(
+                    TextModal(prompt=self, field=field)
+                )
+            case FilterKind.CHOICE:
+                await interaction.response.edit_message(
+                    view=ChoicePicker(prompt=self, field=field)
+                )
+            case FilterKind.RANGE_CHOICE:
+                await interaction.response.edit_message(
+                    view=RangeChoicePicker(prompt=self, field=field)
+                )
+            case _:
+                assert_never(field.kind)
 
     async def range_submitted(
         self,
         *,
         interaction: discord.Interaction[discord.Client],
-        key: str,
+        field: FilterField,
         minimum: str,
         maximum: str,
     ) -> None:
-        field = self.__fields_by_key[key]
-        try:
-            value = build_range_value(field=field, minimum=minimum, maximum=maximum)
-        except FilterInputError as error:
-            await interaction.response.send_message(error.msg, ephemeral=True)
-            return
-        await self.__set(interaction=interaction, value=value)
+        await self.__store_or_reject(
+            interaction=interaction,
+            build=partial(
+                build_range_value, field=field, minimum=minimum, maximum=maximum
+            ),
+        )
 
     async def text_submitted(
-        self, *, interaction: discord.Interaction[discord.Client], key: str, text: str
+        self,
+        *,
+        interaction: discord.Interaction[discord.Client],
+        field: FilterField,
+        text: str,
     ) -> None:
-        """A `text` field's value, or typed text matched against a long `choice` field."""
-        field = self.__fields_by_key[key]
-        try:
-            if field.kind == FilterKind.TEXT:
-                value = build_text_value(field=field, text=text)
-            else:
-                match = match_choice(field=field, text=text)
-                if match.choice is None:
-                    await interaction.response.send_message(
-                        no_single_match_reply(field=field, text=text, match=match),
-                        ephemeral=True,
-                    )
-                    return
-                value = build_choice_value(field=field, value=match.choice.value)
-        except FilterInputError as error:
-            await interaction.response.send_message(error.msg, ephemeral=True)
-            return
-        await self.__set(interaction=interaction, value=value)
+        await self.__store_or_reject(
+            interaction=interaction,
+            build=partial(typed_filter_value, field=field, text=text),
+        )
 
     async def choice_picked(
-        self, *, interaction: discord.Interaction[discord.Client], key: str, value: str
+        self,
+        *,
+        interaction: discord.Interaction[discord.Client],
+        field: FilterField,
+        choice_value: str,
     ) -> None:
-        field = self.__fields_by_key[key]
-        try:
-            filter_value = build_choice_value(field=field, value=value)
-        except FilterInputError as error:
-            await interaction.response.send_message(error.msg, ephemeral=True)
-            return
-        await self.__set(interaction=interaction, value=filter_value)
+        await self.__store_or_reject(
+            interaction=interaction,
+            build=partial(build_choice_value, field=field, choice_value=choice_value),
+        )
 
     async def back(self, *, interaction: discord.Interaction[discord.Client]) -> None:
         await self.__redraw(interaction=interaction)
@@ -177,16 +190,27 @@ class FilterPrompt(discord.ui.View):
             if isinstance(child, discord.ui.Select | discord.ui.Button):
                 child.disabled = True
         self.stop()
-        await self.__on_confirm(interaction, self.chosen)
+        await self.__on_confirm(interaction=interaction, filters=self.chosen)
 
     async def cancel(self, *, interaction: discord.Interaction[discord.Client]) -> None:
         self.stop()
         await interaction.response.edit_message(content="Cancelled.", view=None)
 
-    async def __set(
-        self, *, interaction: discord.Interaction[discord.Client], value: FilterValue
+    async def __store_or_reject(
+        self,
+        *,
+        interaction: discord.Interaction[discord.Client],
+        build: Callable[[], FilterValue | str],
     ) -> None:
-        self.__chosen[value.key] = value
+        """Store the built filter and redraw; a FilterInputError or returned text is an ephemeral reply instead."""
+        try:
+            built = build()
+        except FilterInputError as error:
+            built = error.msg
+        if isinstance(built, str):
+            await interaction.response.send_message(built, ephemeral=True)
+            return
+        self.__chosen[built.key] = built
         await self.__redraw(interaction=interaction)
 
     async def __redraw(
@@ -195,35 +219,39 @@ class FilterPrompt(discord.ui.View):
         await interaction.response.edit_message(content=self.render(), view=self)
 
 
+def typed_filter_value(*, field: FilterField, text: str) -> FilterValue | str:
+    """A `text` field's value, or the long `choice` field's one option the text matches; else the reply why not."""
+    if field.kind == FilterKind.TEXT:
+        return build_text_value(field=field, text=text)
+    match = match_choice(field=field, text=text)
+    if match.filter_value is None:
+        return no_single_match_reply(field=field, text=text, match=match)
+    return match.filter_value
+
+
 def no_single_match_reply(*, field: FilterField, text: str, match: ChoiceMatch) -> str:
     no_match = f"{field.label}: no option matches {text.strip()!r}"
     if not match.suggestions:
         return no_match
     suggestions = ", ".join(match.suggestions)
-    if match.near_misses:
+    if match.suggestions_are_near_misses:
         return f"{no_match}; did you mean: {suggestions}"
     return f"{field.label}: several options match: {suggestions}"
 
 
-class InteractionAction(Protocol):
-    def __call__(
-        self, *, interaction: discord.Interaction[discord.Client]
-    ) -> Awaitable[None]: ...
-
-
-class ActionButton(discord.ui.Button[discord.ui.View]):
+class CallbackButton(discord.ui.Button[discord.ui.View]):
     def __init__(
         self,
         *,
         label: str,
-        action: InteractionAction,
+        on_click: OnClick,
         style: discord.ButtonStyle = discord.ButtonStyle.secondary,
     ) -> None:
         super().__init__(label=label, style=style)
-        self.__action = action
+        self.__on_click = on_click
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:
-        await self.__action(interaction=interaction)
+        await self.__on_click(interaction=interaction)
 
 
 class AddFilterSelect(discord.ui.Select[discord.ui.View]):
@@ -241,9 +269,12 @@ class AddFilterSelect(discord.ui.Select[discord.ui.View]):
             ],
         )
         self.__prompt = prompt
+        self.__fields_by_key = {field.key: field for field in fields}
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:
-        await self.__prompt.field_picked(interaction=interaction, key=self.values[0])
+        await self.__prompt.field_picked(
+            interaction=interaction, field=self.__fields_by_key[self.values[0]]
+        )
 
 
 class RangeModal(discord.ui.Modal):
@@ -253,7 +284,7 @@ class RangeModal(discord.ui.Modal):
             timeout=prompt.timeout,
         )
         self.__prompt = prompt
-        self.__key = field.key
+        self.__field = field
         self.__minimum: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             label="Minimum", required=False
         )
@@ -268,7 +299,7 @@ class RangeModal(discord.ui.Modal):
     ) -> None:
         await self.__prompt.range_submitted(
             interaction=interaction,
-            key=self.__key,
+            field=self.__field,
             minimum=self.__minimum.value,
             maximum=self.__maximum.value,
         )
@@ -283,7 +314,7 @@ class TextModal(discord.ui.Modal):
             timeout=prompt.timeout,
         )
         self.__prompt = prompt
-        self.__key = field.key
+        self.__field = field
         self.__text: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             label=shorten(text=field.label, limit=MAX_INPUT_LABEL_LENGTH)
         )
@@ -293,7 +324,7 @@ class TextModal(discord.ui.Modal):
         self, interaction: discord.Interaction[discord.Client], /
     ) -> None:
         await self.__prompt.text_submitted(
-            interaction=interaction, key=self.__key, text=self.__text.value
+            interaction=interaction, field=self.__field, text=self.__text.value
         )
 
 
@@ -303,7 +334,7 @@ class ChoicePicker(discord.ui.View):
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(timeout=prompt.timeout)
         self.add_item(ChoiceSelect(prompt=prompt, field=field))
-        self.add_item(ActionButton(label="Back", action=prompt.back))
+        self.add_item(CallbackButton(label="Back", on_click=prompt.back))
 
 
 class ChoiceSelect(discord.ui.Select[discord.ui.View]):
@@ -313,11 +344,11 @@ class ChoiceSelect(discord.ui.Select[discord.ui.View]):
             options=choice_options(field=field),
         )
         self.__prompt = prompt
-        self.__key = field.key
+        self.__field = field
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:
         await self.__prompt.choice_picked(
-            interaction=interaction, key=self.__key, value=self.values[0]
+            interaction=interaction, field=self.__field, choice_value=self.values[0]
         )
 
 
@@ -327,7 +358,7 @@ class RangeChoicePicker(discord.ui.View):
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(timeout=prompt.timeout)
         self.__prompt = prompt
-        self.__key = field.key
+        self.__field = field
         if len(field.choices) > MAX_SELECT_OPTIONS:
             logger.warning(
                 "Filter %s has %d options, offering the first %d",
@@ -344,16 +375,20 @@ class RangeChoicePicker(discord.ui.View):
         self.add_item(self.__minimum)
         self.add_item(self.__maximum)
         self.add_item(
-            ActionButton(
-                label="Set", action=self.__set, style=discord.ButtonStyle.primary
+            CallbackButton(
+                label="Set",
+                on_click=self.__submit_picked_range,
+                style=discord.ButtonStyle.primary,
             )
         )
-        self.add_item(ActionButton(label="Back", action=prompt.back))
+        self.add_item(CallbackButton(label="Back", on_click=prompt.back))
 
-    async def __set(self, *, interaction: discord.Interaction[discord.Client]) -> None:
+    async def __submit_picked_range(
+        self, *, interaction: discord.Interaction[discord.Client]
+    ) -> None:
         await self.__prompt.range_submitted(
             interaction=interaction,
-            key=self.__key,
+            field=self.__field,
             minimum=self.__minimum.picked,
             maximum=self.__maximum.picked,
         )

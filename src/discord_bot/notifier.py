@@ -5,7 +5,11 @@ import io
 import discord
 
 from src.app import CsvFile, ScanStats
-from src.discord_bot.formatting import MAX_TARGET_URL_LENGTH, shorten
+from src.discord_bot.formatting import (
+    MAX_TARGET_URL_LENGTH,
+    search_and_filter_parts,
+    shorten,
+)
 
 MAX_ERROR_LINES = 5
 MAX_ERROR_LINE_LENGTH = 150
@@ -27,16 +31,10 @@ def format_scan_summary(*, stats: ScanStats) -> str:
             f"{reason} {count}" for reason, count in stats.skipped_rows.items()
         )
         skipped = f"{skipped} ({reasons})"
-    scope = [shorten(text=stats.target_url, limit=MAX_TARGET_URL_LENGTH)]
-    if stats.search:
-        scope.append(
-            "search " + shorten(text=stats.search, limit=MAX_TARGET_URL_LENGTH)
-        )
-    if stats.filters:
-        scope.append(
-            "filters "
-            + shorten(text=", ".join(stats.filters), limit=MAX_TARGET_URL_LENGTH)
-        )
+    scope = [
+        shorten(text=stats.target_url, limit=MAX_TARGET_URL_LENGTH),
+        *search_and_filter_parts(search=stats.search, filter_lines=stats.filter_lines),
+    ]
     lines = [
         f"{opening} {' | '.join(scope)} | pages {stats.pages_read}"
         f" | rows {stats.rows_seen}"

@@ -1,6 +1,6 @@
 """Provider-owned Protocol every scraper implements, and the models it exchanges."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -10,14 +10,14 @@ from src.products import FilterField, FilterValue, ListingRow, ScrapedProduct
 
 
 class ScanTarget(BaseModel):
-    """A resolved category, search or both to scan; query is empty without search words."""
+    """A resolved category, search or both to scan; search is empty without search words."""
 
     model_config = ConfigDict(frozen=True)
 
     source: str
     category_path: str
     display_url: str
-    query: str = ""
+    search: str = ""
     filters: tuple[FilterValue, ...] = ()
     # Read only by the scraper that made it.
     payload: dict[str, str]
@@ -37,14 +37,14 @@ class ListingPage(BaseModel):
 class ScraperProtocol(Protocol):
     source: str
 
-    def resolve_target(self, *, url: str | None, query: str | None) -> ScanTarget: ...
+    def resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget: ...
 
     async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]:
         """The filters the target's source offers; empty when it cannot be filtered."""
         ...
 
     def with_filters(
-        self, *, target: ScanTarget, filters: list[FilterValue]
+        self, *, target: ScanTarget, filters: Sequence[FilterValue]
     ) -> ScanTarget:
         """The target with `filters` set; unchanged when there are none."""
         ...

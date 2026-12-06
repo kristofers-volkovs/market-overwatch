@@ -23,7 +23,7 @@ def build_stats(
     errors: tuple[str, ...] = (),
     partial: bool = False,
     search: str = "",
-    filters: tuple[str, ...] = (),
+    filter_lines: tuple[str, ...] = (),
 ) -> ScanStats:
     return ScanStats(
         target_url=target_url,
@@ -35,7 +35,7 @@ def build_stats(
         elapsed_seconds=64.2,
         partial=partial,
         search=search,
-        filters=filters,
+        filter_lines=filter_lines,
     )
 
 
@@ -69,7 +69,7 @@ class TestFormatScanSummary:
 
     def test_lists_filters_after_the_target(self) -> None:
         summary = format_scan_summary(
-            stats=build_stats(filters=("Cena: max 300", "Stāv.: lietota"))
+            stats=build_stats(filter_lines=("Cena: max 300", "Stāv.: lietota"))
         )
 
         assert summary == (
@@ -85,13 +85,13 @@ class TestFormatScanSummary:
         )
 
     def test_many_long_filters_stay_within_discord_limit(self) -> None:
-        filters = tuple(f"Field {index}: " + "x" * 200 for index in range(25))
+        filter_lines = tuple(f"Field {index}: " + "x" * 200 for index in range(25))
 
         summary = format_scan_summary(
             stats=build_stats(
                 target_url=TARGET_URL + "a/" * 1000,
                 search="w" * 1500,
-                filters=filters,
+                filter_lines=filter_lines,
                 errors=tuple("x" * 500 for _ in range(40)),
             )
         )

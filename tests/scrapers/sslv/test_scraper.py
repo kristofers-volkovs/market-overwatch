@@ -50,7 +50,7 @@ def fetched_urls(*, client: AsyncMock) -> list[str]:
 async def collect_pages(
     *, scraper: ScraperProtocol, url: str, max_pages: int
 ) -> list[ListingPage]:
-    target = scraper.resolve_target(url=url, query=None)
+    target = scraper.resolve_target(url=url, search=None)
     return [
         page async for page in scraper.list_pages(target=target, max_pages=max_pages)
     ]
@@ -128,7 +128,7 @@ class TestListPages:
         client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
         client.fetch.side_effect = fetch
         scraper = SslvScraper(client=client)
-        target = scraper.resolve_target(url=VIDEO_LIST_URL, query=None)
+        target = scraper.resolve_target(url=VIDEO_LIST_URL, search=None)
         yielded_pages: list[ListingPage] = []
 
         with pytest.raises(SslvError) as error_info:
@@ -222,7 +222,7 @@ class TestListPages:
 class TestSearchListing:
     @pytest.fixture
     def search_target(self) -> ScanTarget:
-        return resolve_target(url=None, query="rtx 3060")
+        return resolve_target(url=None, search="rtx 3060")
 
     async def test_empty_first_search_page_is_an_empty_list(
         self, mocker: MockerFixture, search_target: ScanTarget
@@ -297,7 +297,7 @@ class TestDescribeFilters:
     async def test_category_target_reads_the_first_page_form(
         self, mocker: MockerFixture
     ) -> None:
-        target = resolve_target(url=VIDEO_LIST_URL, query=None)
+        target = resolve_target(url=VIDEO_LIST_URL, search=None)
         first_url = list_page_url(target=target, page_number=1)
         client = client_serving(
             mocker=mocker, pages={first_url: read_fixture("video_list.html")}
@@ -319,7 +319,7 @@ class TestDescribeFilters:
     async def test_search_target_has_no_filters(self, mocker: MockerFixture) -> None:
         client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
         scraper = SslvScraper(client=client)
-        target = resolve_target(url=VIDEO_LIST_URL, query="rtx 3060")
+        target = resolve_target(url=VIDEO_LIST_URL, search="rtx 3060")
 
         fields = await scraper.describe_filters(target=target)
 

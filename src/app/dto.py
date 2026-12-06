@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict
 
-from src.products import FilterChoice, FilterField
+from src.products import FilterField, FilterValue
 
 
 class StatusReport(BaseModel):
@@ -42,7 +42,7 @@ class ScanStats(BaseModel):
     # Search words, empty without search.
     search: str = ""
     # One "Label: display" line per applied filter.
-    filters: tuple[str, ...] = ()
+    filter_lines: tuple[str, ...] = ()
 
 
 class ScrapeStarted(BaseModel):
@@ -57,7 +57,7 @@ class ScrapeStarted(BaseModel):
     # Search words, empty without search.
     search: str = ""
     # One "Label: display" line per applied filter.
-    filters: tuple[str, ...] = ()
+    filter_lines: tuple[str, ...] = ()
 
 
 class FilterForm(BaseModel):
@@ -70,13 +70,14 @@ class FilterForm(BaseModel):
 
 
 class ChoiceMatch(BaseModel):
-    """Typed text matched against a choice field: one choice, or labels to suggest.
+    """Typed text matched against a choice field: the one choice's filter, or labels to suggest.
 
-    `near_misses` is True when no option contains the text and the suggestions are close spellings.
+    `suggestions_are_near_misses` is True when no choice's label contains the text
+    and the suggestions are close spellings.
     """
 
     model_config = ConfigDict(frozen=True)
 
-    choice: FilterChoice | None
+    filter_value: FilterValue | None
     suggestions: tuple[str, ...]
-    near_misses: bool = False
+    suggestions_are_near_misses: bool = False

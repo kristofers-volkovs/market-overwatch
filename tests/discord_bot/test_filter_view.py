@@ -61,10 +61,6 @@ async def prompt(form: FilterForm, on_confirm: AsyncMock) -> FilterPrompt:
     )
 
 
-def key_of(*, fields_by_label: dict[str, FilterField], label: str) -> str:
-    return fields_by_label[label].key
-
-
 def choice_value(
     *, fields_by_label: dict[str, FilterField], label: str, choice_label: str
 ) -> str:
@@ -118,7 +114,9 @@ def pick(*, select: discord.ui.Select[discord.ui.View], values: list[str]) -> No
     select._refresh_state(MagicMock(spec=discord.Interaction), data)
 
 
-def press(*, view: discord.ui.View, label: str) -> discord.ui.Button[discord.ui.View]:
+def button_labeled(
+    *, view: discord.ui.View, label: str
+) -> discord.ui.Button[discord.ui.View]:
     [button] = [
         child
         for child in view.children
@@ -149,14 +147,14 @@ class TestLayout:
     ) -> None:
         await prompt.range_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Cena"),
+            field=fields_by_label["Cena"],
             minimum="",
             maximum="300",
         )
         await prompt.choice_picked(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Stāv."),
-            value=choice_value(
+            field=fields_by_label["Stāv."],
+            choice_value=choice_value(
                 fields_by_label=fields_by_label, label="Stāv.", choice_label="lietota"
             ),
         )
@@ -215,6 +213,19 @@ class TestLayout:
 
 
 class TestFieldPicked:
+    async def test_add_filter_pick_opens_the_picked_fields_input(
+        self,
+        prompt: FilterPrompt,
+        interaction: MagicMock,
+        fields_by_label: dict[str, FilterField],
+    ) -> None:
+        [add_filter] = selects(view=prompt)
+        pick(select=add_filter, values=[fields_by_label["Modelis"].key])
+
+        await add_filter.callback(interaction)
+
+        assert sent_modal(interaction=interaction).title == "Modelis"
+
     async def test_range_text_field_opens_a_two_input_popup(
         self,
         prompt: FilterPrompt,
@@ -223,7 +234,7 @@ class TestFieldPicked:
     ) -> None:
         await prompt.field_picked(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Cena"),
+            field=fields_by_label["Cena"],
         )
 
         modal = sent_modal(interaction=interaction)
@@ -240,7 +251,7 @@ class TestFieldPicked:
     ) -> None:
         await prompt.field_picked(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Modelis"),
+            field=fields_by_label["Modelis"],
         )
 
         modal = sent_modal(interaction=interaction)
@@ -255,7 +266,7 @@ class TestFieldPicked:
     ) -> None:
         await prompt.field_picked(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Sērija"),
+            field=fields_by_label["Sērija"],
         )
 
         view = swapped_view(interaction=interaction)
@@ -276,7 +287,7 @@ class TestFieldPicked:
 
         await prompt.field_picked(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Iela"),
+            field=fields_by_label["Iela"],
         )
 
         modal = sent_modal(interaction=interaction)
@@ -291,7 +302,7 @@ class TestFieldPicked:
     ) -> None:
         await prompt.field_picked(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Istabas"),
+            field=fields_by_label["Istabas"],
         )
 
         view = swapped_view(interaction=interaction)
@@ -312,7 +323,7 @@ class TestSetting:
     ) -> None:
         await prompt.range_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Cena"),
+            field=fields_by_label["Cena"],
             minimum="",
             maximum="300",
         )
@@ -328,7 +339,7 @@ class TestSetting:
     ) -> None:
         await prompt.range_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Cena"),
+            field=fields_by_label["Cena"],
             minimum="",
             maximum="cheap",
         )
@@ -345,18 +356,18 @@ class TestSetting:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        price_key = key_of(fields_by_label=fields_by_label, label="Cena")
+        price_field = fields_by_label["Cena"]
         await prompt.range_submitted(
-            interaction=interaction, key=price_key, minimum="", maximum="500"
+            interaction=interaction, field=price_field, minimum="", maximum="500"
         )
         await prompt.text_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Modelis"),
+            field=fields_by_label["Modelis"],
             text="3060",
         )
 
         await prompt.range_submitted(
-            interaction=interaction, key=price_key, minimum="", maximum="300"
+            interaction=interaction, field=price_field, minimum="", maximum="300"
         )
 
         assert [value.label for value in prompt.chosen] == ["Cena", "Modelis"]
@@ -368,14 +379,16 @@ class TestSetting:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        model_key = key_of(fields_by_label=fields_by_label, label="Modelis")
+        model_field = fields_by_label["Modelis"]
 
         await prompt.text_submitted(
-            interaction=interaction, key=model_key, text=" 3060 "
+            interaction=interaction, field=model_field, text=" 3060 "
         )
 
         assert prompt.chosen == (
-            FilterValue(key=model_key, label="Modelis", value="3060", display="3060"),
+            FilterValue(
+                key=model_field.key, label="Modelis", value="3060", display="3060"
+            ),
         )
         assert_redrawn(interaction=interaction, prompt=prompt)
 
@@ -385,15 +398,15 @@ class TestSetting:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        street_key = key_of(fields_by_label=fields_by_label, label="Iela")
+        street_field = fields_by_label["Iela"]
 
         await prompt.text_submitted(
-            interaction=interaction, key=street_key, text="brivibas"
+            interaction=interaction, field=street_field, text="brivibas"
         )
 
         assert prompt.chosen == (
             FilterValue(
-                key=street_key,
+                key=street_field.key,
                 label="Iela",
                 value=choice_value(
                     fields_by_label=fields_by_label,
@@ -413,7 +426,7 @@ class TestSetting:
     ) -> None:
         await prompt.text_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Iela"),
+            field=fields_by_label["Iela"],
             text="br",
         )
 
@@ -432,7 +445,7 @@ class TestSetting:
     ) -> None:
         await prompt.text_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Iela"),
+            field=fields_by_label["Iela"],
             text="brivbas",
         )
 
@@ -450,7 +463,7 @@ class TestSetting:
     ) -> None:
         await prompt.text_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Iela"),
+            field=fields_by_label["Iela"],
             text="zzzz",
         )
 
@@ -465,18 +478,18 @@ class TestSetting:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        condition_key = key_of(fields_by_label=fields_by_label, label="Stāv.")
+        condition_field = fields_by_label["Stāv."]
         used = choice_value(
             fields_by_label=fields_by_label, label="Stāv.", choice_label="lietota"
         )
 
         await prompt.choice_picked(
-            interaction=interaction, key=condition_key, value=used
+            interaction=interaction, field=condition_field, choice_value=used
         )
 
         assert prompt.chosen == (
             FilterValue(
-                key=condition_key, label="Stāv.", value=used, display="lietota"
+                key=condition_field.key, label="Stāv.", value=used, display="lietota"
             ),
         )
         assert_redrawn(interaction=interaction, prompt=prompt)
@@ -487,10 +500,10 @@ class TestSetting:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        rooms_key = key_of(fields_by_label=fields_by_label, label="Istabas")
+        rooms_field = fields_by_label["Istabas"]
 
         await prompt.range_submitted(
-            interaction=interaction, key=rooms_key, minimum="2", maximum="3"
+            interaction=interaction, field=rooms_field, minimum="2", maximum="3"
         )
 
         assert [filter_value.display for filter_value in prompt.chosen] == ["2 to 3"]
@@ -502,19 +515,19 @@ class TestSetting:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        rooms_key = key_of(fields_by_label=fields_by_label, label="Istabas")
-        await prompt.field_picked(interaction=interaction, key=rooms_key)
+        rooms_field = fields_by_label["Istabas"]
+        await prompt.field_picked(interaction=interaction, field=rooms_field)
         view = swapped_view(interaction=interaction)
         minimum, maximum = selects(view=view)
         pick(select=minimum, values=["2"])
         pick(select=maximum, values=["4"])
         interaction.response.reset_mock()
 
-        await press(view=view, label="Set").callback(interaction)
+        await button_labeled(view=view, label="Set").callback(interaction)
 
         assert prompt.chosen == (
             FilterValue(
-                key=rooms_key,
+                key=rooms_field.key,
                 label="Istabas",
                 minimum="2",
                 maximum="4",
@@ -529,17 +542,19 @@ class TestSetting:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        rooms_key = key_of(fields_by_label=fields_by_label, label="Istabas")
-        await prompt.field_picked(interaction=interaction, key=rooms_key)
+        rooms_field = fields_by_label["Istabas"]
+        await prompt.field_picked(interaction=interaction, field=rooms_field)
         view = swapped_view(interaction=interaction)
         minimum, _ = selects(view=view)
         pick(select=minimum, values=["3"])
         interaction.response.reset_mock()
 
-        await press(view=view, label="Set").callback(interaction)
+        await button_labeled(view=view, label="Set").callback(interaction)
 
         assert prompt.chosen == (
-            FilterValue(key=rooms_key, label="Istabas", minimum="3", display="min 3"),
+            FilterValue(
+                key=rooms_field.key, label="Istabas", minimum="3", display="min 3"
+            ),
         )
         assert_redrawn(interaction=interaction, prompt=prompt)
 
@@ -553,7 +568,7 @@ class TestButtons:
     ) -> None:
         await prompt.field_picked(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Sērija"),
+            field=fields_by_label["Sērija"],
         )
         interaction.response.reset_mock()
 
@@ -570,7 +585,7 @@ class TestButtons:
     ) -> None:
         await prompt.range_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Cena"),
+            field=fields_by_label["Cena"],
             minimum="",
             maximum="300",
         )
@@ -594,7 +609,7 @@ class TestButtons:
         second_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
         await prompt.range_submitted(
             interaction=interaction,
-            key=key_of(fields_by_label=fields_by_label, label="Cena"),
+            field=fields_by_label["Cena"],
             minimum="",
             maximum="300",
         )
@@ -603,7 +618,9 @@ class TestButtons:
         await prompt.confirm(interaction=interaction)
         await prompt.confirm(interaction=second_interaction)
 
-        on_confirm.assert_awaited_once_with(interaction, (PRICE_MAX_300,))
+        on_confirm.assert_awaited_once_with(
+            interaction=interaction, filters=(PRICE_MAX_300,)
+        )
         second_interaction.response.send_message.assert_awaited_once_with(
             "Already started.", ephemeral=True
         )

@@ -6,7 +6,7 @@ import pytest
 from src.app import (
     FilterForm,
     FilterFormError,
-    InvalidScrapeUrlError,
+    InvalidScrapeTargetError,
     ScrapeAlreadyRunningError,
     ScrapeService,
 )
@@ -42,7 +42,7 @@ class TestDescribeFilters:
         form = await scrape_service.describe_filters(url=URL, search=None)
 
         assert form == FilterForm(target_url=TARGET.display_url, fields=tuple(FIELDS))
-        scraper_mock.resolve_target.assert_called_once_with(url=URL, query=None)
+        scraper_mock.resolve_target.assert_called_once_with(url=URL, search=None)
         scraper_mock.describe_filters.assert_awaited_once_with(target=TARGET)
 
     async def test_search_gives_no_fields(
@@ -55,7 +55,7 @@ class TestDescribeFilters:
         assert form == FilterForm(
             target_url=SITE_WIDE_SEARCH_TARGET.display_url, fields=()
         )
-        scraper_mock.resolve_target.assert_called_once_with(url=None, query="rtx 3060")
+        scraper_mock.resolve_target.assert_called_once_with(url=None, search="rtx 3060")
         scraper_mock.describe_filters.assert_awaited_once_with(
             target=SITE_WIDE_SEARCH_TARGET
         )
@@ -95,7 +95,7 @@ class TestDescribeFilters:
             "search URLs are not supported"
         )
 
-        with pytest.raises(InvalidScrapeUrlError) as raised:
+        with pytest.raises(InvalidScrapeTargetError) as raised:
             await scrape_service.describe_filters(url=URL, search=None)
 
         assert raised.value.msg == "search URLs are not supported"

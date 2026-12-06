@@ -11,7 +11,7 @@ from src.app.csv_export import build_csv_file, products_to_csv
 from src.app.dto import CsvFile, FilterForm, ScanStats, ScrapeStarted
 from src.app.exceptions import (
     FilterFormError,
-    InvalidScrapeUrlError,
+    InvalidScrapeTargetError,
     ScrapeAlreadyRunningError,
 )
 from src.app.filter_input import filter_line
@@ -29,12 +29,17 @@ SCRAPE_TASK_NAME = "scrape"
 SKIP_DUPLICATE = "duplicate"
 # One list page plus up to 30 product pages.
 ESTIMATED_REQUESTS_PER_PAGE = 31
-# CSV name part of a scan with no category.
-SITE_WIDE_SEARCH_NAME = "search"
+NO_CATEGORY_CSV_NAME = "search"
 
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def filter_lines(*, target: ScanTarget) -> tuple[str, ...]:
+    return tuple(
+        filter_line(filter_value=filter_value) for filter_value in target.filters
+    )
 
 
 def error_line(exc: Exception) -> str:
@@ -64,7 +69,7 @@ class ScrapeService:
     ) -> FilterForm:
         """The filters the target offers; none for a search."""
         self.__refuse_while_running()
-        target = self.__resolve(url=url, search=search)
+        target = self.__resolve_target(url=url, search=search)
         try:
             with error_context(
                 "reading the filter form", target_url=target.display_url
@@ -85,22 +90,15 @@ class ScrapeService:
     ) -> ScrapeStarted:
         """Validate the target and start the scrape in the background; the notifier gets the result."""
         self.__refuse_while_running()
-        target = self.__resolve(url=url, search=search)
-        if filters:
-            try:
-                target = self.__scraper.with_filters(
-                    target=target, filters=list(filters)
-                )
-            except ScraperError as exc:
-                raise FilterFormError("the filters could not be applied") from exc
-        filter_lines = tuple(filter_line(value=value) for value in filters)
+        target = self.__resolve_target(url=url, search=search)
+        try:
+            target = self.__scraper.with_filters(target=target, filters=filters)
+        except ScraperError as exc:
+            raise FilterFormError("the filters could not be applied") from exc
         page_limit = min(pages, MAX_PAGES)
         self.__task = asyncio.create_task(
-            self.__run(
-                target=target,
-                filter_lines=filter_lines,
-                page_limit=page_limit,
-                channel_id=channel_id,
+            self.__scrape_and_notify(
+                target=target, page_limit=page_limit, channel_id=channel_id
             ),
             name=SCRAPE_TASK_NAME,
         )
@@ -110,8 +108,8 @@ class ScrapeService:
             estimated_seconds=page_limit
             * ESTIMATED_REQUESTS_PER_PAGE
             * self.__request_delay_seconds,
-            search=target.query,
-            filters=filter_lines,
+            search=target.search,
+            filter_lines=filter_lines(target=target),
         )
 
     async def close(self) -> None:
@@ -126,24 +124,17 @@ class ScrapeService:
         if self.__task is not None and not self.__task.done():
             raise ScrapeAlreadyRunningError("a scrape is already running")
 
-    def __resolve(self, *, url: str | None, search: str | None) -> ScanTarget:
+    def __resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget:
         try:
-            return self.__scraper.resolve_target(url=url, query=search)
+            return self.__scraper.resolve_target(url=url, search=search)
         except ScraperError as exc:
-            raise InvalidScrapeUrlError(exc.msg) from exc
+            raise InvalidScrapeTargetError(exc.msg) from exc
 
-    async def __run(
-        self,
-        *,
-        target: ScanTarget,
-        filter_lines: tuple[str, ...],
-        page_limit: int,
-        channel_id: int,
+    async def __scrape_and_notify(
+        self, *, target: ScanTarget, page_limit: int, channel_id: int
     ) -> None:
         try:
-            stats, csv_file = await self.__scrape(
-                target=target, filter_lines=filter_lines, page_limit=page_limit
-            )
+            stats, csv_file = await self.__scrape(target=target, page_limit=page_limit)
         except Exception as exc:
             handle_error(exc)
             try:
@@ -190,7 +181,7 @@ class ScrapeService:
             handle_error(exc)
 
     async def __scrape(
-        self, *, target: ScanTarget, filter_lines: tuple[str, ...], page_limit: int
+        self, *, target: ScanTarget, page_limit: int
     ) -> tuple[ScanStats, CsvFile | None]:
         logger.info(
             "Scrape started: target=%s page_limit=%d", target.display_url, page_limit
@@ -249,8 +240,8 @@ class ScrapeService:
             errors=tuple(errors),
             elapsed_seconds=self.__monotonic() - started_at,
             partial=partial,
-            search=target.query,
-            filters=filter_lines,
+            search=target.search,
+            filter_lines=filter_lines(target=target),
         )
         logger.info(
             "Scrape finished: target=%s pages_read=%d rows_seen=%d"
@@ -268,7 +259,7 @@ class ScrapeService:
         if not products:
             return stats, None
         category_name = (
-            target.category_path.rsplit("/", maxsplit=1)[-1] or SITE_WIDE_SEARCH_NAME
+            target.category_path.rsplit("/", maxsplit=1)[-1] or NO_CATEGORY_CSV_NAME
         )
         filename_stem = f"{target.source}-{category_name}-{self.__now():%Y%m%d-%H%M%S}"
         csv_file = build_csv_file(

@@ -7,7 +7,7 @@ from typing import Protocol
 class SslvSessionProtocol(Protocol):
     async def fetch(self, *, url: str) -> str: ...
 
-    async def expect_redirect(
+    async def redirect_location(
         self, *, url: str, form: dict[str, str] | None = None
     ) -> str:
         """GET, or POST `form`; return the Location header. SslvError when the answer is no redirect."""
