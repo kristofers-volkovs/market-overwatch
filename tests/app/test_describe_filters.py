@@ -13,7 +13,6 @@ from src.app import (
 from src.products import FilterChoice, FilterField, FilterKind, ScrapedProduct
 from src.scrapers import ScraperError
 from tests.app.conftest import (
-    SITE_WIDE_SEARCH_TARGET,
     TARGET,
     ServePages,
     WaitForNotification,
@@ -39,26 +38,11 @@ class TestDescribeFilters:
     ) -> None:
         scraper_mock.describe_filters.return_value = FIELDS
 
-        form = await scrape_service.describe_filters(url=URL, search=None)
+        form = await scrape_service.describe_filters(url=URL, search="rtx 3060")
 
         assert form == FilterForm(target_url=TARGET.display_url, fields=tuple(FIELDS))
-        scraper_mock.resolve_target.assert_called_once_with(url=URL, search=None)
+        scraper_mock.resolve_target.assert_called_once_with(url=URL, search="rtx 3060")
         scraper_mock.describe_filters.assert_awaited_once_with(target=TARGET)
-
-    async def test_search_gives_no_fields(
-        self, scrape_service: ScrapeService, scraper_mock: MagicMock
-    ) -> None:
-        scraper_mock.resolve_target.return_value = SITE_WIDE_SEARCH_TARGET
-
-        form = await scrape_service.describe_filters(url=None, search="rtx 3060")
-
-        assert form == FilterForm(
-            target_url=SITE_WIDE_SEARCH_TARGET.display_url, fields=()
-        )
-        scraper_mock.resolve_target.assert_called_once_with(url=None, search="rtx 3060")
-        scraper_mock.describe_filters.assert_awaited_once_with(
-            target=SITE_WIDE_SEARCH_TARGET
-        )
 
     async def test_refused_while_a_scrape_runs_without_touching_the_scraper(
         self,

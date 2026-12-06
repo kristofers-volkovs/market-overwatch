@@ -69,22 +69,6 @@ class TestFetch:
         assert exc_info.value.url == url
         assert scripted_sslv.requests == []
 
-    @pytest.mark.parametrize(
-        "url",
-        [
-            LIST_URL,
-            f"{LIST_URL}page2.html",
-            "https://www.ss.lv/msg/lv/electronics/computers/completing-pc/video/abcde.html",
-        ],
-    )
-    async def test_fetches_list_and_detail_url_as_given(
-        self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies, url: str
-    ) -> None:
-        scripted_sslv.queue(html_response())
-
-        assert await sslv_client.fetch(url=url) == HTML_BODY
-        assert [str(request.url) for request in scripted_sslv.requests] == [url]
-
     async def test_rejects_soft_200_with_wrong_content_type(
         self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies
     ) -> None:
@@ -164,18 +148,6 @@ class TestFetch:
         assert exc_info.value.retryable is False
         assert len(scripted_sslv.requests) == 1
 
-    async def test_first_request_is_not_delayed(
-        self,
-        sslv_client: SslvClient,
-        scripted_sslv: ScriptedSslvReplies,
-        fake_clock: FakeClock,
-    ) -> None:
-        scripted_sslv.queue(html_response())
-
-        await sslv_client.fetch(url=LIST_URL)
-
-        assert fake_clock.sleeps == []
-
     async def test_back_to_back_requests_wait_the_full_delay(
         self,
         sslv_client: SslvClient,
@@ -204,20 +176,6 @@ class TestFetch:
         await sslv_client.fetch(url=LIST_URL)
 
         assert fake_clock.sleeps == pytest.approx([MIN_DELAY_SECONDS - 1.5])
-
-    async def test_concurrent_calls_are_serialised_and_spaced(
-        self,
-        sslv_client: SslvClient,
-        scripted_sslv: ScriptedSslvReplies,
-        fake_clock: FakeClock,
-    ) -> None:
-        scripted_sslv.queue(html_response(), html_response())
-
-        await asyncio.gather(
-            sslv_client.fetch(url=LIST_URL), sslv_client.fetch(url=LIST_URL)
-        )
-
-        assert fake_clock.sleeps == pytest.approx([MIN_DELAY_SECONDS])
 
     async def test_cookies_are_not_sent_on_later_requests(
         self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies

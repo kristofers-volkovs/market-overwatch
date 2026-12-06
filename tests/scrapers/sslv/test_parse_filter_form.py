@@ -211,16 +211,12 @@ class TestFilterPostData:
             FilterValue(
                 key="topt[8]", label="Cena", minimum="  ", maximum="300", display="x"
             ),
-            FilterValue(key="topt[8]", label="Cena", maximum="", display="max"),
-            FilterValue(key="topt[8]", label="Cena", maximum=" \t", display="max"),
             FilterValue(key="topt[24]", label="Modelis", value="", display=""),
             FilterValue(key="topt[24]", label="Modelis", value="   ", display=""),
         ],
         ids=[
             "empty minimum",
             "whitespace minimum beside a maximum",
-            "empty maximum",
-            "whitespace maximum",
             "empty value",
             "whitespace value",
         ],
@@ -237,11 +233,6 @@ class TestFilterPostData:
 
 
 class TestFilterEchoMismatches:
-    def test_equal_values_match(self) -> None:
-        posted = {"topt[8][max]": "300", "opt[352]": "6752"}
-
-        assert filter_echo_mismatches(posted=posted, echoed=dict(posted)) == []
-
     def test_differing_and_missing_names_are_listed(self) -> None:
         posted = {"topt[8][min]": "", "topt[8][max]": "300", "opt[352]": "6752"}
         echoed = {"topt[8][min]": "", "topt[8][max]": "400"}

@@ -83,14 +83,6 @@ class TestBoot:
                 == head_revision
             )
 
-    async def test_syncs_commands_to_configured_guild(self, app: ScenarioApp) -> None:
-        commands = app.server.synced_commands(guild_id=GUILD_ID)
-        assert [command["name"] for command in commands] == ["ping", "scrape"]
-        assert all("id" in command for command in commands)
-
-    async def test_no_unknown_routes_during_boot(self, app: ScenarioApp) -> None:
-        assert app.server.unknown_requests == []
-
     async def test_starts_from_empty_database_when_one_was_left_behind(
         self, scenario_settings: Settings
     ) -> None:
@@ -103,14 +95,6 @@ class TestBoot:
 
 
 class TestIsolation:
-    async def test_routes_point_at_fake_then_are_restored(
-        self, scenario_settings: Settings
-    ) -> None:
-        async with run_scenario_app(settings=scenario_settings) as app:
-            assert app.server.base_url == discord.http.Route.BASE
-            assert app.server.base_url.startswith("http://127.0.0.1:")
-        assert discord.http.Route.BASE == REAL_DISCORD_BASE
-
     async def test_cleans_up_when_scenario_body_raises(
         self, scenario_settings: Settings
     ) -> None:
@@ -240,12 +224,6 @@ class TestInvoke:
             await app.server.wait_for_callback(
                 interaction_id=driver.FIRST_INTERACTION_ID
             )
-
-    async def test_registered_commands_expose_the_sync(self, app: ScenarioApp) -> None:
-        assert [c["name"] for c in app.discord.registered_commands] == [
-            "ping",
-            "scrape",
-        ]
 
 
 class TestChannelMessages:

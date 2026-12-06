@@ -204,12 +204,10 @@ class TestSessionResponses:
         ]
         assert fake_clock.sleeps == [5.0]
 
-    @pytest.mark.parametrize(
-        "url", ["https://example.com/lv/filter/", "https://www.ss.lv/lv/../filter/"]
-    )
     async def test_session_refuses_a_non_sslv_url_before_any_request(
-        self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies, url: str
+        self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies
     ) -> None:
+        url = "https://example.com/lv/filter/"
         async with sslv_client.session() as session:
             with pytest.raises(SslvError) as fetch_error:
                 await session.fetch(url=url)

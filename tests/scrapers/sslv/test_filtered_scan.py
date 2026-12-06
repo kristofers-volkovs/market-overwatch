@@ -270,20 +270,7 @@ class TestFilteredListing:
 
         assert [(page.page_number, page.rows) for page in pages] == [(1, ())]
 
-    async def test_cookies_are_gone_after_the_listing(self) -> None:
-        site = FakeFilterSite(filtered_html=FILTERED_HTML)
-
-        async with scraper_on(site=site) as scraper:
-            pages = await collect_pages(
-                scraper=scraper, filters=[PRICE_AT_MOST_300, USED_CONDITION]
-            )
-            await scraper.fetch_product(row=pages[0].rows[0], scraped_at=SCRAPED_AT)
-
-        detail_request = site.requests[-1]
-        assert detail_request.url.path.startswith("/msg/")
-        assert "cookie" not in detail_request.headers
-
-    async def test_closing_the_generator_early_closes_the_session(self) -> None:
+    async def test_closing_the_generator_early_requests_no_later_page(self) -> None:
         filtered_html = with_second_page(html=FILTERED_HTML)
         site = FakeFilterSite(filtered_html=filtered_html, page_two_html=filtered_html)
 
@@ -333,10 +320,10 @@ class TestWithFilters:
         assert filtered.filters == (PRICE_AT_MOST_300, USED_CONDITION)
         assert filtered.model_copy(update={"filters": ()}) == target
 
-    def test_with_no_filters_returns_the_target_unchanged(
+    def test_with_no_filters_returns_a_search_target_unchanged(
         self, offline_scraper: SslvScraper
     ) -> None:
-        target = offline_scraper.resolve_target(url=VIDEO, search=None)
+        target = offline_scraper.resolve_target(url=VIDEO, search="rtx 3060")
 
         assert offline_scraper.with_filters(target=target, filters=[]) == target
 

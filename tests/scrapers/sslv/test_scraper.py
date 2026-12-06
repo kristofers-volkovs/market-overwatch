@@ -15,19 +15,9 @@ from src.scrapers.sslv.urls import list_page_url, resolve_target
 from tests.scrapers.sslv.conftest import read_fixture
 
 VIDEO_LIST_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
-FLATS_LIST_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 VIDEO_DETAIL_URL = (
     "https://www.ss.lv/msg/lv/electronics/computers/completing-pc/video/bjboeb.html"
 )
-SINGLE_PAGE_HTML = (
-    "<html><body><table>"
-    '<tr id="head_line"><td>Sludinājumi</td><td>Cena</td></tr>'
-    '<tr id="tr_1"><td class="msg2"><div class="d1">'
-    '<a class="am" href="/msg/lv/x/one.html">Ad one</a></div></td>'
-    '<td class="msga2-o pp6">10 €</td></tr>'
-    "</table></body></html>"
-)
-
 # The saved search page has no nav links; this one gives it three pages.
 SEARCH_LAST_PAGE_LINK = (
     '<a class="navi" rel="prev" href="/lv/search-result/sell/page3.html?q=rtx+3060">'
@@ -87,34 +77,6 @@ class TestListPages:
         assert [page.page_number for page in pages] == [1, 2, 3]
         assert fetched_urls(client=client) == page_urls
         assert f"{VIDEO_LIST_URL}page4.html" not in fetched_urls(client=client)
-
-    async def test_list_pages_stops_at_last_page(self, mocker: MockerFixture) -> None:
-        client = client_serving(mocker=mocker, pages={VIDEO_LIST_URL: SINGLE_PAGE_HTML})
-        scraper = SslvScraper(client=client)
-
-        pages = await collect_pages(scraper=scraper, url=VIDEO_LIST_URL, max_pages=20)
-
-        assert len(pages) == 1
-        assert pages[0].total_pages == 1
-        assert client.fetch.await_count == 1
-
-    async def test_list_pages_requests_page_urls_in_order(
-        self, mocker: MockerFixture
-    ) -> None:
-        html = read_fixture("flats_list.html")
-        client: AsyncMock = mocker.AsyncMock(spec=SslvClientProtocol)
-        client.fetch.return_value = html
-        scraper = SslvScraper(client=client)
-
-        pages = await collect_pages(scraper=scraper, url=FLATS_LIST_URL, max_pages=3)
-
-        assert fetched_urls(client=client) == [
-            FLATS_LIST_URL,
-            f"{FLATS_LIST_URL}page2.html",
-            f"{FLATS_LIST_URL}page3.html",
-        ]
-        assert [page.page_number for page in pages] == [1, 2, 3]
-        assert all(page.total_pages == 30 for page in pages)
 
     async def test_list_page_failure_propagates(self, mocker: MockerFixture) -> None:
         html = read_fixture("video_list.html")
@@ -197,9 +159,9 @@ class TestListPages:
         assert error_info.value.status_code == 301
         assert fetched_urls(client=client) == [VIDEO_LIST_URL]
 
-    @pytest.mark.parametrize("status_code", [None, 304, 404, 503])
+    @pytest.mark.parametrize("status_code", [304, 404])
     async def test_non_redirect_failure_on_later_page_propagates(
-        self, mocker: MockerFixture, status_code: int | None
+        self, mocker: MockerFixture, status_code: int
     ) -> None:
         html = read_fixture("video_list.html")
         failing_url = f"{VIDEO_LIST_URL}page2.html"

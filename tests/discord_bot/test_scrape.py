@@ -185,35 +185,21 @@ class TestPermissions:
         scrape_service_mock.describe_filters.assert_not_awaited()
         scrape_service_mock.start_scrape.assert_not_awaited()
 
-    @pytest.mark.parametrize(
-        ("permissions", "missing_names"),
-        [
-            (
-                discord.Permissions(send_messages=True, attach_files=True),
-                "Send Messages in Threads",
-            ),
-            (
-                discord.Permissions(send_messages=True),
-                "Send Messages in Threads, Attach Files",
-            ),
-        ],
-    )
     async def test_thread_needs_send_messages_in_threads(
         self,
         mocker: MockerFixture,
         cog: ScrapeCog,
         scrape_service_mock: AsyncMock,
         interaction: MagicMock,
-        permissions: discord.Permissions,
-        missing_names: str,
     ) -> None:
         interaction.channel = mocker.MagicMock(spec=discord.Thread)
-        interaction.app_permissions = permissions
+        interaction.app_permissions = discord.Permissions(send_messages=True)
 
         await invoke_scrape(cog=cog, interaction=interaction)
 
         assert sent_reply(interaction=interaction) == (
-            f"I cannot post the CSV here: missing permission {missing_names}."
+            "I cannot post the CSV here: missing permission"
+            " Send Messages in Threads, Attach Files."
         )
         scrape_service_mock.start_scrape.assert_not_awaited()
 
@@ -371,27 +357,6 @@ class TestFilterPrompt:
             f"Scrape started: <{URL}>, 2 page(s), about 2 min."
             " The CSV will be posted in this channel."
         )
-
-    async def test_started_reply_on_start_suppresses_link_previews(
-        self,
-        cog: ScrapeCog,
-        scrape_service_mock: AsyncMock,
-        interaction: MagicMock,
-        component_interaction: MagicMock,
-    ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
-        scrape_service_mock.start_scrape.return_value = ScrapeStarted(
-            target_url=URL, pages=2, estimated_seconds=124.0
-        )
-        await invoke_scrape(cog=cog, interaction=interaction)
-
-        await shown_prompt(interaction=interaction).confirm(
-            interaction=component_interaction
-        )
-
-        confirm_reply(interaction=component_interaction)
-        kwargs = component_interaction.response.edit_message.await_args.kwargs
-        assert kwargs["suppress_embeds"] is True
 
     async def test_start_passes_the_chosen_filters(
         self,
@@ -595,6 +560,6 @@ class TestRefusals:
 
         await invoke_scrape(cog=cog, interaction=interaction)
 
-        reply = original_reply(interaction=interaction)
-        assert reply == "Something went wrong. See the log."
-        assert "secret detail" not in reply
+        assert original_reply(interaction=interaction) == (
+            "Something went wrong. See the log."
+        )

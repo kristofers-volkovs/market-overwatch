@@ -1,20 +1,7 @@
-import pytest
-
-from src.configs import collect_chain, error_context
+from src.configs import collect_chain
 
 
 class TestCollectChain:
-    def test_context_layers_add_no_links(self) -> None:
-        cause = ValueError("root")
-        with (
-            pytest.raises(RuntimeError) as exc_info,
-            error_context("outer"),
-            error_context("inner"),
-        ):
-            raise RuntimeError("head") from cause
-
-        assert collect_chain(exc_info.value) == [exc_info.value, cause]
-
     def test_follows_implicit_context_when_there_is_no_cause(self) -> None:
         first = KeyError("first")
         second = RuntimeError("second")

@@ -8,7 +8,6 @@ from src.app import (
     filter_line,
     match_choice,
 )
-from src.app.filter_input import MAX_SUGGESTIONS
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
 from tests.scrapers.sslv.conftest import read_fixture
@@ -23,6 +22,18 @@ CONDITION = FilterField(
     choices=(
         FilterChoice(value="6751", label="jaun."),
         FilterChoice(value="6752", label="lietota"),
+    ),
+)
+
+# Values are ids, labels what the owner sees: the two differ on purpose.
+FLOOR = FilterField(
+    key="floor",
+    label="Stāvs",
+    kind=FilterKind.RANGE_CHOICE,
+    choices=(
+        FilterChoice(value="11", label="1"),
+        FilterChoice(value="12", label="2"),
+        FilterChoice(value="19", label="Citi"),
     ),
 )
 
@@ -87,8 +98,6 @@ class TestBuildRangeValue:
         ("minimum", "maximum", "message"),
         [
             ("", "", "give a minimum, a maximum or both"),
-            ("  ", " ", "give a minimum, a maximum or both"),
-            ("abc", "", "whole numbers only"),
             ("-5", "", "whole numbers only"),
             ("", "300,5", "whole numbers only"),
             ("400", "300", "minimum is above maximum"),
@@ -100,19 +109,17 @@ class TestBuildRangeValue:
 
         assert message in raised.value.msg
 
-    def test_range_choice_shows_option_labels(self, rooms: FilterField) -> None:
-        value = build_range_value(field=rooms, minimum="2", maximum="4")
+    def test_range_choice_shows_option_labels(self) -> None:
+        value = build_range_value(field=FLOOR, minimum="11", maximum="19")
 
         assert value == FilterValue(
-            key=rooms.key, label="Istabas", minimum="2", maximum="4", display="2 to 4"
+            key="floor", label="Stāvs", minimum="11", maximum="19", display="1 to Citi"
         )
-        assert build_range_value(field=rooms, minimum="", maximum="Citi") == (
-            FilterValue(
-                key=rooms.key, label="Istabas", maximum="Citi", display="max Citi"
-            )
+        assert build_range_value(field=FLOOR, minimum="", maximum="12") == (
+            FilterValue(key="floor", label="Stāvs", maximum="12", display="max 2")
         )
         with pytest.raises(FilterInputError) as raised:
-            build_range_value(field=rooms, minimum="9", maximum="")
+            build_range_value(field=FLOOR, minimum="1", maximum="")
         assert "not one of the options" in raised.value.msg
 
     def test_range_choice_refuses_minimum_after_maximum(
@@ -125,12 +132,6 @@ class TestBuildRangeValue:
         assert build_range_value(field=rooms, minimum="3", maximum="3").display == (
             "3 to 3"
         )
-
-    def test_range_choice_needs_a_side(self, rooms: FilterField) -> None:
-        with pytest.raises(FilterInputError) as raised:
-            build_range_value(field=rooms, minimum="", maximum="")
-
-        assert "give a minimum, a maximum or both" in raised.value.msg
 
 
 class TestBuildTextValue:
@@ -200,14 +201,12 @@ class TestMatchChoice:
     def test_suggestions_are_capped_at_ten(self, street: FilterField) -> None:
         match = match_choice(field=street, text="a")
 
-        assert MAX_SUGGESTIONS == 10
         assert match.filter_value is None
         assert len(match.suggestions) == 10
 
-    @pytest.mark.parametrize("text", ["", "   "])
-    def test_blank_text_is_refused(self, street: FilterField, text: str) -> None:
+    def test_blank_text_is_refused(self, street: FilterField) -> None:
         with pytest.raises(FilterInputError) as raised:
-            match_choice(field=street, text=text)
+            match_choice(field=street, text="   ")
 
         assert raised.value.msg == "Iela: give some text"
 

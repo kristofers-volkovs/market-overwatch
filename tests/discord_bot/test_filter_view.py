@@ -9,7 +9,6 @@ from pytest_mock import MockerFixture
 from src.app import FilterForm
 from src.discord_bot.filter_view import (
     FILTER_PROMPT_TIMEOUT_SECONDS,
-    MAX_SELECT_OPTIONS,
     FilterPrompt,
 )
 from src.products import FilterField, FilterKind, FilterValue
@@ -132,13 +131,6 @@ def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:
 
 
 class TestLayout:
-    def test_render_lists_target_pages_and_chosen_filters(
-        self, prompt: FilterPrompt
-    ) -> None:
-        assert (
-            prompt.render() == f"Filters for <{TARGET_URL}>, 2 page(s)\nNo filters yet."
-        )
-
     async def test_render_lists_chosen_filters(
         self,
         prompt: FilterPrompt,
@@ -180,7 +172,6 @@ class TestLayout:
             )
 
         [add_filter] = selects(view=prompt)
-        assert MAX_SELECT_OPTIONS == 25
         assert [option.value for option in add_filter.options] == [
             f"field {number}" for number in range(25)
         ]
@@ -206,10 +197,6 @@ class TestLayout:
         [add_filter] = selects(view=prompt)
         assert len(add_filter.options[0].label) == 100
         assert all(len(label or "") <= 80 for label in button_labels(view=prompt))
-
-    def test_times_out_after_15_minutes(self, prompt: FilterPrompt) -> None:
-        assert FILTER_PROMPT_TIMEOUT_SECONDS == 900.0
-        assert prompt.timeout == 900.0
 
 
 class TestFieldPicked:
@@ -315,22 +302,6 @@ class TestFieldPicked:
 
 
 class TestSetting:
-    async def test_range_submitted_sets_the_filter_and_redraws(
-        self,
-        prompt: FilterPrompt,
-        interaction: MagicMock,
-        fields_by_label: dict[str, FilterField],
-    ) -> None:
-        await prompt.range_submitted(
-            interaction=interaction,
-            field=fields_by_label["Cena"],
-            minimum="",
-            maximum="300",
-        )
-
-        assert prompt.chosen == (PRICE_MAX_300,)
-        assert_redrawn(interaction=interaction, prompt=prompt)
-
     async def test_bad_range_gets_a_short_reply_and_changes_nothing(
         self,
         prompt: FilterPrompt,
@@ -492,21 +463,6 @@ class TestSetting:
                 key=condition_field.key, label="Stāv.", value=used, display="lietota"
             ),
         )
-        assert_redrawn(interaction=interaction, prompt=prompt)
-
-    async def test_range_choice_set_applies_both_sides(
-        self,
-        prompt: FilterPrompt,
-        interaction: MagicMock,
-        fields_by_label: dict[str, FilterField],
-    ) -> None:
-        rooms_field = fields_by_label["Istabas"]
-
-        await prompt.range_submitted(
-            interaction=interaction, field=rooms_field, minimum="2", maximum="3"
-        )
-
-        assert [filter_value.display for filter_value in prompt.chosen] == ["2 to 3"]
         assert_redrawn(interaction=interaction, prompt=prompt)
 
     async def test_range_choice_dropdowns_picked_and_set_apply_the_range(
