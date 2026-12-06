@@ -57,11 +57,11 @@ def is_list_modifier(*, segment: str) -> bool:
 
 
 def is_refused_segment(*, segment: str) -> bool:
+    # Checked after CATEGORY_SEGMENT, which already refuses "_" and ".": the `*_f`
+    # region paths, `.html` token pages and the underscore entries above.
     return (
         segment in REFUSED_SEGMENTS
         or NEW_STEP_SEGMENT.fullmatch(segment) is not None
-        or segment.endswith("_f")
-        or segment.endswith(".html")
         # A modifier left after the trailing ones are removed is out of place.
         or is_list_modifier(segment=segment)
     )

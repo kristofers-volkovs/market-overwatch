@@ -16,6 +16,7 @@ from tests.scrapers.sslv.conftest import (
 )
 
 LIST_URL = "https://www.ss.lv/lv/real-estate/flats/riga/sell/"
+PAGE_TWO_URL = f"{LIST_URL}page2.html"
 ATTEMPT_COUNT = 4  # one try plus three retries
 
 
@@ -189,6 +190,30 @@ class TestFetch:
         await sslv_client.fetch(url=LIST_URL)
 
         assert "cookie" not in scripted_sslv.requests[1].headers
+
+    async def test_concurrent_fetches_reach_ss_lv_one_at_a_time(
+        self, fake_clock: FakeClock
+    ) -> None:
+        transport_log: list[str] = []
+
+        async def respond(request: httpx.Request) -> httpx.Response:
+            transport_log.append(f"start {request.url}")
+            # Still in flight when the other fetch gets its turn on the event loop.
+            await asyncio.sleep(0)
+            transport_log.append(f"end {request.url}")
+            return html_response()
+
+        async with sslv_client_over(respond=respond, clock=fake_clock) as client:
+            await asyncio.gather(
+                client.fetch(url=LIST_URL), client.fetch(url=PAGE_TWO_URL)
+            )
+
+        assert transport_log == [
+            f"start {LIST_URL}",
+            f"end {LIST_URL}",
+            f"start {PAGE_TWO_URL}",
+            f"end {PAGE_TWO_URL}",
+        ]
 
 
 class TestFetchRetries:

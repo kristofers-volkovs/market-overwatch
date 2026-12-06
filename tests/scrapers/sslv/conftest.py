@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -83,7 +83,8 @@ def fake_clock() -> FakeClock:
 @asynccontextmanager
 async def sslv_client_over(
     *,
-    respond: Callable[[httpx.Request], httpx.Response],
+    respond: Callable[[httpx.Request], httpx.Response]
+    | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
     clock: FakeClock,
     sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> AsyncIterator[SslvClient]:

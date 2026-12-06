@@ -98,6 +98,7 @@ class TestResolveTarget:
             "https://www.ss.lv/lv/a/frame/",
             "https://www.ss.lv/lv/test-frame/",
             "https://www.ss.lv/lv/a/stripper/",
+            "https://www.ss.lv/lv/a/feedback/63.html",
             "https://www.ss.lv/lv/go/",
             "https://www.ss.lv/lv/c/",
         ],

@@ -10,8 +10,8 @@ from pytest_mock import MockerFixture
 
 from src.products import FilterValue
 from src.scrapers.protocols import ListingPage, ScanTarget
-from src.scrapers.sslv import SslvError, SslvScraper
-from src.scrapers.sslv.protocols import SslvClientProtocol
+from src.scrapers.sslv import SslvClient, SslvError, SslvScraper
+from src.scrapers.sslv.protocols import SslvClientProtocol, SslvSessionProtocol
 from tests.scrapers.sslv.conftest import (
     FakeClock,
     read_fixture,
@@ -106,6 +106,40 @@ async def scraper_on(*, site: FakeFilterSite) -> AsyncIterator[SslvScraper]:
     """The real SslvScraper on the real SslvClient over the fake site; nothing sleeps."""
     async with sslv_client_over(respond=site.respond, clock=FakeClock()) as client:
         yield SslvScraper(client=client)
+
+
+class SessionRecordingClient:
+    """SslvClientProtocol over the real client; keeps every session it hands out."""
+
+    def __init__(self, *, client: SslvClient) -> None:
+        self.__client = client
+        self.sessions: list[SslvSessionProtocol] = []
+
+    async def fetch(self, *, url: str) -> str:
+        return await self.__client.fetch(url=url)
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[SslvSessionProtocol]:
+        async with self.__client.session() as session:
+            self.sessions.append(session)
+            yield session
+
+
+@asynccontextmanager
+async def session_recording_scraper_on(
+    *, site: FakeFilterSite
+) -> AsyncIterator[tuple[SslvScraper, SessionRecordingClient]]:
+    """scraper_on, with the client's sessions kept for the test to try after the listing."""
+    async with sslv_client_over(respond=site.respond, clock=FakeClock()) as client:
+        recording_client = SessionRecordingClient(client=client)
+        yield SslvScraper(client=recording_client), recording_client
+
+
+async def assert_every_session_closed(*, client: SessionRecordingClient) -> None:
+    assert client.sessions
+    for session in client.sessions:
+        with pytest.raises(SslvError, match="session is closed"):
+            await session.fetch(url=VIDEO + "filter/")
 
 
 def video_target(*, scraper: SslvScraper, filters: list[FilterValue]) -> ScanTarget:
@@ -286,6 +320,30 @@ class TestFilteredListing:
         assert len(site.requests) == 5
         assert site.requests[-1].url.path.startswith("/msg/")
         assert "cookie" not in site.requests[-1].headers
+
+    async def test_listing_to_the_end_closes_its_session(self) -> None:
+        site = FakeFilterSite(filtered_html=FILTERED_HTML)
+
+        async with session_recording_scraper_on(site=site) as (scraper, client):
+            await collect_pages(
+                scraper=scraper, filters=[PRICE_AT_MOST_300, USED_CONDITION]
+            )
+
+            await assert_every_session_closed(client=client)
+
+    async def test_closing_the_generator_early_closes_its_session(self) -> None:
+        filtered_html = with_second_page(html=FILTERED_HTML)
+        site = FakeFilterSite(filtered_html=filtered_html, page_two_html=filtered_html)
+
+        async with session_recording_scraper_on(site=site) as (scraper, client):
+            target = video_target(
+                scraper=scraper, filters=[PRICE_AT_MOST_300, USED_CONDITION]
+            )
+            pages = scraper.list_pages(target=target, max_pages=20)
+            await anext(pages)
+            await pages.aclose()
+
+            await assert_every_session_closed(client=client)
 
     async def test_unknown_filter_key_fails_before_the_filter_steps(self) -> None:
         site = FakeFilterSite(filtered_html=FILTERED_HTML)
