@@ -12,7 +12,7 @@ from typing import Any
 from aiohttp import BodyPartReader, web
 
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.ids import APPLICATION_ID, USER_ID
+from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
 
 API_PREFIX = "/api/v10"
 FIRST_GENERATED_SNOWFLAKE = 910000000000000001
@@ -48,6 +48,44 @@ def discord_json(payload: Any, *, status: int = 200) -> web.Response:
     )
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MessageRequest:
+    """A message the bot sent, read from a JSON or a multipart (file upload) body."""
+
+    payload: dict[str, Any]
+    files: dict[str, bytes]
+    unexpected_parts: list[str | None]
+
+
+def message_object(
+    *,
+    message_id: int,
+    channel_id: int,
+    content: str,
+    components: list[dict[str, Any]],
+    attachments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The keys discord.py 2.7.1 reads when it builds a Message."""
+    return {
+        "id": str(message_id),
+        "channel_id": str(channel_id),
+        "type": DEFAULT_MESSAGE_TYPE,
+        "content": content,
+        "author": BOT_USER,
+        "attachments": attachments,
+        "embeds": [],
+        "mentions": [],
+        "mention_roles": [],
+        "mention_everyone": False,
+        "pinned": False,
+        "tts": False,
+        "timestamp": MESSAGE_TIMESTAMP,
+        "edited_timestamp": None,
+        "flags": 0,
+        "components": components,
+    }
+
+
 def fake_user(*, user_id: int, username: str) -> dict[str, Any]:
     return {
         "id": str(user_id),
@@ -55,6 +93,11 @@ def fake_user(*, user_id: int, username: str) -> dict[str, Any]:
         "discriminator": "0",
         "avatar": None,
     }
+
+
+BOT_USER = fake_user(user_id=APPLICATION_ID, username="scenario-bot") | {"bot": True}
+# The application's owner, who also invokes every command.
+OWNER_USER = fake_user(user_id=USER_ID, username="scenario-owner")
 
 
 class FakeDiscordServer:
@@ -75,6 +118,9 @@ class FakeDiscordServer:
             list
         )
         self.__message_posted = asyncio.Condition()
+        # Interaction token -> the original response as last edited.
+        self.__original_responses: dict[str, dict[str, Any]] = {}
+        self.__original_response_edited = asyncio.Condition()
 
     async def start(self) -> None:
         application = web.Application()
@@ -92,6 +138,10 @@ class FakeDiscordServer:
         )
         application.router.add_post(
             f"{API_PREFIX}/channels/{{channel_id}}/messages", self.__create_message
+        )
+        application.router.add_patch(
+            f"{API_PREFIX}/webhooks/{{application_id}}/{{token}}/messages/@original",
+            self.__edit_original_response,
         )
         application.router.add_route("*", "/{path:.*}", self.__unknown_route)
 
@@ -138,15 +188,15 @@ class FakeDiscordServer:
             await self.__message_posted.wait_for(lambda: len(messages) > index)
         return messages[index]
 
-    async def __record(self, request: web.Request) -> RecordedRequest:
-        raw_body = await request.text()
-        body: Any = None
-        if raw_body:
-            body = raw_body
-            if request.content_type == JSON_CONTENT_TYPE:
-                # A decode error here would answer 500, which discord.py retries.
-                with contextlib.suppress(json.JSONDecodeError):
-                    body = json.loads(raw_body)
+    async def wait_for_original_response(self, *, token: str) -> dict[str, Any]:
+        """Wait, without a timeout, for the original response; the message as last edited."""
+        async with self.__original_response_edited:
+            await self.__original_response_edited.wait_for(
+                lambda: token in self.__original_responses
+            )
+        return self.__original_responses[token]
+
+    def __record(self, *, request: web.Request, body: Any) -> RecordedRequest:
         recorded = RecordedRequest(
             method=request.method,
             path=request.path,
@@ -156,14 +206,24 @@ class FakeDiscordServer:
         self.__requests.append(recorded)
         return recorded
 
+    async def __record_text_body(self, request: web.Request) -> RecordedRequest:
+        """Record with the body as text, or decoded when it is valid JSON; None if empty."""
+        raw_body = await request.text()
+        body: Any = None
+        if raw_body:
+            body = raw_body
+            if request.content_type == JSON_CONTENT_TYPE:
+                # A decode error here would answer 500, which discord.py retries.
+                with contextlib.suppress(json.JSONDecodeError):
+                    body = json.loads(raw_body)
+        return self.__record(request=request, body=body)
+
     async def __current_user(self, request: web.Request) -> web.Response:
-        await self.__record(request)
-        return discord_json(
-            fake_user(user_id=APPLICATION_ID, username="scenario-bot") | {"bot": True}
-        )
+        await self.__record_text_body(request)
+        return discord_json(BOT_USER)
 
     async def __application_info(self, request: web.Request) -> web.Response:
-        await self.__record(request)
+        await self.__record_text_body(request)
         return discord_json(
             {
                 "id": str(APPLICATION_ID),
@@ -173,12 +233,12 @@ class FakeDiscordServer:
                 "bot_public": False,
                 "bot_require_code_grant": False,
                 "verify_key": "0" * 64,
-                "owner": fake_user(user_id=USER_ID, username="scenario-owner"),
+                "owner": OWNER_USER,
             }
         )
 
     async def __overwrite_guild_commands(self, request: web.Request) -> web.Response:
-        recorded = await self.__record(request)
+        recorded = await self.__record_text_body(request)
         guild_id = int(request.match_info["guild_id"])
         commands = [
             command
@@ -194,7 +254,7 @@ class FakeDiscordServer:
         return discord_json(commands)
 
     async def __interaction_callback(self, request: web.Request) -> web.Response:
-        recorded = await self.__record(request)
+        recorded = await self.__record_text_body(request)
         interaction_id = int(request.match_info["interaction_id"])
         self.__callbacks.setdefault(interaction_id, recorded)
         self.__callback_events[interaction_id].set()
@@ -203,46 +263,21 @@ class FakeDiscordServer:
 
     async def __create_message(self, request: web.Request) -> web.Response:
         channel_id = int(request.match_info["channel_id"])
-        if request.content_type == MULTIPART_CONTENT_TYPE:
-            payload, files, unexpected_parts = await read_multipart_message(
-                request=request
-            )
-        else:
-            payload, files, unexpected_parts = await request.json(), {}, []
-        recorded = RecordedRequest(
-            method=request.method,
-            path=request.path,
-            query=dict(request.query),
-            body=payload,
-        )
-        self.__requests.append(recorded)
-        if unexpected_parts:
-            # Fails the scenario at teardown; 400, not 5xx, which discord.py retries.
-            self.__unknown_requests.append(recorded)
-            return discord_json(
-                {
-                    "message": f"scenario fake: unexpected parts {unexpected_parts}",
-                    "code": 0,
-                },
-                status=400,
-            )
-        content: str = payload.get("content") or ""
+        sent = await self.__read_message_request(request=request)
+        content: str = sent.payload.get("content") or ""
         message_id = next(self.__snowflakes)
         async with self.__message_posted:
             self.__channel_messages[channel_id].append(
-                ChannelMessage(content=content, files=files)
+                ChannelMessage(content=content, files=sent.files)
             )
             self.__message_posted.notify_all()
-        # The keys discord.py 2.7.1 reads when it builds the returned Message.
         return discord_json(
-            {
-                "id": str(message_id),
-                "channel_id": str(channel_id),
-                "type": DEFAULT_MESSAGE_TYPE,
-                "content": content,
-                "author": fake_user(user_id=APPLICATION_ID, username="scenario-bot")
-                | {"bot": True},
-                "attachments": [
+            message_object(
+                message_id=message_id,
+                channel_id=channel_id,
+                content=content,
+                components=sent.payload.get("components") or [],
+                attachments=[
                     {
                         "id": str(next(self.__snowflakes)),
                         "filename": filename,
@@ -250,23 +285,54 @@ class FakeDiscordServer:
                         "url": f"{self.base_url}/attachments/{filename}",
                         "proxy_url": f"{self.base_url}/attachments/{filename}",
                     }
-                    for filename, file_bytes in files.items()
+                    for filename, file_bytes in sent.files.items()
                 ],
-                "embeds": [],
-                "mentions": [],
-                "mention_roles": [],
-                "mention_everyone": False,
-                "pinned": False,
-                "tts": False,
-                "timestamp": MESSAGE_TIMESTAMP,
-                "edited_timestamp": None,
-                "flags": 0,
-                "components": [],
-            }
+            )
         )
 
+    async def __edit_original_response(self, request: web.Request) -> web.Response:
+        """The deferred reply's message; one id per interaction token, kept across edits."""
+        token = request.match_info["token"]
+        sent = await self.__read_message_request(request=request)
+        previous = self.__original_responses.get(token)
+        message = message_object(
+            message_id=(int(previous["id"]) if previous else next(self.__snowflakes)),
+            channel_id=CHANNEL_ID,
+            content=(
+                sent.payload.get("content") or ""
+                if previous is None or "content" in sent.payload
+                else previous["content"]
+            ),
+            components=(
+                sent.payload.get("components") or []
+                if previous is None or "components" in sent.payload
+                else previous["components"]
+            ),
+            attachments=[],
+        )
+        async with self.__original_response_edited:
+            self.__original_responses[token] = message
+            self.__original_response_edited.notify_all()
+        return discord_json(message)
+
+    async def __read_message_request(self, *, request: web.Request) -> MessageRequest:
+        """Read and record a message body; one with unexpected parts is also unknown
+        and answered 400."""
+        if request.content_type == MULTIPART_CONTENT_TYPE:
+            sent = await read_multipart_message(request=request)
+        else:
+            sent = MessageRequest(
+                payload=await request.json(), files={}, unexpected_parts=[]
+            )
+        recorded = self.__record(request=request, body=sent.payload)
+        if sent.unexpected_parts:
+            # Fails the scenario at teardown.
+            self.__unknown_requests.append(recorded)
+            raise unexpected_parts_error(unexpected_parts=sent.unexpected_parts)
+        return sent
+
     async def __unknown_route(self, request: web.Request) -> web.Response:
-        recorded = await self.__record(request)
+        recorded = await self.__record_text_body(request)
         self.__unknown_requests.append(recorded)
         # 404, not 5xx: discord.py retries server errors.
         return discord_json(
@@ -274,12 +340,21 @@ class FakeDiscordServer:
         )
 
 
-async def read_multipart_message(
-    *, request: web.Request
-) -> tuple[dict[str, Any], dict[str, bytes], list[str | None]]:
+def unexpected_parts_error(*, unexpected_parts: list[str | None]) -> web.HTTPBadRequest:
+    # 400, not 5xx, which discord.py retries.
+    error = web.HTTPBadRequest(content_type=JSON_CONTENT_TYPE)
+    error.body = json.dumps(
+        {"message": f"scenario fake: unexpected parts {unexpected_parts}", "code": 0}
+    ).encode()
+    # Exactly "application/json", as discord_json sends it: no charset.
+    error.charset = None
+    return error
+
+
+async def read_multipart_message(*, request: web.Request) -> MessageRequest:
     """discord.py's file upload: a `payload_json` part, then `files[N]` parts.
 
-    Returns the payload, the files by name and the names of any other parts.
+    Unexpected parts are the names of any other parts.
     """
     payload: dict[str, Any] = {}
     files: dict[str, bytes] = {}
@@ -294,4 +369,6 @@ async def read_multipart_message(
             files[part.filename] = bytes(await part.read())
         else:
             unexpected_parts.append(part.name)
-    return payload, files, unexpected_parts
+    return MessageRequest(
+        payload=payload, files=files, unexpected_parts=unexpected_parts
+    )

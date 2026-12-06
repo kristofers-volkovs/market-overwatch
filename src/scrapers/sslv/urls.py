@@ -1,16 +1,18 @@
-"""ss.lv URL rules: category list URLs to scan targets, list page and detail URLs."""
+"""ss.lv URL rules: category list URLs and search words to scan targets, list page and detail URLs."""
 
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from src.scrapers.protocols import ScanTarget
 from src.scrapers.sslv.exceptions import SslvError
-from src.scrapers.sslv.list_parser import SSLV_ORIGIN, SSLV_SOURCE
+from src.scrapers.sslv.list_parser import SSLV_SOURCE
+from src.scrapers.sslv.origin import SSLV_HOST, SSLV_ORIGIN, SSLV_SCHEME
 
-SSLV_HOST = "www.ss.lv"
 LIST_PATH_PREFIX = "/lv/"
 DETAIL_PATH_PREFIX = "/msg/lv/"
 LIST_URL_KEY = "list_url"
+QUERY_PARAMETER = "q"
+SEARCH_SEGMENT = "search-result"
 PAGE_FILE = re.compile(r"page\d+\.html")
 FILTER_SEGMENT = "filter"
 ACTION_SEGMENTS = frozenset({"sell", "buy", "hand_over", "remove", "change", "-other"})
@@ -55,11 +57,11 @@ def is_list_modifier(*, segment: str) -> bool:
 
 
 def is_refused_segment(*, segment: str) -> bool:
+    # Checked after CATEGORY_SEGMENT, which already refuses "_" and ".": the `*_f`
+    # region paths, `.html` token pages and the underscore entries above.
     return (
         segment in REFUSED_SEGMENTS
         or NEW_STEP_SEGMENT.fullmatch(segment) is not None
-        or segment.endswith("_f")
-        or segment.endswith(".html")
         # A modifier left after the trailing ones are removed is out of place.
         or is_list_modifier(segment=segment)
     )
@@ -80,11 +82,11 @@ def strip_list_modifiers(*, segments: list[str]) -> list[str]:
     return remaining
 
 
-def resolve_target(*, url: str) -> ScanTarget:
-    """The category a list URL shows, always scanned as its sell/ list."""
+def resolve_category_path(*, url: str) -> str:
+    """The category a list URL shows, its trailing list modifiers dropped."""
     parts = urlsplit(url.strip())
-    if parts.scheme != "https" or parts.netloc != SSLV_HOST:
-        raise SslvError("not an https://www.ss.lv URL", url=url, retryable=False)
+    if parts.scheme != SSLV_SCHEME or parts.netloc != SSLV_HOST:
+        raise SslvError(f"not an {SSLV_ORIGIN} URL", url=url, retryable=False)
     if parts.query:
         raise SslvError("query strings are not supported", url=url, retryable=False)
     if not parts.path.startswith(LIST_PATH_PREFIX):
@@ -103,19 +105,54 @@ def resolve_target(*, url: str) -> ScanTarget:
                 url=url,
                 retryable=False,
             )
-    category_path = "/".join(segments)
-    display_url = f"{SSLV_ORIGIN}{LIST_PATH_PREFIX}{category_path}/sell/"
+    return "/".join(segments)
+
+
+def resolve_target(*, url: str | None, search: str | None) -> ScanTarget:
+    """A category's sell/ list, or a sell/ search inside it or site-wide (sslv_site.md "Search")."""
+    search = " ".join((search or "").split())
+    category_path = (
+        resolve_category_path(url=url) if url is not None and url.strip() else ""
+    )
+    if not category_path and not search:
+        raise SslvError("give a url, search words or both", url="", retryable=False)
+    category_url = f"{SSLV_ORIGIN}{LIST_PATH_PREFIX}" + (
+        f"{category_path}/" if category_path else ""
+    )
+    list_url = (
+        f"{category_url}{SEARCH_SEGMENT}/sell/" if search else f"{category_url}sell/"
+    )
     return ScanTarget(
         source=SSLV_SOURCE,
         category_path=category_path,
-        display_url=display_url,
-        payload={LIST_URL_KEY: display_url},
+        display_url=page_url_from_list_url(
+            list_url=list_url, search=search, page_number=1
+        ),
+        search=search,
+        payload={LIST_URL_KEY: list_url},
     )
 
 
 def list_page_url(*, target: ScanTarget, page_number: int) -> str:
-    list_url = target.payload[LIST_URL_KEY]
-    return list_url if page_number == 1 else f"{list_url}page{page_number}.html"
+    return page_url_from_list_url(
+        list_url=target.payload[LIST_URL_KEY],
+        search=target.search,
+        page_number=page_number,
+    )
+
+
+def filter_page_url(*, target: ScanTarget, page_number: int) -> str:
+    """A filtered list page: the list URL plus filter/ (sslv_site.md "Category Filters")."""
+    filter_url = f"{target.payload[LIST_URL_KEY]}{FILTER_SEGMENT}/"
+    return filter_url if page_number == 1 else f"{filter_url}page{page_number}.html"
+
+
+def page_url_from_list_url(*, list_url: str, search: str, page_number: int) -> str:
+    page_url = list_url if page_number == 1 else f"{list_url}page{page_number}.html"
+    # The page file goes before the query string (sslv_site.md "Search").
+    if search:
+        return f"{page_url}?{urlencode({QUERY_PARAMETER: search})}"
+    return page_url
 
 
 def category_path_from_detail_url(*, url: str) -> str:

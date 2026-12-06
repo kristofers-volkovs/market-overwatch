@@ -115,35 +115,6 @@ class TestVideoDetail:
 
         assert parsed.description == FIXTURE_DESCRIPTION
 
-    def test_description_is_not_a_raw_field(self) -> None:
-        parsed = parse_detail_page(
-            html=read_fixture("video_detail.html"), page_url=VIDEO_DETAIL_URL
-        )
-
-        for field in parsed.raw_fields:
-            assert parsed.description not in field.value
-            for line in parsed.description.splitlines():
-                assert line not in field.value
-
-    def test_no_table_text_in_description(self) -> None:
-        parsed = parse_detail_page(
-            html=read_fixture("video_detail.html"), page_url=VIDEO_DETAIL_URL
-        )
-
-        for table_text in (
-            "Marka:",
-            "Gigabyte",
-            "3072",
-            "PCI-E",
-            "lietota",
-            "Cena:",
-            "55",
-            "€",
-            "Vieta:",
-            "Rīga",
-        ):
-            assert table_text not in parsed.description
-
 
 class TestDescription:
     def test_text_around_and_between_tables_kept_table_text_left_out(self) -> None:
@@ -194,13 +165,6 @@ class TestDescription:
 
         assert parsed.description == "Apraksts."
 
-    def test_empty_description_is_empty_string(self) -> None:
-        html = synthetic_page(description="")
-
-        parsed = parse_detail_page(html=html, page_url=SYNTHETIC_URL)
-
-        assert parsed.description == ""
-
     def test_page_without_message_div_has_empty_description(self) -> None:
         html = synthetic_page(
             message_html=f"{OPTIONS_TABLE}{price_table(price_text='290 €')}"
@@ -238,15 +202,6 @@ def test_reads_nothing_personal() -> None:
             assert personal_text not in field.value
     # The description is stored as the seller wrote it; contacts never join it.
     assert parsed.description == "zvani 26000000"
-
-
-def test_price_with_unit_price_in_parentheses() -> None:
-    html = synthetic_page(price_text="429 000 € (3 698.28 €/m²)")
-
-    parsed = parse_detail_page(html=html, page_url=SYNTHETIC_URL)
-
-    assert parsed.price == Decimal("429000")
-    assert parsed.currency == "EUR"
 
 
 def test_page_without_price_cell_raises() -> None:

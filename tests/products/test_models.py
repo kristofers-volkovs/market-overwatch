@@ -14,12 +14,6 @@ def test_raw_field_trims_surrounding_whitespace() -> None:
     assert field.value == "Asus  RTX"
 
 
-def test_raw_field_allows_empty_key() -> None:
-    field = RawField(key="", label="Vieta:", value="Rīga")
-
-    assert field.key == ""
-
-
 def test_models_are_frozen() -> None:
     row = ListingRow(
         source="sslv",

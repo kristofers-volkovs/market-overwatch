@@ -10,11 +10,11 @@ All under `src/`.
 | `composition` | Composition root `build_app()`: wires everything, owns resource lifetimes |
 | `configs` | Configuration and the like, set up once and used throughout: `Settings`, `configure_logging`, `BaseAppError` and helpers. Imports nothing from `src` |
 | `db` | PostgreSQL: engine + session factory, migrations, ORM models (`db/models/`), repositories (`db/repositories/`) |
-| `products` | Source-neutral Pydantic models every scraper produces: `ListingRow`, `RawField`, `ScrapedProduct`. Imports nothing from `src` |
-| `scrapers` | One subpackage per source site, plus what they share: `ScraperProtocol`, `ScanTarget`, `ListingPage` (`scrapers/protocols.py`), `ScraperError` |
-| `scrapers/sslv` | ss.lv boundary: `SslvClient` (rate-gated, cookieless, retrying fetch), pure parsers (`list_parser`, `detail_parser`, `prices`), URL rules (`urls`: a pasted list URL resolves to its category's `sell/` list; robots-disallowed and malformed shapes are refused, see `sslv_site.md` "robots.txt"), `SslvScraper` implementing `ScraperProtocol` |
-| `app` | Use cases. Only layer coordinating others. Owns sessions and commits. `StatusService`; `ScrapeService` (one background scrape at a time, every list page read before any detail page, each ad fetched once per scrape with a repeat counted under the skip reason `duplicate`, CSV via `csv_export`, result handed to a `ScrapeNotifierProtocol`). Returns Pydantic DTOs (`app/dto.py`) |
-| `discord_bot` | Discord surface: `build_bot`, cogs in `discord_bot/cogs/` (`/ping`, `/scrape`), `ChannelNotifier` posting scrape results, message helpers (`formatting.py`). Calls injected services, formats DTOs |
+| `products` | Source-neutral Pydantic models every scraper produces: `ListingRow`, `RawField`, `ScrapedProduct`; filter models `FilterField`, `FilterChoice`, `FilterKind`, `FilterValue` (`products/filters.py`; a filter `key` is opaque above the scraper). Imports nothing from `src` |
+| `scrapers` | One subpackage per source site, plus what they share: `ScraperProtocol`, `ScanTarget` (with `search` and `filters`), `ListingPage` (`scrapers/protocols.py`), `ScraperError` |
+| `scrapers/sslv` | ss.lv boundary: `SslvClient` (rate-gated, retrying fetch, cookieless; `session()` gives one filtered scan's listing its own cookies), pure parsers (`list_parser`, `detail_parser`, `prices`, `filter_form`: fields, POST data, echo check), URL rules (`urls`: a pasted list URL resolves to its category's `sell/` list, search words to a `search-result/sell/?q=` URL; robots-disallowed and malformed shapes are refused, see `sslv_site.md` "robots.txt"), the one scheme, host and origin (`origin`), `SslvScraper` implementing `ScraperProtocol`. The only place that knows field names (`topt[8]`), `q`, `search-result` and `filter/` |
+| `app` | Use cases. Only layer coordinating others. Owns sessions and commits. `StatusService`; `ScrapeService` (`describe_filters` for the filter message; one background scrape at a time, every list page read before any detail page, each ad fetched once per scrape with a repeat counted under the skip reason `duplicate`, CSV via `csv_export`, result handed to a `ScrapeNotifierProtocol`); `filter_input` (the owner's filter input to `FilterValue`s, typed text matched against long option lists). Returns Pydantic DTOs (`app/dto.py`) |
+| `discord_bot` | Discord surface: `build_bot`, cogs in `discord_bot/cogs/` (`/ping`, `/scrape`), the filter message `FilterPrompt` (`filter_view.py`), `ChannelNotifier` posting scrape results, message helpers (`formatting.py`). Calls injected services, formats DTOs |
 
 Never rename `discord_bot` to `discord` — shadows the library.
 
@@ -22,7 +22,7 @@ Never rename `discord_bot` to `discord` — shadows the library.
 
 ```
 __main__     ->  composition  ->  everything
-discord_bot  ->  app, configs
+discord_bot  ->  app, products, configs
 app          ->  db, scrapers, products, configs
 db           ->  configs
 scrapers     ->  products, configs
@@ -76,7 +76,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 - **ss.lv → `scrapers/sslv`:** raw HTML never leaves `scrapers/sslv`; parser-local models `ParsedListing` and `ParsedDetail` stay inside it.
 - **`scrapers` → `app`:** `ListingPage` (with `ListingRow`s), `ScanTarget`, `ScrapedProduct`; parsers return Pydantic models or primitives (`parse_price` returns a `NamedTuple`, `parse_total_pages` an `int`). Errors cross as `ScraperError` (`SslvError` is a subclass); `app` catches `ScraperError`, never `SslvError`. Around the list read and each detail fetch `ScrapeService` catches any `Exception`: one odd page becomes an error line (`Type: text`), not a failed scrape. Conversion to ORM objects (when added) happens in `app` (only layer seeing both `scrapers` and `db`).
 - **Repository boundary:** ORM objects + `AsyncSession` → PostgreSQL rows; session opened per operation by service.
-- **`app` → `discord_bot`:** Pydantic DTOs from `app/dto.py` (`StatusReport`, `ScrapeStarted`, `ScanStats`, `CsvFile`). Errors cross as `src.app.exceptions` (`InvalidScrapeUrlError`, `ScrapeAlreadyRunningError`). ORM objects, sessions and `products` models never leave `app`.
+- **`app` → `discord_bot`:** Pydantic DTOs from `app/dto.py` (`StatusReport`, `ScrapeStarted`, `ScanStats`, `CsvFile`, `FilterForm`, `ChoiceMatch`). Errors cross as `src.app.exceptions` (`InvalidScrapeTargetError`, `ScrapeAlreadyRunningError`, `FilterFormError`, `FilterInputError`). ORM objects and sessions never leave `app`; of the `products` models only the filter models cross (`FilterField` inside `FilterForm`, `FilterValue` back into `start_scrape`), because the filter message reads them and `discord_bot` may not import `scrapers`. `ScrapedProduct` and `ListingRow` never leave `app`.
 - Primitive values (ad IDs, URLs, counts) may cross any boundary. Cogs pass primitives or request DTOs into service methods.
 
 ## Protocol Placement
@@ -91,8 +91,10 @@ No module-level `settings`, service, client or repository singletons. No import-
 - Commands answer anyone who can see them; there is no user check. Who can see them is set in Discord (`DISCORD_GUILD_ID`, Public Bot off).
 - `/scrape` first checks the bot's permissions in the channel (`interaction.app_permissions`): Send Messages (Send Messages in Threads when the channel is a thread) and Attach Files. If any is missing it replies ephemerally `I cannot post the CSV here: missing permission {names}.` and starts nothing; the interaction reply itself needs no permission, the later channel post does. Only then the service.
 - Commands that can fail handle errors at cog edge: known `src.app.exceptions` get their own short message; any other `Exception` → `handle_error` and a generic one. Replies ephemeral. Never send tracebacks or internals to Discord. `/ping` needs none — `StatusService.get_status` never raises.
+- `/scrape` takes `url`, `search` (both optional, at least one) and `pages`. After the permission check it defers (ephemeral) and asks `ScrapeService.describe_filters`; a running scrape is refused there, before any filter message. A bad target replies `Cannot scrape that URL: {reason}` (`Cannot scrape that: {reason}` without a url); a form that cannot be read (a category page without `#filter_frm` included) replies `Could not read the filters for that category. See the log.` and starts nothing. If Start fails because the scraper refuses the picked filters (`FilterFormError` from `start_scrape`), the message is edited to `Could not apply those filters. See the log.` instead; both are logged. A search, or a category whose form has no filter fields, has no filters (`describe_filters` gives `[]`) and starts at once; any other category edits the deferred reply into the filter message.
+- Filter message (`FilterPrompt`, a `discord.ui.View`, 15 min timeout): "Add filter" select (first 25 fields, warning logged above that), Clear, a confirm button whose label and `on_confirm` callback the caller passes (`/scrape`: Start), Cancel. Per field kind: `range_text` a min/max modal; `text`, and `choice` with more than 25 options, a one-input modal (matched by `filter_input.match_choice`); `choice` a dropdown view with Back; `range_choice` two dropdowns with Set and Back, each offering only the first 25 options (warning logged). Bad input (`FilterInputError`, text starting with the field label) is a separate ephemeral reply; the message is unchanged. Setting a field again replaces it.
 - Background results are channel messages, not interaction replies: `/scrape` replies at once with `ScrapeStarted`; `ChannelNotifier` later posts the summary (and the CSV attachment, if any products) in the channel the command came from, or a failure line when the service's own code failed. If posting the summary with its CSV fails, the service logs it and posts the summary once more without the file, with `csv_attach_failed=True` adding the line `The CSV could not be attached. See the log.`; a failed post is never reported as a failed scrape.
-- Messages naming a URL (the started reply, channel posts) are sent with `suppress_embeds=True`; a target URL is cut to `MAX_TARGET_URL_LENGTH` by `shorten` (`discord_bot/formatting.py`) so the message stays under 2000 characters.
+- Channel posts and the started text sent by a button are sent with `suppress_embeds=True`. A deferred reply is edited with `edit_original_response`, which cannot suppress embeds, so every ss.lv URL in the ephemeral replies is wrapped in `<...>` (`link_without_preview`) on both paths. A target URL is cut to `MAX_TARGET_URL_LENGTH` by `shorten` (`discord_bot/formatting.py`), and the search words and the joined filter lines each to `MAX_SEARCH_OR_FILTERS_LENGTH` (`search_and_filter_parts`, shared by the started text and the summary), so the message stays under 2000 characters.
 - Slash commands sync to `DISCORD_GUILD_ID` when set (instant), globally otherwise.
 
 ## Change-Placement Guide
@@ -100,13 +102,15 @@ No module-level `settings`, service, client or repository singletons. No import-
 | Change | Where it goes |
 |--------|--------------|
 | New ss.lv page type / parser | Pure function module in `scrapers/sslv/` returning `products` models or a parser-local Pydantic model; saved page in `tests/scrapers/sslv/fixtures/`. Read `sslv_site.md` first |
-| New ss.lv fetch behaviour | `SslvClient` in `scrapers/sslv/client.py`; update `SslvClientProtocol`. What the scraper fetches and in what order: `SslvScraper` in `scrapers/sslv/scraper.py` |
+| New ss.lv fetch behaviour | `SslvClient` in `scrapers/sslv/client.py`; update `SslvClientProtocol` (`SslvSessionProtocol` for session requests). What the scraper fetches and in what order: `SslvScraper` in `scrapers/sslv/scraper.py` |
+| New filter field kind | `FilterKind` in `products/filters.py`; ss.lv shape to kind in `scrapers/sslv/filter_form.py` (read, POST data, echo); input rules in `app/filter_input.py`; its input component in `FilterPrompt.field_picked` (`discord_bot/filter_view.py`) |
 | New store / source site | Subpackage `scrapers/<store>/` with a class implementing `ScraperProtocol` and its errors subclassing `ScraperError`; produces `products` models; wired in `build_app`. `ScrapeService` takes exactly one scraper; choosing a scraper per URL does not exist (see Not Decided) |
 | New shared product field | `products/models.py`; every scraper fills it |
 | New ORM model + migration | New module in `db/models/`, import it in `db/models/__init__.py`, then `make migrations title="..."`; review generated file |
 | New repository | Module in `db/repositories/`, extend `BaseRepository[T]` (add `base.py` with first repository), Protocol in `db/repositories/protocols.py` |
 | New service | Module in `app/`; Protocols + `session_factory` keyword-only; DTOs in `app/dto.py`; wire in `build_app` |
 | New slash command / cog | Command on existing cog or new module in `discord_bot/cogs/`, registered in `OverwatchBot.setup_hook` (`discord_bot/bot.py`); calls a service |
+| New view (message with components) | Module in `discord_bot/`, like `filter_view.py`; state in the view, rules and matching in an `app` module; a reused view takes its final action as a callback (`FilterPrompt(on_confirm=...)`) |
 | New runtime config knob | Field on `Settings` in `configs/settings.py` + `.env.template` (+ compose `environment:` if host and container differ) |
 | New outbound Discord message | Protocol in `app/protocols.py`, implemented in `discord_bot` (like `ChannelNotifier`), injected into service by `build_app` |
 | New error type | `BaseAppError` subclass in owning package's `exceptions.py` |

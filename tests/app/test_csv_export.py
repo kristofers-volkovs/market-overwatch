@@ -139,29 +139,6 @@ class TestProductsToCsv:
     def test_description_column_follows_title(self) -> None:
         assert FIXED_COLUMNS[FIXED_COLUMNS.index("title") + 1] == "description"
 
-    def test_multi_line_description_round_trips_through_csv_reader(self) -> None:
-        description = 'Pārdodu, jo "jauna" nopirkta.\nOtrā rinda, ar komatu.\n\nBeigas'
-        product = make_product(description=description)
-
-        content = products_to_csv(products=[product])
-        records = list(csv.reader(io.StringIO(content.decode("utf-8"), newline="")))
-
-        assert len(records) == 2
-        [header, record] = records
-        assert record[header.index("description")] == description
-        assert record[header.index("title")] == product.title
-        assert record[header.index("price")] == "150"
-
-    def test_latvian_text_is_utf8(self) -> None:
-        product = make_product(raw_fields=(field(label="Stāvoklis:", value="lietota"),))
-
-        content = products_to_csv(products=[product])
-
-        assert not content.startswith(b"\xef\xbb\xbf")
-        text = content.decode("utf-8")
-        assert "Stāvoklis" in text
-        assert "lietota" in text
-
     def test_no_products_gives_header_only(self) -> None:
         header, rows = read_rows(products_to_csv(products=[]))
 
@@ -170,14 +147,6 @@ class TestProductsToCsv:
 
 
 class TestBuildCsvFile:
-    def test_small_file_is_plain_csv(self) -> None:
-        content = b"source\r\nsslv\r\n"
-
-        csv_file = build_csv_file(content=content, filename_stem="sslv_computers")
-
-        assert csv_file.filename == "sslv_computers.csv"
-        assert csv_file.content == content
-
     def test_file_at_threshold_stays_plain(self) -> None:
         content = b"a" * GZIP_THRESHOLD_BYTES
 

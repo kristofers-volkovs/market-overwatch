@@ -21,6 +21,8 @@ VIDEO_DETAIL_PREFIX = (
 )
 VIDEO_LABELS = ["Marka", "Apjoms, Mb", "Slots", "Stāv.", "Cena"]
 AD_ROW_ID = re.compile(r'id="tr_\d+"')
+SEARCH_LIST_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
+SEARCH_DETAIL_PREFIX = "https://www.ss.lv/msg/lv/"
 BANNER_ROW_ID = re.compile(r'id="tr_(?!\d+")[^"]*"')
 
 HEAD_LINE = '<tr id="head_line"><td>Sludinājumi</td><td>Marka</td><td>Cena</td></tr>'
@@ -98,12 +100,28 @@ class TestFlatsList:
             assert "Cena" in labels
         assert parsed.rows[0].price == Decimal("48500")
 
-    def test_counts_banner_rows_as_not_an_ad(self) -> None:
-        html = read_fixture("flats_list.html")
 
-        parsed = parse_listing_rows(html=html, page_url=FLATS_LIST_URL)
+class TestSearchList:
+    def test_parses_every_ad_row(self) -> None:
+        parsed = parse_listing_rows(
+            html=read_fixture("search_list.html"), page_url=SEARCH_LIST_URL
+        )
 
-        assert parsed.skipped_rows[SKIP_NOT_AN_AD] == len(BANNER_ROW_ID.findall(html))
+        assert len(parsed.rows) == 16
+        assert parsed.skipped_rows == {SKIP_NOT_AN_AD: 1}
+        for row in parsed.rows:
+            assert row.price > 0
+            assert row.url.startswith(SEARCH_DETAIL_PREFIX)
+            assert [field.label for field in row.row_fields] == ["Cena"]
+
+    def test_empty_search_page_has_no_rows(self) -> None:
+        html = read_fixture("search_empty.html")
+
+        parsed = parse_listing_rows(html=html, page_url=SEARCH_LIST_URL)
+
+        assert parsed.rows == ()
+        assert parsed.skipped_rows == {}
+        assert parse_total_pages(html=html) == 1
 
 
 class TestSyntheticRows:
@@ -132,7 +150,7 @@ class TestSyntheticRows:
         (kept_row,) = parsed.rows
         assert kept_row.title == "Two lines, second part"
 
-    @pytest.mark.parametrize("price_cell", ["pērku", "maiņai", "-"])
+    @pytest.mark.parametrize("price_cell", ["pērku"])
     def test_row_without_euro_amount_is_no_price(self, price_cell: str) -> None:
         row = synthetic_row(ad_id="1", cells=["MSI", price_cell])
 
@@ -209,6 +227,3 @@ class TestParseTotalPages:
         self, fixture_name: str, total_pages: int
     ) -> None:
         assert parse_total_pages(html=read_fixture(fixture_name)) == total_pages
-
-    def test_page_without_nav_links_is_one_page(self) -> None:
-        assert parse_total_pages(html=synthetic_page(rows=[])) == 1

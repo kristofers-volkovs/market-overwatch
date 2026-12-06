@@ -28,7 +28,7 @@ The schedule, settings, the worker pool, error storage, `/workers`. `/scrape` ke
 ### Tables
 
 ```
-overwatch_targets  id, source, category_path, display_url, query, filters (json),
+overwatch_targets  id, source, category_path, display_url, search, filters (json),
                    payload (json), created_at, is_deleted, deleted_at
 products           id, source, source_id, url, category_path, first_seen_at
                    unique (source, source_id)
@@ -71,7 +71,7 @@ Scans run one at a time. Chunk 1's guard, which refuses a second `/scrape`, beco
 ### `/overwatch add`
 
 - Options `url`, `search`, as `/scrape`. Same filter message, final button "Add".
-- A target equal to an existing, not deleted one (same source, resolved target, query and filters) is refused.
+- A target equal to an existing, not deleted one (same source, resolved target, search and filters) is refused.
 - On Add: insert the target, reply with a confirmation, queue a deep scan (20 pages). No CSV is posted for this scan; the confirmation says the data will be under `/overwatch list`.
 
 ### `/overwatch list`

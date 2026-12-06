@@ -1,0 +1,164 @@
+"""Filter input from the owner to FilterValues, and typed text matched against long choice lists."""
+
+import difflib
+import re
+import unicodedata
+from typing import NamedTuple
+
+from src.app.dto import ChoiceMatch
+from src.app.exceptions import FilterInputError
+from src.products import FilterChoice, FilterField, FilterKind, FilterValue
+
+MAX_SUGGESTIONS = 10
+SUGGESTION_CUTOFF = 0.6
+WHOLE_NUMBER = re.compile(r"\d+")
+
+
+class RangeSide(NamedTuple):
+    """One side of a range: what the source gets, what the owner sees, and its rank."""
+
+    sent: str
+    shown: str
+    rank: int
+
+
+def build_range_value(*, field: FilterField, minimum: str, maximum: str) -> FilterValue:
+    """A range from two sides, either may be empty; text ranges take whole numbers only.
+
+    A minimum above the maximum is refused: by number for text, by choice order for choices.
+    """
+    minimum_side = parse_range_side(field=field, text=minimum.strip())
+    maximum_side = parse_range_side(field=field, text=maximum.strip())
+    if minimum_side is None and maximum_side is None:
+        raise FilterInputError(f"{field.label}: give a minimum, a maximum or both")
+    if (
+        minimum_side is not None
+        and maximum_side is not None
+        and minimum_side.rank > maximum_side.rank
+    ):
+        raise FilterInputError(f"{field.label}: minimum is above maximum")
+    return FilterValue(
+        key=field.key,
+        label=field.label,
+        minimum=minimum_side.sent if minimum_side else None,
+        maximum=maximum_side.sent if maximum_side else None,
+        display=range_display(
+            minimum=minimum_side.shown if minimum_side else None,
+            maximum=maximum_side.shown if maximum_side else None,
+        ),
+    )
+
+
+def build_text_value(*, field: FilterField, text: str) -> FilterValue:
+    trimmed_text = text.strip()
+    if not trimmed_text:
+        raise FilterInputError(f"{field.label}: give some text")
+    return FilterValue(
+        key=field.key, label=field.label, value=trimmed_text, display=trimmed_text
+    )
+
+
+def build_choice_value(*, field: FilterField, choice_value: str) -> FilterValue:
+    return choice_filter_value(
+        field=field, choice=find_offered_choice(field=field, choice_value=choice_value)
+    )
+
+
+def match_choice(*, field: FilterField, text: str) -> ChoiceMatch:
+    """The one choice whose label matches `text` ignoring case and diacritics, else labels to suggest."""
+    trimmed_text = text.strip()
+    if not trimmed_text:
+        raise FilterInputError(f"{field.label}: give some text")
+    folded_text = fold(text=trimmed_text)
+    folded_labels_and_choices = [
+        (fold(text=choice.label), choice) for choice in field.choices
+    ]
+    first_choice_by_folded_label: dict[str, FilterChoice] = {}
+    for folded_label, choice in folded_labels_and_choices:
+        first_choice_by_folded_label.setdefault(folded_label, choice)
+    exact_choice = first_choice_by_folded_label.get(folded_text)
+    if exact_choice is not None:
+        return ChoiceMatch(
+            filter_value=choice_filter_value(field=field, choice=exact_choice),
+            suggestions=(),
+        )
+    containing = [
+        choice
+        for folded_label, choice in folded_labels_and_choices
+        if folded_text in folded_label
+    ]
+    if len(containing) == 1:
+        return ChoiceMatch(
+            filter_value=choice_filter_value(field=field, choice=containing[0]),
+            suggestions=(),
+        )
+    if containing:
+        return ChoiceMatch(
+            filter_value=None,
+            suggestions=tuple(choice.label for choice in containing[:MAX_SUGGESTIONS]),
+        )
+    close_matches = difflib.get_close_matches(
+        folded_text,
+        list(first_choice_by_folded_label),
+        n=MAX_SUGGESTIONS,
+        cutoff=SUGGESTION_CUTOFF,
+    )
+    return ChoiceMatch(
+        filter_value=None,
+        suggestions=tuple(
+            first_choice_by_folded_label[match].label for match in close_matches
+        ),
+        suggestions_are_near_misses=True,
+    )
+
+
+def filter_line(*, filter_value: FilterValue) -> str:
+    return f"{filter_value.label}: {filter_value.display}"
+
+
+def fold(*, text: str) -> str:
+    """Casefolded, diacritics removed: 'Brīvības' becomes 'brivibas'."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(
+        character for character in decomposed if not unicodedata.combining(character)
+    )
+
+
+def range_display(*, minimum: str | None, maximum: str | None) -> str:
+    if minimum is not None and maximum is not None:
+        return f"{minimum} to {maximum}"
+    if minimum is not None:
+        return f"min {minimum}"
+    return f"max {maximum}"
+
+
+def parse_range_side(*, field: FilterField, text: str) -> RangeSide | None:
+    """None for an empty side; choices rank by their order, since their values are ids."""
+    if not text:
+        return None
+    if field.kind == FilterKind.RANGE_CHOICE:
+        choice = find_offered_choice(field=field, choice_value=text)
+        return RangeSide(
+            sent=choice.value, shown=choice.label, rank=field.choices.index(choice)
+        )
+    number = parse_whole_number(field=field, text=text)
+    return RangeSide(sent=str(number), shown=str(number), rank=number)
+
+
+def parse_whole_number(*, field: FilterField, text: str) -> int:
+    if WHOLE_NUMBER.fullmatch(text) is None:
+        raise FilterInputError(f"{field.label}: whole numbers only")
+    return int(text)
+
+
+def find_offered_choice(*, field: FilterField, choice_value: str) -> FilterChoice:
+    for choice in field.choices:
+        if choice.value == choice_value:
+            return choice
+    raise FilterInputError(f"{field.label}: {choice_value!r} is not one of the options")
+
+
+def choice_filter_value(*, field: FilterField, choice: FilterChoice) -> FilterValue:
+    return FilterValue(
+        key=field.key, label=field.label, value=choice.value, display=choice.label
+    )

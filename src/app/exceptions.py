@@ -3,9 +3,17 @@
 from src.configs import BaseAppError
 
 
-class InvalidScrapeUrlError(BaseAppError):
+class InvalidScrapeTargetError(BaseAppError):
     """The scraper rejected the URL; msg is its reason."""
 
 
 class ScrapeAlreadyRunningError(BaseAppError):
     """A scrape is still running; only one runs at a time."""
+
+
+class FilterFormError(BaseAppError):
+    """The filter form could not be read, or the scraper refused the filters."""
+
+
+class FilterInputError(BaseAppError):
+    """Filter input the owner typed or picked is not usable; msg is shown to the owner."""
