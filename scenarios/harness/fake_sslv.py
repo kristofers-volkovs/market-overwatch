@@ -23,17 +23,17 @@ class FakeSslvSite:
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.filter_posts: list[dict[str, str]] = []
-        self.transport = httpx.MockTransport(self.__handle)
+        self.transport = httpx.MockTransport(self.__respond)
         self.__pages: dict[str, str] = {}
         self.__prefixed_pages: dict[str, str] = {}
         self.__failures: dict[str, int] = {}
-        self.__filtered_pages: dict[str, str] = {}
+        self.__filtered_html_by_list: dict[str, str] = {}
         self.__filter_session_numbers = itertools.count(1)
         self.__issued_sessions: set[str] = set()
         # Session id -> the list URL whose filter that session holds.
-        self.__stored_filters: dict[str, str] = {}
-        self.__open = asyncio.Event()
-        self.__open.set()
+        self.__filtered_list_by_session: dict[str, str] = {}
+        self.__requests_released = asyncio.Event()
+        self.__requests_released.set()
 
     def serve(self, *, url: str, html: str) -> None:
         self.__pages[url] = html
@@ -43,15 +43,9 @@ class FakeSslvSite:
         self.__prefixed_pages[url_prefix] = html
 
     def serve_filter(self, *, list_url: str, html: str) -> None:
-        """The `filter/` steps of sslv_site.md "Category Filters" for this list.
-
-        A `filter/` GET without a session the fake issued gets a fresh `PHPSESSID` and
-        a redirect to the list. Every POST is recorded in `filter_posts`; only one with
-        such a session is stored. Once the session holds a form, `filter/` answers
-        `html` and `filter/pageN.html` the page served for that URL; anything else
-        redirects to the list.
-        """
-        self.__filtered_pages[list_url] = html
+        """Play sslv_site.md "Category Filters" for this list; `filter/` answers `html`
+        once the session holds a posted form (agent_docs/testing.md)."""
+        self.__filtered_html_by_list[list_url] = html
 
     def fail(self, *, url: str, status_code: int) -> None:
         """Answer `status_code` for this URL, even when it is also served."""
@@ -59,20 +53,20 @@ class FakeSslvSite:
 
     def pause(self) -> None:
         """Hold every request from now on until resume()."""
-        self.__open.clear()
+        self.__requests_released.clear()
 
     def resume(self) -> None:
-        self.__open.set()
+        self.__requests_released.set()
 
-    async def __handle(self, request: httpx.Request) -> httpx.Response:
+    async def __respond(self, request: httpx.Request) -> httpx.Response:
         # Recorded on arrival, so a held request already shows up.
         self.requests.append(request)
-        await self.__open.wait()
+        await self.__requests_released.wait()
         url = str(request.url)
         failure_status_code = self.__failures.get(url)
         if failure_status_code is not None:
             return html_response(status_code=failure_status_code, html=NOT_FOUND_HTML)
-        for list_url in self.__filtered_pages:
+        for list_url in self.__filtered_html_by_list:
             if url.startswith(list_url + FILTER_SEGMENT):
                 return self.__filter_step(request=request, list_url=list_url)
         html = self.__served_html(url=url)
@@ -102,7 +96,7 @@ class FakeSslvSite:
             form = dict(parse_qsl(request.content.decode(), keep_blank_values=True))
             self.filter_posts.append(form)
             if session_id is not None:
-                self.__stored_filters[session_id] = list_url
+                self.__filtered_list_by_session[session_id] = list_url
             # A path, not a full URL, as ss.lv sends it.
             return redirect_response(
                 location=list_path + FILTER_SEGMENT, set_cookie=FILTER_SID_COOKIE
@@ -116,11 +110,11 @@ class FakeSslvSite:
                 location=list_path,
                 set_cookie=f"{SESSION_COOKIE_NAME}={new_session_id}; Path=/; HttpOnly",
             )
-        if self.__stored_filters.get(session_id) != list_url:
+        if self.__filtered_list_by_session.get(session_id) != list_url:
             return redirect_response(location=list_path, set_cookie=None)
         url = str(request.url)
         html = (
-            self.__filtered_pages[list_url]
+            self.__filtered_html_by_list[list_url]
             if url == list_url + FILTER_SEGMENT
             else self.__served_html(url=url)
         )

@@ -22,7 +22,13 @@ from scenarios.harness.app import (
     run_scenario_app,
     scenario_database_exists,
 )
-from scenarios.harness.driver import PromptMessage
+from scenarios.harness.driver import (
+    DEFERRED_REPLY,
+    MESSAGE_REPLY,
+    MODAL_REPLY,
+    UPDATE_MESSAGE_REPLY,
+    BotMessage,
+)
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_discord import FakeDiscordServer
 from scenarios.harness.fake_sslv import FakeSslvSite
@@ -159,26 +165,19 @@ class TestFakeDiscordServer:
         finally:
             await server.stop()
 
-    async def test_webhook_messages_answer_message_objects(self) -> None:
+    async def test_original_response_edits_answer_one_message(self) -> None:
         server = FakeDiscordServer()
         await server.start()
-        webhook = f"{server.base_url}/webhooks/1/scenario-token"
+        original = f"{server.base_url}/webhooks/1/scenario-token/messages/@original"
         components = [{"type": 1, "components": []}]
         try:
             async with aiohttp.ClientSession() as client:
                 async with client.patch(
-                    f"{webhook}/messages/@original",
-                    json={"content": "first", "components": components},
+                    original, json={"content": "first", "components": components}
                 ) as response:
                     first_edit = await response.json()
-                async with client.patch(
-                    f"{webhook}/messages/@original", json={"components": []}
-                ) as response:
+                async with client.patch(original, json={"components": []}) as response:
                     second_edit = await response.json()
-                async with client.post(
-                    webhook, json={"content": "follow-up"}
-                ) as response:
-                    followup = await response.json()
             assert first_edit["components"] == components
             assert (second_edit["id"], second_edit["content"]) == (
                 first_edit["id"],
@@ -189,8 +188,6 @@ class TestFakeDiscordServer:
                 await server.wait_for_original_response(token="scenario-token")
                 == second_edit
             )
-            assert followup["content"] == "follow-up"
-            assert followup["id"] != first_edit["id"]
             assert server.unknown_requests == []
         finally:
             await server.stop()
@@ -199,7 +196,7 @@ class TestFakeDiscordServer:
 class TestInvoke:
     async def test_returns_the_recorded_reply(self, app: ScenarioApp) -> None:
         reply = await app.discord.invoke("ping")
-        assert reply.type == 4
+        assert reply.type == MESSAGE_REPLY
         assert reply.ephemeral is True
         assert reply.content is not None and reply.content.startswith("Pong!")
         assert reply.payload["data"]["content"] == reply.content
@@ -447,7 +444,7 @@ async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
     yield app
 
 
-async def open_prompt(*, app: ScenarioApp) -> PromptMessage:
+async def open_prompt(*, app: ScenarioApp) -> BotMessage:
     reply = await app.discord.invoke("components")
     return await app.discord.wait_for_original_response(reply=reply)
 
@@ -465,7 +462,7 @@ class TestComponents:
         self, components_app: ScenarioApp
     ) -> None:
         reply = await components_app.discord.invoke("components")
-        assert reply.type == 5
+        assert reply.type == DEFERRED_REPLY
         assert reply.ephemeral is True
         message = await components_app.discord.wait_for_original_response(reply=reply)
         assert message.content == PROMPT_CONTENT
@@ -482,7 +479,7 @@ class TestComponents:
     ) -> None:
         message = await open_prompt(app=components_app)
         reply = await components_app.discord.click(message=message, label="Press")
-        assert (reply.type, reply.content) == (7, "clicked")
+        assert (reply.type, reply.content) == (UPDATE_MESSAGE_REPLY, "clicked")
 
     async def test_choose_reaches_the_select_callback(
         self, components_app: ScenarioApp
@@ -494,24 +491,31 @@ class TestComponents:
         by_label = await components_app.discord.choose(
             message=message, placeholder="Pick a letter", value="Beta"
         )
-        assert (by_value.type, by_value.content) == (7, "chose a")
+        assert (by_value.type, by_value.content) == (UPDATE_MESSAGE_REPLY, "chose a")
         assert by_label.content == "chose b"
 
     async def test_modal_round_trip(self, components_app: ScenarioApp) -> None:
         message = await open_prompt(app=components_app)
         modal = await components_app.discord.click(message=message, label="Open form")
-        assert modal.type == 9
+        assert modal.type == MODAL_REPLY
         reply = await components_app.discord.submit_modal(
             message=message, modal=modal, values=["one", "two"]
         )
-        assert (reply.type, reply.content) == (7, "typed one and two")
+        assert (reply.type, reply.content) == (
+            UPDATE_MESSAGE_REPLY,
+            "typed one and two",
+        )
 
     async def test_new_ephemeral_message_reads_as_a_reply(
         self, components_app: ScenarioApp
     ) -> None:
         message = await open_prompt(app=components_app)
         reply = await components_app.discord.click(message=message, label="Refuse")
-        assert (reply.type, reply.content, reply.ephemeral) == (4, "refused", True)
+        assert (reply.type, reply.content, reply.ephemeral) == (
+            MESSAGE_REPLY,
+            "refused",
+            True,
+        )
 
     async def test_replaced_view_is_clickable(
         self, components_app: ScenarioApp
@@ -544,13 +548,14 @@ class TestComponents:
             )
 
 
-async def run_filter_steps(
-    *, client: httpx.AsyncClient, form: dict[str, str]
-) -> httpx.Response:
-    """The filtered scan's GET, POST, GET on `client`'s own cookie jar."""
-    await client.get(SSLV_FILTER_PAGE)
-    await client.post(SSLV_FILTER_PAGE, data=form)
-    return await client.get(SSLV_FILTER_PAGE)
+async def get_post_get_filter_page(
+    *, client: httpx.AsyncClient
+) -> tuple[httpx.Response, httpx.Response, httpx.Response]:
+    """GET filter/, POST FILTER_FORM, GET filter/ on `client`'s own cookie jar."""
+    first = await client.get(SSLV_FILTER_PAGE)
+    posted = await client.post(SSLV_FILTER_PAGE, data=FILTER_FORM)
+    filtered = await client.get(SSLV_FILTER_PAGE)
+    return first, posted, filtered
 
 
 class TestFakeSslvFilter:
@@ -558,9 +563,7 @@ class TestFakeSslvFilter:
         site = FakeSslvSite()
         site.serve_filter(list_url=SSLV_PAGE, html=FILTERED_HTML)
         async with httpx.AsyncClient(transport=site.transport) as client:
-            first = await client.get(SSLV_FILTER_PAGE)
-            posted = await client.post(SSLV_FILTER_PAGE, data=FILTER_FORM)
-            filtered = await client.get(SSLV_FILTER_PAGE)
+            first, posted, filtered = await get_post_get_filter_page(client=client)
         assert (first.status_code, first.headers["location"]) == (302, SSLV_LIST_PATH)
         assert "PHPSESSID=" in first.headers["set-cookie"]
         assert (posted.status_code, posted.headers["location"]) == (
@@ -588,7 +591,7 @@ class TestFakeSslvFilter:
             httpx.AsyncClient(transport=site.transport) as filtering,
             httpx.AsyncClient(transport=site.transport) as other,
         ):
-            filtered = await run_filter_steps(client=filtering, form=FILTER_FORM)
+            *_, filtered = await get_post_get_filter_page(client=filtering)
             await other.get(SSLV_FILTER_PAGE)
             unfiltered = await other.get(SSLV_FILTER_PAGE)
             assert filtering.cookies["PHPSESSID"] != other.cookies["PHPSESSID"]

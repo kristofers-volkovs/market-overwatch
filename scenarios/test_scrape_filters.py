@@ -1,20 +1,34 @@
 import re
 
-from scenarios.harness import PromptMessage, ScenarioApp, step
-from scenarios.harness.fake_sslv import request_cookies
-from scenarios.test_scrape import (
+from scenarios.harness import BotMessage, ScenarioApp, step
+from scenarios.harness.driver import (
+    MESSAGE_REPLY,
+    STRING_SELECT,
+    components_of_type,
+)
+from scenarios.harness.fake_sslv import (
+    FILTER_SEGMENT,
+    SESSION_COOKIE_NAME,
+    request_cookies,
+)
+from scenarios.harness.scrape_command import (
+    NO_FILTERS_PROMPT,
+    START_LABEL,
+    STARTED_TAIL,
+    VIDEO_CSV_FILENAME,
+    csv_rows,
+    invoke_scrape,
+)
+from scenarios.harness.sslv_pages import (
     DETAIL_HTML,
     DETAIL_URL_PREFIX,
     LIST_HTML,
     LIST_URL,
-    START_LABEL,
-    csv_rows,
     fixture_list_rows,
     read_fixture,
-    scrape_reply,
 )
 
-FILTER_URL = LIST_URL + "filter/"
+FILTER_URL = LIST_URL + FILTER_SEGMENT
 FILTERED_HTML = read_fixture("video_list_filtered.html")
 FILTERED_ADS, _ = fixture_list_rows(html=FILTERED_HTML)
 SEARCH_HTML = read_fixture("search_list.html")
@@ -29,7 +43,6 @@ CONDITION = "Stāv."
 USED = "lietota"
 FIELD_LABELS = ["Cena", "Marka", "Modelis", "Apjoms, Mb", "Slots", "Stāv."]
 FILTER_LINES = "Cena: max 300, Stāv.: lietota"
-NO_FILTERS_PROMPT = f"Filters for <{LIST_URL}>, 1 page(s)\nNo filters yet."
 FILTERED_PROMPT = (
     f"Filters for <{LIST_URL}>, 1 page(s)\n  Cena: max 300\n  Stāv.: lietota"
 )
@@ -43,26 +56,24 @@ FILTER_FIELD_NAMES = {
     "opt[131]",
     "opt[352]",
 }
-SESSION_COOKIE_NAME = "PHPSESSID"
 FILTER_SID_COOKIE_NAME = "sid"
-STARTED_TAIL = ", 1 page(s), about 1 min. The CSV will be posted in this channel."
-VIDEO_CSV_FILENAME = re.compile(r"sslv-video-\d{8}-\d{6}\.csv")
 SEARCH_CSV_FILENAME = re.compile(r"sslv-search-\d{8}-\d{6}\.csv")
 
 
-def select_options(*, message: PromptMessage, placeholder: str) -> list[str]:
-    return [
-        option["label"]
-        for row in message.components
-        for component in row["components"]
-        if component.get("placeholder") == placeholder
-        for option in component["options"]
+def select_options(*, message: BotMessage, placeholder: str) -> list[str]:
+    [select] = [
+        select
+        for select in components_of_type(
+            rows=message.components, component_type=STRING_SELECT
+        )
+        if select.get("placeholder") == placeholder
     ]
+    return [option["label"] for option in select["options"]]
 
 
 async def set_price_maximum(
-    *, app: ScenarioApp, prompt: PromptMessage, maximum: str
-) -> PromptMessage:
+    *, app: ScenarioApp, prompt: BotMessage, maximum: str
+) -> BotMessage:
     """Pick Cena and submit only a maximum; the prompt as the reply redrew it."""
     modal = await app.discord.choose(
         message=prompt, placeholder=ADD_FILTER, value=PRICE
@@ -74,8 +85,8 @@ async def set_price_maximum(
 
 
 async def add_price_and_condition(
-    *, app: ScenarioApp, prompt: PromptMessage
-) -> PromptMessage:
+    *, app: ScenarioApp, prompt: BotMessage
+) -> BotMessage:
     """Cena max 300 and Stāv. lietota; the prompt as last redrawn."""
     prompt = await set_price_maximum(app=app, prompt=prompt, maximum="300")
     picker_reply = await app.discord.choose(
@@ -117,7 +128,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
     app.sslv.serve(url=CATEGORY_SEARCH_URL, html=SEARCH_HTML)
 
     with step("1. the prompt lists no filters and offers the category's fields"):
-        prompt = await scrape_reply(app=app, url=LIST_URL)
+        prompt = await invoke_scrape(app=app, url=LIST_URL)
         assert prompt.content == NO_FILTERS_PROMPT
         assert select_options(message=prompt, placeholder=ADD_FILTER) == FIELD_LABELS
 
@@ -128,7 +139,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         refused = await app.discord.submit_modal(
             message=prompt, modal=modal, values=["", "abc"]
         )
-        assert (refused.type, refused.ephemeral) == (4, True)
+        assert (refused.type, refused.ephemeral) == (MESSAGE_REPLY, True)
         assert refused.content == "Cena: whole numbers only"
 
     with step("3. Cena max 300 and Stāv. lietota show in the prompt"):
@@ -181,7 +192,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
 
     with step("6. a filter ss.lv did not apply fails the scan, no file"):
         app.sslv.serve_filter(list_url=LIST_URL, html=LIST_HTML)
-        prompt = await scrape_reply(app=app, url=LIST_URL)
+        prompt = await invoke_scrape(app=app, url=LIST_URL)
         prompt = await add_price_and_condition(app=app, prompt=prompt)
         await app.discord.click(message=prompt, label=START_LABEL)
         message = await app.discord.wait_for_channel_message()
@@ -196,7 +207,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
 
     with step("7. a site-wide search starts at once, without filters or cookies"):
         requests_before = len(app.sslv.requests)
-        started_message = await scrape_reply(app=app, search="rtx 3060")
+        started_message = await invoke_scrape(app=app, search="rtx 3060")
         assert started_message.content == (
             f"Scrape started: <{SITE_WIDE_SEARCH_URL}>, search rtx 3060{STARTED_TAIL}"
         )
@@ -214,7 +225,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
 
     with step("8. a search inside the category reads its search-result list"):
         requests_before = len(app.sslv.requests)
-        started_message = await scrape_reply(app=app, url=LIST_URL, search="3060")
+        started_message = await invoke_scrape(app=app, url=LIST_URL, search="3060")
         assert started_message.content.startswith(
             f"Scrape started: <{CATEGORY_SEARCH_URL}>, search 3060, "
         ), started_message.content
@@ -226,7 +237,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
 
     with step("9. neither url nor search is refused without touching ss.lv"):
         requests_before = len(app.sslv.requests)
-        refusal = await scrape_reply(app=app)
+        refusal = await invoke_scrape(app=app)
         assert refusal.content == (
             "Cannot scrape that: give a url, search words or both"
         )

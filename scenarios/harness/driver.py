@@ -11,11 +11,12 @@ from discord import app_commands
 
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_discord import (
+    OWNER_USER,
     ChannelMessage,
     FakeDiscordServer,
     message_object,
 )
-from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
+from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID
 from src.discord_bot import OverwatchBot
 
 if TYPE_CHECKING:
@@ -30,10 +31,14 @@ EPHEMERAL_FLAG = 64
 SLASH_COMMAND_INTERACTION = 2
 COMPONENT_INTERACTION = 3
 MODAL_SUBMIT_INTERACTION = 5
-# Discord interaction callback types.
+# Discord interaction callback types: the `type` of a Reply.
+MESSAGE_REPLY = 4
+DEFERRED_REPLY = 5
 UPDATE_MESSAGE_REPLY = 7
 MODAL_REPLY = 9
+# Discord application command type.
 CHAT_INPUT_COMMAND = 1
+# Discord channel type.
 GUILD_TEXT_CHANNEL = 0
 # Discord component types.
 ACTION_ROW = 1
@@ -61,8 +66,8 @@ class Reply:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class PromptMessage:
-    """A message with components, as the bot last sent it."""
+class BotMessage:
+    """A message the bot sent, components or none, as the bot last sent it."""
 
     id: int
     content: str
@@ -85,15 +90,13 @@ def interaction_create_payload(
     interaction_id: int,
     token: str,
     guild_id: int,
-    user_id: int,
     interaction_type: int,
     data: dict[str, Any],
-    message: PromptMessage | None,
+    message: BotMessage | None,
 ) -> dict[str, Any]:
-    """A guild INTERACTION_CREATE with the keys discord.py 2.7.1 requires.
+    """A guild INTERACTION_CREATE from USER_ID with the keys discord.py 2.7.1 requires.
 
-    A component or modal interaction carries the message it came from: discord.py's
-    view store looks the view up by that message's id.
+    `message`: the one a component or modal is on; discord.py finds the view by its id.
     """
     payload: dict[str, Any] = {
         "id": str(interaction_id),
@@ -111,12 +114,7 @@ def interaction_create_payload(
             "position": 0,
         },
         "member": {
-            "user": {
-                "id": str(user_id),
-                "username": f"scenario-user-{user_id}",
-                "discriminator": "0",
-                "avatar": None,
-            },
+            "user": OWNER_USER,
             "roles": [],
             "joined_at": "2026-01-01T00:00:00+00:00",
             "deaf": False,
@@ -173,6 +171,22 @@ def components_of_type(
         for component in row["components"]
         if component["type"] == component_type
     ]
+
+
+def find_component(
+    *, message: BotMessage, component_type: int, key: str, wanted: str, noun: str
+) -> dict[str, Any]:
+    """The first component of the type whose `key` is `wanted`; else lists those present."""
+    components = components_of_type(
+        rows=message.components, component_type=component_type
+    )
+    for component in components:
+        if component.get(key) == wanted:
+            return component
+    present = ", ".join(str(component.get(key)) for component in components)
+    raise ScenarioHarnessError(
+        f"no {noun} {wanted!r} on message {message.id}; {noun}s present: {present}"
+    )
 
 
 def select_value(*, select: dict[str, Any], value: str) -> str:
@@ -259,7 +273,7 @@ class DiscordDriver:
             )
         return reply
 
-    async def wait_for_original_response(self, *, reply: Reply) -> PromptMessage:
+    async def wait_for_original_response(self, *, reply: Reply) -> BotMessage:
         """The message a deferred reply became, as the bot last edited it."""
         try:
             async with asyncio.timeout(REPLY_TIMEOUT_SECONDS):
@@ -271,23 +285,21 @@ class DiscordDriver:
                 f"the original response was not edited within {REPLY_TIMEOUT_SECONDS} "
                 "seconds; check the captured log"
             ) from None
-        return PromptMessage(
+        return BotMessage(
             id=int(message["id"]),
             content=message["content"],
             components=message["components"],
         )
 
-    async def click(self, *, message: PromptMessage, label: str) -> Reply:
+    async def click(self, *, message: BotMessage, label: str) -> Reply:
         """Click the button with this label on the message."""
-        buttons = components_of_type(rows=message.components, component_type=BUTTON)
-        button = next(
-            (button for button in buttons if button.get("label") == label), None
+        button = find_component(
+            message=message,
+            component_type=BUTTON,
+            key="label",
+            wanted=label,
+            noun="button",
         )
-        if button is None:
-            present = ", ".join(str(button.get("label")) for button in buttons)
-            raise ScenarioHarnessError(
-                f"no button {label!r} on message {message.id}; buttons present: {present}"
-            )
         return await self.__interact_with_message(
             interaction_type=COMPONENT_INTERACTION,
             message=message,
@@ -296,22 +308,16 @@ class DiscordDriver:
         )
 
     async def choose(
-        self, *, message: PromptMessage, placeholder: str, value: str
+        self, *, message: BotMessage, placeholder: str, value: str
     ) -> Reply:
         """Pick one option, by value or else by label, in the select with this placeholder."""
-        selects = components_of_type(
-            rows=message.components, component_type=STRING_SELECT
+        select = find_component(
+            message=message,
+            component_type=STRING_SELECT,
+            key="placeholder",
+            wanted=placeholder,
+            noun="select",
         )
-        select = next(
-            (select for select in selects if select.get("placeholder") == placeholder),
-            None,
-        )
-        if select is None:
-            present = ", ".join(str(select.get("placeholder")) for select in selects)
-            raise ScenarioHarnessError(
-                f"no select {placeholder!r} on message {message.id}; "
-                f"selects present: {present}"
-            )
         return await self.__interact_with_message(
             interaction_type=COMPONENT_INTERACTION,
             message=message,
@@ -324,7 +330,7 @@ class DiscordDriver:
         )
 
     async def submit_modal(
-        self, *, message: PromptMessage, modal: Reply, values: Sequence[str]
+        self, *, message: BotMessage, modal: Reply, values: Sequence[str]
     ) -> Reply:
         """Submit the modal `modal` opened, one value per text input in its order."""
         if modal.type != MODAL_REPLY:
@@ -365,7 +371,7 @@ class DiscordDriver:
             description=f"modal {modal_data.get('title')!r}",
         )
 
-    def message_from(self, *, reply: Reply, previous: PromptMessage) -> PromptMessage:
+    def message_from(self, *, reply: Reply, previous: BotMessage) -> BotMessage:
         """The message `previous` is after a type 7 reply edited it in place."""
         if reply.type != UPDATE_MESSAGE_REPLY:
             raise ScenarioHarnessError(
@@ -373,7 +379,7 @@ class DiscordDriver:
                 f"(type {UPDATE_MESSAGE_REPLY})"
             )
         data: dict[str, Any] = reply.payload.get("data", {})
-        return PromptMessage(
+        return BotMessage(
             id=previous.id,
             content=(data.get("content") or "")
             if "content" in data
@@ -399,12 +405,7 @@ class DiscordDriver:
         return message
 
     async def __wait_for_handlers(self) -> None:
-        """Wait until the bot has finished handling earlier interactions.
-
-        The fake answers a request before the bot reads the answer, and discord.py
-        stores a sent view or modal only after reading it. A person never clicks
-        that fast; a scenario would, and the click would reach no view.
-        """
+        """Wait until earlier interactions are handled, so a sent view is stored."""
         running = {task for task in self.__handler_tasks if not task.done()}
         self.__handler_tasks = running
         if not running:
@@ -422,7 +423,7 @@ class DiscordDriver:
         *,
         interaction_type: int,
         data: dict[str, Any],
-        message: PromptMessage,
+        message: BotMessage,
         description: str,
     ) -> Reply:
         """A component or modal interaction on `message`, once earlier ones are handled."""
@@ -447,7 +448,7 @@ class DiscordDriver:
         interaction_id: int,
         interaction_type: int,
         data: dict[str, Any],
-        message: PromptMessage | None,
+        message: BotMessage | None,
         command_error: asyncio.Future[app_commands.AppCommandError] | None,
     ) -> Reply | None:
         """Hand the interaction to the bot; its first reply, or None after the timeout.
@@ -459,7 +460,6 @@ class DiscordDriver:
             interaction_id=interaction_id,
             token=token,
             guild_id=self.__guild_id,
-            user_id=USER_ID,
             interaction_type=interaction_type,
             data=data,
             message=message,
