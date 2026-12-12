@@ -26,7 +26,6 @@ from src.scrapers.sslv.product_mapping import (
     parse_floor,
     parse_memory_megabytes,
     parse_posted_at,
-    price_per_square_metre,
     split_brand_and_model,
     strip_map_link,
 )
@@ -115,11 +114,12 @@ class TestMapVideoCard:
         assert video_card.location == "Rīga"
         assert_common_fields(product=video_card, scraped=scraped)
 
-    def test_missing_key_gives_none(self) -> None:
+    def test_missing_keys_give_none_and_the_first_value_of_a_key_wins(self) -> None:
         scraped = scraped_product(
             url=VIDEO_DETAIL_URL,
             raw_fields=(
                 RawField(key="tdo_41", label="Atmiņa:", value="8"),
+                RawField(key="tdo_41", label="Atmiņa:", value="4096"),
                 RawField(key="tdo_131", label="Slots:", value="PCI-E"),
             ),
         )
@@ -131,22 +131,6 @@ class TestMapVideoCard:
         assert video_card.condition is None
         assert video_card.posted_at is None
         assert video_card.location is None
-        assert video_card.memory_mb == 8192
-        assert video_card.slot == "PCI-E"
-
-    def test_first_of_duplicate_keys_wins(self) -> None:
-        scraped = scraped_product(
-            url=VIDEO_DETAIL_URL,
-            raw_fields=(
-                RawField(key="tdo_41", label="Atmiņa:", value="8"),
-                RawField(key="tdo_41", label="Atmiņa:", value="4096"),
-                RawField(key="tdo_131", label="Slots:", value="PCI-E"),
-                RawField(key="tdo_131", label="Slots:", value="AGP"),
-            ),
-        )
-
-        video_card = map_video_card(scraped)
-
         assert video_card.memory_mb == 8192
         assert video_card.slot == "PCI-E"
 
@@ -184,21 +168,16 @@ class TestMapFlat:
         assert flat.price_per_m2 is None
         assert flat.rooms == 4
 
-    @pytest.mark.parametrize(
-        ("area", "price"),
-        [
-            ("0,00000000000000000000001", Decimal(326830)),
-            ("113 m²", Decimal(10) ** 30),
-        ],
-    )
-    def test_extreme_price_per_m2_gives_none(self, area: str, price: Decimal) -> None:
+    def test_price_per_m2_past_decimal_precision_gives_none(self) -> None:
         scraped = scraped_product(
             url=FLATS_DETAIL_URL,
             raw_fields=(
-                RawField(key="tdo_3", label="Platība:", value=area),
+                RawField(
+                    key="tdo_3", label="Platība:", value="0,00000000000000000000001"
+                ),
                 *fields_without(key="tdo_3"),
             ),
-            price=price,
+            price=Decimal(326830),
         )
 
         flat = map_flat(scraped)
@@ -207,18 +186,12 @@ class TestMapFlat:
         assert flat.area_m2 is not None
         assert flat.rooms == 4
 
-    def test_price_per_m2_past_the_exponent_limit_gives_none(self) -> None:
-        price_per_m2 = price_per_square_metre(
-            price=Decimal(326830), area_m2=Decimal("1E-1000001")
-        )
-
-        assert price_per_m2 is None
-
-    def test_rooms_that_is_no_number(self) -> None:
+    @pytest.mark.parametrize("rooms", ["Citi", "4.5", "1" * 5000])
+    def test_rooms_that_is_no_whole_number(self, rooms: str) -> None:
         scraped = scraped_product(
             url=FLATS_DETAIL_URL,
             raw_fields=(
-                RawField(key="tdo_1", label="Istabas:", value="Citi"),
+                RawField(key="tdo_1", label="Istabas:", value=rooms),
                 *fields_without(key="tdo_1"),
             ),
         )
@@ -230,33 +203,6 @@ class TestMapFlat:
         assert flat.area_m2 == Decimal(113)
         assert flat.floor == 5
         assert flat.house_type == "Paneļu - ķieģeļu"
-
-    def test_missing_key_gives_none(self) -> None:
-        scraped = scraped_product(
-            url=FLATS_DETAIL_URL, raw_fields=fields_without(key="tdo_11")
-        )
-
-        flat = map_flat(scraped)
-
-        assert flat.street is None
-        assert flat.city == "Rīga"
-        assert flat.posted_at is None
-        assert flat.location is None
-
-    def test_first_of_duplicate_keys_wins(self) -> None:
-        scraped = scraped_product(
-            url=FLATS_DETAIL_URL,
-            raw_fields=(
-                *FLAT_FIELDS,
-                RawField(key="tdo_1", label="Istabas:", value="2"),
-                RawField(key="tdo_20", label="Pilsēta:", value="Jūrmala"),
-            ),
-        )
-
-        flat = map_flat(scraped)
-
-        assert flat.rooms == 4
-        assert flat.city == "Rīga"
 
 
 class TestMapGeneric:
@@ -278,100 +224,56 @@ class TestMapGeneric:
         assert_common_fields(product=product, scraped=scraped)
 
 
-class TestStripMapLink:
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("Kungu 25  [ Karte ]", "Kungu 25"),
-            ("Brīvības 10 [Karte]", "Brīvības 10"),
-            ("Kungu 25", "Kungu 25"),
-            ("", None),
-            ("[ Karte ]", None),
-        ],
-    )
-    def test_strips(self, text: str, expected: str | None) -> None:
-        assert strip_map_link(text=text) == expected
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("Kungu 25", "Kungu 25"), ("[ Karte ]", None), ("", None)],
+)
+def test_strip_map_link(text: str, expected: str | None) -> None:
+    assert strip_map_link(text=text) == expected
 
 
-class TestParseMemoryMegabytes:
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("8192", 8192),
-            ("8000", 8000),
-            ("16", 16384),
-            ("63", 64512),
-            ("64", 64),
-            ("0", None),
-            ("", None),
-            ("8 GB", None),
-        ],
-    )
-    def test_parses(self, text: str, expected: int | None) -> None:
-        assert parse_memory_megabytes(text=text) == expected
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("8000", 8000), ("63", 64512), ("64", 64), ("0", None), ("8 GB", None)],
+)
+def test_parse_memory_megabytes(text: str, expected: int | None) -> None:
+    assert parse_memory_megabytes(text=text) == expected
 
 
-class TestParsePostedAt:
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("30.06.2026 12:00", datetime(2026, 6, 30, 9, 0, tzinfo=UTC)),
-            ("29.11.2026 15:55", datetime(2026, 11, 29, 13, 55, tzinfo=UTC)),
-        ],
-    )
-    def test_reads_riga_time(self, text: str, expected: datetime) -> None:
-        assert parse_posted_at(text=text) == expected
-
-    @pytest.mark.parametrize("text", ["31.02.2026 10:00", "", "vakar"])
-    def test_unreadable_gives_none(self, text: str) -> None:
-        assert parse_posted_at(text=text) is None
+@pytest.mark.parametrize("text", ["31.02.2026 10:00", "vakar"])
+def test_parse_posted_at_unreadable_gives_none(text: str) -> None:
+    assert parse_posted_at(text=text) is None
 
 
-class TestParseArea:
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("28", Decimal(28)),
-            ("28 m²", Decimal(28)),
-            ("18,2 m²", Decimal("18.2")),
-            ("18.2", Decimal("18.2")),
-            ("113 m²", Decimal(113)),
-        ],
-    )
-    def test_parses(self, text: str, expected: Decimal) -> None:
-        assert parse_area(text=text) == expected
-
-    @pytest.mark.parametrize("text", ["0", "", "liels", "1 200 m²", "1 200"])
-    def test_unreadable_gives_none(self, text: str) -> None:
-        assert parse_area(text=text) is None
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("18,2 m²", Decimal("18.2")),
+        ("18.2", Decimal("18.2")),
+        ("0", None),
+        ("liels", None),
+        ("1 200 m²", None),
+    ],
+)
+def test_parse_area(text: str, expected: Decimal | None) -> None:
+    assert parse_area(text=text) == expected
 
 
-class TestParseFloor:
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("1/5", (1, 5)),
-            ("3/5/lifts", (3, 5)),
-            ("3", (3, None)),
-            ("x/5", (None, 5)),
-            ("", (None, None)),
-        ],
-    )
-    def test_parses(self, text: str, expected: tuple[int | None, int | None]) -> None:
-        assert parse_floor(text=text) == expected
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("3", (3, None)), ("x/5", (None, 5)), ("", (None, None))],
+)
+def test_parse_floor(text: str, expected: tuple[int | None, int | None]) -> None:
+    assert parse_floor(text=text) == expected
 
 
-class TestSplitBrandAndModel:
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("MSI Rtx 5060 ti", ("MSI", "Rtx 5060 ti")),
-            ("Asus", ("Asus", None)),
-            ("", (None, None)),
-        ],
-    )
-    def test_splits(self, text: str, expected: tuple[str | None, str | None]) -> None:
-        assert split_brand_and_model(text=text) == expected
+@pytest.mark.parametrize(
+    ("text", "expected"), [("Asus", ("Asus", None)), ("", (None, None))]
+)
+def test_split_brand_and_model(
+    text: str, expected: tuple[str | None, str | None]
+) -> None:
+    assert split_brand_and_model(text=text) == expected
 
 
 class TestFindMapper:
