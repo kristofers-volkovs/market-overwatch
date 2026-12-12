@@ -17,8 +17,18 @@ from src.app import (
     ScrapeService,
     StatusService,
     TargetResolver,
+    TargetScanService,
 )
 from src.app.protocols import ScrapeNotifierProtocol
+from src.db import (
+    OverwatchTarget,
+    OverwatchTargetRepository,
+    ProductRepository,
+    ReadRepository,
+    ScanRepository,
+    SnapshotRepository,
+)
+from src.db.repositories.protocols import ProductRepositoryProtocol
 from src.products import (
     FilterValue,
     GenericProduct,
@@ -48,6 +58,8 @@ SITE_WIDE_SEARCH_TARGET = ScanTarget(
 
 type ServePages = Callable[..., None]
 type WaitForNotification = Callable[[], Awaitable[None]]
+type AddStoredTarget = Callable[..., Awaitable[OverwatchTarget]]
+type BuildTargetScanService = Callable[..., TargetScanService]
 
 
 def make_row(*, source_id: str) -> ListingRow:
@@ -213,3 +225,62 @@ def scrape_service(
         now=lambda: FIXED_NOW,
         monotonic=lambda: next(monotonic_values),
     )
+
+
+@pytest.fixture
+def add_stored_target(session: AsyncSession) -> AddStoredTarget:
+    """Store a target built from a `ScanTarget` (TARGET by default) and flush."""
+
+    async def add(
+        *, target: ScanTarget = TARGET, is_deleted: bool = False
+    ) -> OverwatchTarget:
+        stored = OverwatchTarget(
+            source=target.source,
+            category_path=target.category_path,
+            display_url=target.display_url,
+            search=target.search,
+            filters=[filter_value.model_dump() for filter_value in target.filters],
+            payload=dict(target.payload),
+            created_at=FIXED_NOW,
+            is_deleted=is_deleted,
+            deleted_at=FIXED_NOW if is_deleted else None,
+        )
+        session.add(stored)
+        await session.flush()
+        return stored
+
+    return add
+
+
+@pytest.fixture
+def build_target_scan_service(
+    session_factory: async_sessionmaker[AsyncSession], scraper_mock: MagicMock
+) -> BuildTargetScanService:
+    """TargetScanService on real repositories and the fixed clock; the product repository may be replaced."""
+
+    def build(
+        *, product_repository: ProductRepositoryProtocol | None = None
+    ) -> TargetScanService:
+        monotonic_values: Iterator[float] = count(
+            start=100.0, step=MONOTONIC_STEP_SECONDS
+        )
+        return TargetScanService(
+            session_factory=session_factory,
+            scraper=scraper_mock,
+            target_repository=OverwatchTargetRepository(),
+            product_repository=product_repository or ProductRepository(),
+            snapshot_repository=SnapshotRepository(),
+            read_repository=ReadRepository(),
+            scan_repository=ScanRepository(),
+            now=lambda: FIXED_NOW,
+            monotonic=lambda: next(monotonic_values),
+        )
+
+    return build
+
+
+@pytest.fixture
+def target_scan_service(
+    build_target_scan_service: BuildTargetScanService,
+) -> TargetScanService:
+    return build_target_scan_service()

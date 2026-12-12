@@ -45,6 +45,25 @@ class ScanStats(BaseModel):
     filter_lines: tuple[str, ...] = ()
 
 
+class TargetScanStats(BaseModel):
+    """Outcome of one scan of a stored target; stored as the scan row's stats."""
+
+    model_config = ConfigDict(frozen=True)
+
+    pages_read: int
+    # Kept rows plus skipped rows.
+    rows_seen: int
+    new_products: int
+    # Rows of a product already stored, changed or not.
+    seen_products: int
+    snapshots_written: int
+    details_fetched: int
+    skipped_rows: dict[str, int]
+    # One line per failed list or detail page.
+    errors: tuple[str, ...]
+    elapsed_seconds: float
+
+
 class ScrapeStarted(BaseModel):
     """Acknowledgement of a scrape queued to run in the background."""
 

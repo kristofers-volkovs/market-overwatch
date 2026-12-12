@@ -7,6 +7,7 @@ from src.app.dto import (
     ScanStats,
     ScrapeStarted,
     StatusReport,
+    TargetScanStats,
 )
 from src.app.exceptions import (
     FilterFormError,
@@ -27,6 +28,7 @@ from src.app.scrape_service import MAX_PAGES, ScrapeService, filter_lines
 from src.app.scraper_registry import ScraperRegistry
 from src.app.status_service import StatusService
 from src.app.target_resolver import TargetResolver
+from src.app.target_scan_service import TargetScanService, scan_target_from_row
 
 __all__ = [
     "MAX_PAGES",
@@ -46,6 +48,8 @@ __all__ = [
     "StatusReport",
     "StatusService",
     "TargetResolver",
+    "TargetScanService",
+    "TargetScanStats",
     "UnknownSourceError",
     "build_choice_value",
     "build_range_value",
@@ -54,4 +58,5 @@ __all__ = [
     "filter_line",
     "filter_lines",
     "match_choice",
+    "scan_target_from_row",
 ]
