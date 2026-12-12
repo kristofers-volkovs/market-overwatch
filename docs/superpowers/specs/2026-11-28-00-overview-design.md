@@ -15,7 +15,7 @@ Every chunk ends with something the owner can do in Discord to see that it works
 | 1 | Scrape to CSV: scraper Protocol, ss.lv list and detail parsers, retries, `/scrape url pages`. Built; as built: end of its doc | `/scrape` a category, open the CSV |
 | 2 | Filters and search: read the filter form, one-at-a-time filter message, filtered scan, `search` option. Built; as built: end of its doc | `/scrape` with a price maximum, every row is under it |
 | 3 | Typed products: typed classes, ss.lv mapping table, typed CSV columns. Built; as built: end of its doc | Same `/scrape`, CSV has typed columns |
-| 4 | Storage and overwatch: targets, products, snapshots, reads, scans; `/overwatch add`, `/overwatch list` with Scan now, Remove, Download CSV | Add a target, list it, download its CSV, scan again and see only reads written |
+| 4 | Storage and overwatch: targets, products, snapshots, reads, scans; `/overwatch add`, `/overwatch list` with Scan now, Remove, Download CSV. Built; as built: end of its doc | Add a target, list it, download its CSV, scan again and see only reads written |
 | 5 | Workers and errors: pool of 3, live stats, errors with UUIDs, `/workers running`, `/workers history` | Watch two scans, open history, open an error |
 | 6 | Cron and settings: settings table, `/settings`, shallow and deep scans | Set the shallow interval to 2 minutes, see scans appear |
 | 7 | Logs in DB: log rows with scan id, daily cleaner | Query one scan's logs; lower retention, old rows go |
@@ -57,7 +57,7 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 
 - (owner) Filters are entered one at a time: a message lists the chosen filters with an "Add filter" dropdown; a range field opens a min/max popup, a choice field opens a dropdown. (As built in chunk 2: a choice field with more than 25 options takes typed text matched against its options, and a range of choices takes two dropdowns. The message is `FilterPrompt`, reused by every command that takes filters.)
 - (call) An ss.lv URL in a bot message is wrapped in `<...>` so Discord shows no link preview; search words and filters are written `search rtx 3060` and `filters Cena: max 300, Stāv.: lietota` (`discord_bot/formatting.py`, chunk 2). Later chunks' message mock-ups show content, not this wording.
-- (owner) A `/scrape` asked for while scans are running waits in a queue. Until the queue exists (chunk 4) it is refused, as chunk 1 does.
+- (owner) A `/scrape` asked for while scans are running waits in a queue. (As built in chunk 4: `ScanQueue`, one scan at a time, shared by `/scrape` and target scans; chunk 1's refusal is gone. Chunk 5 replaces it with the pool.)
 - (owner) `/workers running` shows only scans that have not finished (running, and waiting in the queue). `/workers history` shows finished scans, 5 per page.
 - (call) Scan results are posted as a normal channel message, not as a reply to the command. A 20-page scan takes about 20 minutes and Discord's reply window is 15.
 - (owner) Commands answer anyone who can see them. (Changed 2026-12-05: the owner check and `DISCORD_OWNER_ID` were removed. Was: (call) commands answer only the owner.)

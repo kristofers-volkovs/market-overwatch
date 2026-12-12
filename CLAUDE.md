@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Market Overwatch: personal ss.lv classifieds watcher driven by a Discord bot. `/scrape` reads an ss.lv category, narrowed by filters picked in a Discord message, or an ss.lv search, in the background and posts the ads as a CSV in the channel, with typed columns where the category is mapped. PostgreSQL is migrated at start and stores no ads. Single user, runs via Docker Compose.
+Market Overwatch: personal ss.lv classifieds watcher driven by a Discord bot. `/scrape` reads an ss.lv category, narrowed by filters picked in a Discord message, or an ss.lv search, in the background and posts the ads as a CSV in the channel, with typed columns where the category is mapped; it stores nothing. `/overwatch` names targets to watch: each scan of one stores products, snapshots (a new one only when the list row changed) and reads in PostgreSQL, migrated at start; `/overwatch list` scans, removes or gives the CSV of a target. Scans run one at a time in a queue `/scrape` shares. Single user, runs via Docker Compose.
 
 ## Stack
 
@@ -21,7 +21,7 @@ Python 3.14, uv, asyncio, discord.py, httpx, selectolax, SQLAlchemy 2 (async) + 
 ## Architecture
 
 Package `src` (the `src/` directory is the importable package; run with `python -m src`). Dependency direction, enforced by import-linter: `discord_bot` → `app` → `db` | `scrapers` → `products` → `configs`.
-Composition root: `src.composition.build_app()` — async context-managed factory wiring engine, migrations, sessions, ss.lv client and scraper, scrape notifier, services, bot.
+Composition root: `src.composition.build_app()` — async context-managed factory wiring engine, migrations, sessions, ss.lv client and scraper, scan queue, repositories, scrape notifier, services, bot.
 Entry point: `src.__main__.main()` — builds `Settings`, configures logging, runs the wired application, top-level error guard.
 `app` is the only layer coordinating others. `discord_bot` sees only services and their DTOs.
 
