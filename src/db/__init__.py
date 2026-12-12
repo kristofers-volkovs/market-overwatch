@@ -1,4 +1,4 @@
-"""PostgreSQL access: engine, session factory, migrations, ORM models and (later) repositories."""
+"""PostgreSQL access: engine, session factory, migrations, ORM models and repositories."""
 
 from src.db.engine import (
     build_engine,
@@ -16,15 +16,27 @@ from src.db.models import (
     Snapshot,
     StoredProduct,
 )
+from src.db.repositories import (
+    OverwatchTargetRepository,
+    ProductRepository,
+    ReadRepository,
+    ScanRepository,
+    SnapshotRepository,
+)
 
 __all__ = [
     "MigrationError",
     "OverwatchTarget",
+    "OverwatchTargetRepository",
+    "ProductRepository",
     "Read",
+    "ReadRepository",
     "Scan",
     "ScanKind",
+    "ScanRepository",
     "ScanStatus",
     "Snapshot",
+    "SnapshotRepository",
     "StorageError",
     "StoredProduct",
     "build_engine",
