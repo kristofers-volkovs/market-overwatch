@@ -76,7 +76,7 @@ A redirect in step 3 means the filter was not stored: fail the scan, do not fall
 
 ### Discord flow
 
-With a scrape already running, `/scrape` is refused at once, before any filter message, as in chunk 1 (owner).
+With a scrape already running, `/scrape` is refused at once, before any filter message, as in chunk 1 (owner). (Changed in chunk 4: nothing is refused. The filter message is shown while a scan runs, its one form request passing the same gate, and the scrape waits in the queue after Start.)
 
 After `/scrape url:...` passes chunk 1's channel permission check, the bot defers and asks an `app` service for the filter fields (the service calls `describe_filters`). If that fails, the reply is a short error and nothing starts. Otherwise it shows an ephemeral message:
 
@@ -103,7 +103,7 @@ Picking a field in "Add filter":
 - Setting a field again replaces its value. "Clear" removes all.
 - "Start" with no filters runs the plain chunk 1 scan.
 - The message stops working after 15 minutes without use; the owner runs the command again.
-- The filter message is one reusable component: chunk 4 uses it for `/overwatch add` with a different final button.
+- The filter message is one reusable component: chunk 4 uses it for `/overwatch add` with a different final button. (As built in chunk 4: `FilterPrompt` takes `pages` as optional and an `already_confirmed_reply`; both commands reach it through `confirm_or_prompt_for_filters` (`discord_bot/filter_view.py`) and reply to errors through `target_error_reply` (`discord_bot/formatting.py`).)
 - The result message's summary line lists the applied filters or the search words.
 
 ## Tests
@@ -134,9 +134,9 @@ Where the build departed from this doc. Detail: `agent_docs/`.
 - The echo is checked on every filtered page, not only the first. A POST whose `Location` is not `.../filter/`, or a redirect on the filtered GET, fails the scan as `filter was not stored`. A redirect on a later filtered page (`.../filter/pageN.html`) fails the scan as `filter was lost or the list shrank`: a lost filter session answers the same way, so it is not taken as the end of the list. Pages already read are kept and the scan is reported partial.
 - The POST carries every `topt[...]` / `opt[...]` name of the form, empty for unused ones, without `sid` (ss.lv stores it, verified 2026-12-05).
 - The session is `SslvClient.session()`, an async context manager yielding `fetch` and `redirect_location`. Its cookies sit in the session object and go out as a `Cookie` header on its own requests; the block spans the listing generator, so the cookies end with the listing.
-- `with_filters` on a search raises; `ScrapeService` reports it as `FilterFormError`. A `FilterFormError` at Start replies `Could not apply those filters. See the log.`; both filter replies are logged.
-- A second press of Start on the same message answers `Already started.` Blank text typed for a long `choice` field is refused like blank text elsewhere.
-- The filter message's first line is `Filters for <{list URL}>, N page(s)`, then `No filters yet.` or one `  {label}: {display}` line per filter (`Cena: max 300`). The view takes the confirm button's label and an `on_confirm` callback, for reuse in chunk 4.
+- `with_filters` on a search raises; `ScrapeService` reports it as `FilterFormError`. (Since chunk 4 `TargetResolver` (`app/target_resolver.py`) does this for `ScrapeService` and `OverwatchService` alike, and reads the filter form for both.) A `FilterFormError` at Start replies `Could not apply those filters. See the log.`; both filter replies are logged.
+- A second press of Start on the same message answers `Already started.` (`Already added.` on `/overwatch add`'s Add, chunk 4.) Blank text typed for a long `choice` field is refused like blank text elsewhere.
+- The filter message's first line is `Filters for <{list URL}>, N page(s)`, then `No filters yet.` or one `  {label}: {display}` line per filter (`Cena: max 300`). The view takes the confirm button's label and an `on_confirm` callback, for reuse in chunk 4. (Since chunk 4 the heading ends in `, N page(s)` only when `pages` is given; `/overwatch add` gives none.)
 - `range_text` takes whole numbers only and refuses a minimum above the maximum; `range_choice` refuses a minimum whose option comes after the maximum's; refusals are an ephemeral reply starting with the field label (`Cena: whole numbers only`), the message unchanged.
 - A `range_choice` field with more than 25 options offers only its first 25 in each dropdown, with a logged warning (not seen on ss.lv).
 - Typed text for a long `choice` field: an exact match ignoring case and diacritics wins, else the one option containing it; otherwise up to 10 suggestions: options containing it (`several options match: ...`), else close matches (`no option matches '...'; did you mean: ...`), or `no option matches`.
