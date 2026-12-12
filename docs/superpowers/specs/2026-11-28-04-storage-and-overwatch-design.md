@@ -42,8 +42,10 @@ scans              id, target_id (nullable), kind (shallow|deep|manual), status
 
 - `payload` and `filters` are the `ScanTarget` parts, stored as given and handed back to the scraper unchanged. As built in chunk 2: `payload` is `{"list_url": ...}`, `search` is the search words with whitespace collapsed (empty without search), `filters` is a list of `FilterValue` (`key`, `label`, `minimum`, `maximum`, `value`, `display`). `category_path` is empty for a site-wide search.
 - A stored filter is not checked when the target is loaded. The filtered scan reads the category's form again on every scan and refuses a key or option that is no longer in it, so a target whose filter ss.lv dropped fails every scan with an error line and reads nothing; there is no unfiltered fallback. The owner removes the target and adds it again.
-- `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped. `description` is the detail page's ad text as the seller wrote it.
+- `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped. `posted_at` and `location`, typed common fields of `Product` since chunk 3, are read from `raw_fields` by the mapper, so they need no column. `description` is the detail page's ad text as the seller wrote it.
 - `title` is the list row's text, the description's first ~75 characters. `row_fields` hold the row's data cells only, not that text.
+- A product's `category_path` is its own detail URL's path, not the target's. For real estate it carries the location (`real-estate/flats/riga/teika`); the type is found by prefix (`real-estate/flats`, chunk 3), so the location does not affect it. An ad has the same path whichever list shows it (verified 2026-12-12, `sslv_site.md` "URL Anatomy").
+- Targets may overlap (`flats/riga/all` and `flats/riga/teika`): the product is one row by `(source, source_id)` with reads from both targets' scans. Their rows have different columns (`Pagasts` in the `riga/all` list), which the label-set rule under "Scan of a target" covers: only a price change makes a snapshot across the two.
 - Repositories follow `agent_docs/conventions.md`; this chunk adds `BaseRepository`.
 
 ### Scan of a target
@@ -65,6 +67,7 @@ As in chunk 1, all list pages are read first, then each row is handled:
 - If the detail fetch for a new product fails: nothing is inserted for it, count the error; the next scan tries again.
 - Commit after every ad (owner): a crash loses at most the ad being handled.
 - Stats gain: new products, seen products, snapshots written, detail pages fetched.
+- A scan of a target stores the `ScrapedProduct` as scraped and does not call `to_product`: typing happens only when a CSV is built. `/scrape` keeps typing each ad as it is fetched (chunk 3).
 - A `scans` row is inserted at start (`running`) and completed at the end. Kind is `deep` in this chunk.
 - Filter failures (chunk 2: `filter was not stored`, `filter did not apply: ...`, `filter was lost or the list shrank`) arrive as an exception from the listing, like any failed list page: the rows of the pages already read are handled, the scan is `partial`. When the first page fails this way no row was read; whether that scan is `partial` or `failed` is left to the builder.
 - A filtered list has the same columns as the plain list of its category, so adding or changing nothing but a filter never changes the row shape.
@@ -96,11 +99,11 @@ Overwatch targets, page 1/2
 ```
 
 - 5 targets per page, only targets that are not deleted, oldest first.
-- Type and category come from the scraper's mapping for the target's category path (`generic` when unmapped or mixed; a site-wide search has an empty path, so always `generic`).
+- Type and category come from the scraper's mapping for the target's category path (`generic` when unmapped or mixed; a site-wide search has an empty path, so always `generic`). As built in chunk 3 they are the class names `product_type` and `product_category` (`video_card` and `electronics`, `flat` and `real_estate`, `generic` and `other`), and `ScraperProtocol` has only `to_product(scraped=)`: nothing yet answers "which class for this category path" without a product. This chunk adds that to the protocol and to `ScraperRegistry`; ss.lv's `find_mapper(category_path=)` already does the lookup inside its package.
 - URL, search words and filters are written as chunk 2 writes them (`link_without_preview`, `search_and_filter_parts` in `discord_bot/formatting.py`); the mock-up above shows the content only.
 - "Scan N" queues a deep scan of that target now and says so; refused with a short message if one is already queued or running. (Call: added so a target can be rescanned before the schedule exists in chunk 6; it stays afterwards.)
 - "Remove N" asks for confirmation ("Remove" / "Back"), then sets `is_deleted` and `deleted_at`. Products, snapshots, reads and scans stay. A scan in progress finishes.
-- "CSV N" posts a separate message with the file: every product that has a read from any scan of that target, latest snapshot each, built through `to_product`, columns by the chunk 3 rule. No products: a short message instead.
+- "CSV N" posts a separate message with the file: every product that has a read from any scan of that target, latest snapshot each, built through `ScraperRegistry.to_product` (`app`, chunk 3), columns by the chunk 3 rule: typed columns for a target on a mapped category, raw label columns for an unmapped one, common columns only for a search that spans categories. The `ScrapedProduct` rebuilt from a stored row needs a `scraped_at`; it is the snapshot's `created_at`. (Call.) A row whose `source` has no scraper raises `UnknownSourceError`; as in `/scrape` that row is left out and reported, the file still arrives. No products: a short message instead.
 - The message stops working after 15 minutes without use.
 
 ## Tests

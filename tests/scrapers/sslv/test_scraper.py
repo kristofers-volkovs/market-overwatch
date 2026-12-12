@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 import pytest
 from pytest_mock import MockerFixture
 
-from src.products import ListingRow
+from src.products import GenericProduct, ListingRow, ScrapedProduct, VideoCard
 from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
-from src.scrapers.sslv import SslvError, SslvScraper
+from src.scrapers.sslv import SslvError, SslvScraper, product_mapping
 from src.scrapers.sslv.list_parser import SSLV_SOURCE, parse_total_pages
 from src.scrapers.sslv.protocols import SslvClientProtocol
 from src.scrapers.sslv.urls import list_page_url, resolve_target
@@ -348,3 +348,71 @@ class TestFetchProduct:
         assert product.category_path == "electronics/computers/completing-pc/video"
         assert product.scraped_at == scraped_at
         assert product.raw_fields
+
+
+def scraped_product(*, source_id: str, category_path: str) -> ScrapedProduct:
+    return ScrapedProduct(
+        source=SSLV_SOURCE,
+        source_id=source_id,
+        url=f"https://www.ss.lv/msg/lv/{category_path}/{source_id}.html",
+        category_path=category_path,
+        title="Virsraksts",
+        description="Apraksts.",
+        price=Decimal(100),
+        currency="EUR",
+        raw_fields=(),
+        scraped_at=datetime(2026, 12, 12, 11, 0, tzinfo=UTC),
+    )
+
+
+def raise_value_error(scraped: ScrapedProduct) -> VideoCard:
+    raise ValueError(f"cannot map {scraped.source_id}")
+
+
+class TestToProduct:
+    def test_to_product_maps_by_the_products_own_category_path(
+        self, mocker: MockerFixture
+    ) -> None:
+        scraper: ScraperProtocol = SslvScraper(
+            client=mocker.AsyncMock(spec=SslvClientProtocol)
+        )
+        video = scraped_product(
+            source_id="bjboeb",
+            category_path="electronics/computers/completing-pc/video",
+        )
+        computer = scraped_product(
+            source_id="abcdef", category_path="electronics/computers/pc"
+        )
+
+        assert type(scraper.to_product(scraped=video)) is VideoCard
+        assert type(scraper.to_product(scraped=computer)) is GenericProduct
+
+    def test_to_product_falls_back_to_generic_when_a_mapper_raises(
+        self,
+        mocker: MockerFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(
+            product_mapping,
+            "CATEGORY_MAPPERS",
+            {"electronics/computers/completing-pc/video": raise_value_error},
+        )
+        scraper = SslvScraper(client=mocker.AsyncMock(spec=SslvClientProtocol))
+        scraped = scraped_product(
+            source_id="bjboeb",
+            category_path="electronics/computers/completing-pc/video",
+        )
+        caplog.set_level(logging.DEBUG)
+
+        product = scraper.to_product(scraped=scraped)
+
+        assert type(product) is GenericProduct
+        assert product.source_id == scraped.source_id
+        error_headings = [
+            record
+            for record in caplog.records
+            if record.levelno == logging.ERROR
+            and record.getMessage() == "ValueError: cannot map bjboeb"
+        ]
+        assert len(error_headings) == 1

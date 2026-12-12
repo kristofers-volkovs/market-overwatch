@@ -53,6 +53,7 @@ errors  id (uuid), scan_id (nullable), error_type, message, stack_trace, created
 - `stack_trace` is the full chain as `handle_error` renders it, with the traceback. `handle_error` only logs today, so split its rendering into a function in `configs` that returns the text, and have `handle_error` use it.
 - Saving goes through an error service in `app`; cogs call it at the command edge. If the save itself fails (database down), the error is logged to the console and nothing is raised.
 - Since chunk 2 the command edge has two more places. `scrape_error_reply` in `cogs/scrape.py` is the one point where `/scrape` logs a `FilterFormError` or an unexpected error, from the command and from the Start button alike. Component and modal callbacks of `FilterPrompt` (and of this chunk's views) have no handler of their own; an exception there reaches only discord.py's default logging, so views get an `on_error` that saves it.
+- Since chunk 3 one exception is caught below the scan: `SslvScraper.to_product` catches a mapping function that raises, logs it through `handle_error` and returns the product generic. It reaches no error row and no count. That is accepted: it means a bug in a mapper, the row is kept, and from chunk 7 the log line is in the database. (Call.) Typing also runs outside any scan, when a target's CSV is built (chunk 4); an exception there is a command-edge error with no scan.
 - The error count in the stats is the number of rows for that scan.
 
 ### `/workers running`

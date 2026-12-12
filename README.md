@@ -52,6 +52,7 @@ make run
 - `/scrape url:<ss.lv category list>` reads the category's filter form and shows a message where filters are added one at a time from "Add filter". Press Start to scrape, with or without filters. The message stops working after 15 minutes without use. ss.lv applies the filters itself; if it did not, the scrape fails with an error instead of returning unfiltered ads.
 - `/scrape search:rtx 3060` searches all of ss.lv; `/scrape url:<category> search:3060` searches inside the category. Searches have no filters and start at once.
 - `pages` (1 to 20, default 1) caps how many list pages are read. One scrape runs at a time. The summary and CSV are posted in the channel when it ends.
+- Every CSV starts with `source`, `source_id`, `url`, `category_path`, `title`, `description`, `price`, `currency`, `scraped_at`, `posted_at`, `location`. Video cards add `brand`, `model`, `memory_mb`, `slot`, `condition`; flats add `city`, `district`, `street`, `rooms`, `area_m2`, `floor`, `total_floors`, `series`, `house_type`, `price_per_m2`. A category with no mapping adds one column per ss.lv field label instead. Ads from several kinds at once, as a site-wide search gives, keep only the columns all of them have.
 
 ## Migrations
 

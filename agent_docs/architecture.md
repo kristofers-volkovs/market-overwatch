@@ -10,10 +10,10 @@ All under `src/`.
 | `composition` | Composition root `build_app()`: wires everything, owns resource lifetimes |
 | `configs` | Configuration and the like, set up once and used throughout: `Settings`, `configure_logging`, `BaseAppError` and helpers. Imports nothing from `src` |
 | `db` | PostgreSQL: engine + session factory, migrations, ORM models (`db/models/`), repositories (`db/repositories/`) |
-| `products` | Source-neutral Pydantic models every scraper produces: `ListingRow`, `RawField`, `ScrapedProduct`; filter models `FilterField`, `FilterChoice`, `FilterKind`, `FilterValue` (`products/filters.py`; a filter `key` is opaque above the scraper). Imports nothing from `src` |
-| `scrapers` | One subpackage per source site, plus what they share: `ScraperProtocol`, `ScanTarget` (with `search` and `filters`), `ListingPage` (`scrapers/protocols.py`), `ScraperError` |
-| `scrapers/sslv` | ss.lv boundary: `SslvClient` (rate-gated, retrying fetch, cookieless; `session()` gives one filtered scan's listing its own cookies), pure parsers (`list_parser`, `detail_parser`, `prices`, `filter_form`: fields, POST data, echo check), URL rules (`urls`: a pasted list URL resolves to its category's `sell/` list, search words to a `search-result/sell/?q=` URL; robots-disallowed and malformed shapes are refused, see `sslv_site.md` "robots.txt"), the one scheme, host and origin (`origin`), `SslvScraper` implementing `ScraperProtocol`. The only place that knows field names (`topt[8]`), `q`, `search-result` and `filter/` |
-| `app` | Use cases. Only layer coordinating others. Owns sessions and commits. `StatusService`; `ScrapeService` (`describe_filters` for the filter message; one background scrape at a time, every list page read before any detail page, each ad fetched once per scrape with a repeat counted under the skip reason `duplicate`, CSV via `csv_export`, result handed to a `ScrapeNotifierProtocol`); `filter_input` (the owner's filter input to `FilterValue`s, typed text matched against long option lists). Returns Pydantic DTOs (`app/dto.py`) |
+| `products` | Source-neutral Pydantic models every scraper produces: `ListingRow`, `RawField`, `ScrapedProduct`; filter models `FilterField`, `FilterChoice`, `FilterKind`, `FilterValue` (`products/filters.py`; a filter `key` is opaque above the scraper); typed products `Product` (common fields, `posted_at` and `location` among them, plus `raw_fields`; `typed_field_names()`), `GenericProduct` (fallback), `VideoCard`, `Flat` (`products/typed.py`; every typed field optional, no source format). Imports nothing from `src` |
+| `scrapers` | One subpackage per source site, plus what they share: `ScraperProtocol` (`to_product` types a `ScrapedProduct` by its own category), `ScanTarget` (with `search` and `filters`), `ListingPage` (`scrapers/protocols.py`), `ScraperError` |
+| `scrapers/sslv` | ss.lv boundary: `SslvClient` (rate-gated, retrying fetch, cookieless; `session()` gives one filtered scan's listing its own cookies), pure parsers (`list_parser`, `detail_parser`, `prices`, `filter_form`: fields, POST data, echo check), URL rules (`urls`: a pasted list URL resolves to its category's `sell/` list, search words to a `search-result/sell/?q=` URL; robots-disallowed and malformed shapes are refused, see `sslv_site.md` "robots.txt"), the one scheme, host and origin (`origin`), the mapping to typed products (`product_mapping`: `CATEGORY_MAPPERS`, category path to pure mapping function, longest whole-segment prefix of the product's own `category_path`, `map_generic` without a match; raw fields read by key, never by label), `SslvScraper` implementing `ScraperProtocol` (`to_product`: a mapping function that raises is logged and the product comes back generic). The only place that knows field names (`topt[8]`), `tdo_N` keys, `q`, `search-result` and `filter/` |
+| `app` | Use cases. Only layer coordinating others. Owns sessions and commits. `StatusService`; `ScrapeService` (`describe_filters` for the filter message; one background scrape at a time, every list page read before any detail page, each ad fetched once per scrape with a repeat counted under the skip reason `duplicate`, then typed through `ScraperRegistry`, CSV via `csv_export`, result handed to a `ScrapeNotifierProtocol`); `ScraperRegistry` (`scraper_registry.py`: scrapers by `source`, `to_product` on the one that made the product, `UnknownSourceError` for none); `csv_export` (common columns, then raw label columns when every product is generic, else only the typed fields every class present has, so a generic product in a mix leaves common columns only); `filter_input` (the owner's filter input to `FilterValue`s, typed text matched against long option lists). Returns Pydantic DTOs (`app/dto.py`) |
 | `discord_bot` | Discord surface: `build_bot`, cogs in `discord_bot/cogs/` (`/ping`, `/scrape`), the filter message `FilterPrompt` (`filter_view.py`), `ChannelNotifier` posting scrape results, message helpers (`formatting.py`). Calls injected services, formats DTOs |
 
 Never rename `discord_bot` to `discord` — shadows the library.
@@ -43,9 +43,9 @@ configs      ->  (nothing inside src)
 
 1. `build_engine` → `wait_for_database` → `run_migrations` (to head, every start, host and Docker)
 2. `build_session_factory` → `async_sessionmaker[AsyncSession]`
-3. `build_http_client` (`httpx.AsyncClient`: User-Agent, gzip, `follow_redirects=False`, timeout) → `SslvClient` → `SslvScraper`
+3. `build_http_client` (`httpx.AsyncClient`: User-Agent, gzip, `follow_redirects=False`, timeout) → `SslvClient` → `SslvScraper` → `ScraperRegistry` (that one scraper)
 4. `ChannelNotifier` (unbound; `OverwatchBot` binds it to itself)
-5. Services: `StatusService`, `ScrapeService` (scraper, notifier, request delay)
+5. Services: `StatusService`, `ScrapeService` (scraper, scraper registry, notifier, request delay)
 6. `build_bot` with the services, the notifier and `DISCORD_GUILD_ID`
 
 `sslv_transport` replaces the network under the HTTP client; only scenarios pass it.
@@ -64,7 +64,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 ## Dependency Injection
 
-- Boundary dependencies injected into constructors typed as Protocols: `ScrapeService` takes `ScraperProtocol` and `ScrapeNotifierProtocol`; `SslvScraper` takes `SslvClientProtocol`; repositories likewise.
+- Boundary dependencies injected into constructors typed as Protocols: `ScrapeService` takes `ScraperProtocol` and `ScrapeNotifierProtocol` (and the concrete `ScraperRegistry`, which holds `ScraperProtocol`s); `SslvScraper` takes `SslvClientProtocol`; repositories likewise.
 - `session_factory` is concrete `async_sessionmaker[AsyncSession]`, not a Protocol.
 - All constructor args keyword-only. Stored as double-underscore attributes.
 - Services built once, in `build_app`. Cogs receive services as keyword-only constructor args; never build their own, never import `composition`.
@@ -74,9 +74,9 @@ No module-level `settings`, service, client or repository singletons. No import-
 ## Schema-First Boundaries
 
 - **ss.lv → `scrapers/sslv`:** raw HTML never leaves `scrapers/sslv`; parser-local models `ParsedListing` and `ParsedDetail` stay inside it.
-- **`scrapers` → `app`:** `ListingPage` (with `ListingRow`s), `ScanTarget`, `ScrapedProduct`; parsers return Pydantic models or primitives (`parse_price` returns a `NamedTuple`, `parse_total_pages` an `int`). Errors cross as `ScraperError` (`SslvError` is a subclass); `app` catches `ScraperError`, never `SslvError`. Around the list read and each detail fetch `ScrapeService` catches any `Exception`: one odd page becomes an error line (`Type: text`), not a failed scrape. Conversion to ORM objects (when added) happens in `app` (only layer seeing both `scrapers` and `db`).
+- **`scrapers` → `app`:** `ListingPage` (with `ListingRow`s), `ScanTarget`, `ScrapedProduct`, a typed `Product` from `to_product`; parsers return Pydantic models or primitives (`parse_price` returns a `NamedTuple`, `parse_total_pages` an `int`). Errors cross as `ScraperError` (`SslvError` is a subclass); `app` catches `ScraperError`, never `SslvError`. Around the list read and each detail fetch and its typing `ScrapeService` catches any `Exception` (`UnknownSourceError` included): one odd page becomes an error line (`Type: text`), not a failed scrape. Conversion to ORM objects (when added) happens in `app` (only layer seeing both `scrapers` and `db`).
 - **Repository boundary:** ORM objects + `AsyncSession` → PostgreSQL rows; session opened per operation by service.
-- **`app` → `discord_bot`:** Pydantic DTOs from `app/dto.py` (`StatusReport`, `ScrapeStarted`, `ScanStats`, `CsvFile`, `FilterForm`, `ChoiceMatch`). Errors cross as `src.app.exceptions` (`InvalidScrapeTargetError`, `ScrapeAlreadyRunningError`, `FilterFormError`, `FilterInputError`). ORM objects and sessions never leave `app`; of the `products` models only the filter models cross (`FilterField` inside `FilterForm`, `FilterValue` back into `start_scrape`), because the filter message reads them and `discord_bot` may not import `scrapers`. `ScrapedProduct` and `ListingRow` never leave `app`.
+- **`app` → `discord_bot`:** Pydantic DTOs from `app/dto.py` (`StatusReport`, `ScrapeStarted`, `ScanStats`, `CsvFile`, `FilterForm`, `ChoiceMatch`). Errors cross as `src.app.exceptions` (`InvalidScrapeTargetError`, `ScrapeAlreadyRunningError`, `FilterFormError`, `FilterInputError`). ORM objects and sessions never leave `app`; of the `products` models only the filter models cross (`FilterField` inside `FilterForm`, `FilterValue` back into `start_scrape`), because the filter message reads them and `discord_bot` may not import `scrapers`. `ScrapedProduct`, `Product` and `ListingRow` never leave `app`.
 - Primitive values (ad IDs, URLs, counts) may cross any boundary. Cogs pass primitives or request DTOs into service methods.
 
 ## Protocol Placement
@@ -104,8 +104,10 @@ No module-level `settings`, service, client or repository singletons. No import-
 | New ss.lv page type / parser | Pure function module in `scrapers/sslv/` returning `products` models or a parser-local Pydantic model; saved page in `tests/scrapers/sslv/fixtures/`. Read `sslv_site.md` first |
 | New ss.lv fetch behaviour | `SslvClient` in `scrapers/sslv/client.py`; update `SslvClientProtocol` (`SslvSessionProtocol` for session requests). What the scraper fetches and in what order: `SslvScraper` in `scrapers/sslv/scraper.py` |
 | New filter field kind | `FilterKind` in `products/filters.py`; ss.lv shape to kind in `scrapers/sslv/filter_form.py` (read, POST data, echo); input rules in `app/filter_input.py`; its input component in `FilterPrompt.field_picked` (`discord_bot/filter_view.py`) |
-| New store / source site | Subpackage `scrapers/<store>/` with a class implementing `ScraperProtocol` and its errors subclassing `ScraperError`; produces `products` models; wired in `build_app`. `ScrapeService` takes exactly one scraper; choosing a scraper per URL does not exist (see Not Decided) |
-| New shared product field | `products/models.py`; every scraper fills it |
+| New store / source site | Subpackage `scrapers/<store>/` with a class implementing `ScraperProtocol` (its own mapping table for `to_product`) and its errors subclassing `ScraperError`; produces `products` models; wired in `build_app` and added to the `ScraperRegistry`. `ScrapeService` scans with exactly one scraper, the registry serves only `to_product`; choosing a scraper per URL does not exist (see Not Decided) |
+| New shared product field | Raw: `ScrapedProduct` in `products/models.py`. Typed: `Product` in `products/typed.py`, filled by every scraper's mapping (`common_fields` in `scrapers/sslv/product_mapping.py`), and a CSV column in `COMMON_COLUMNS` (`app/csv_export.py`) |
+| New typed product class | `Product` subclass in `products/typed.py` (class-level `product_type`, `product_category`; every field optional), exported from `products`; no migration |
+| New tracked category | Mapping function and a `CATEGORY_MAPPERS` row in `scrapers/sslv/product_mapping.py`; its `tdo_N` keys in `sslv_site.md`; a saved detail page for its tests |
 | New ORM model + migration | New module in `db/models/`, import it in `db/models/__init__.py`, then `make migrations title="..."`; review generated file |
 | New repository | Module in `db/repositories/`, extend `BaseRepository[T]` (add `base.py` with first repository), Protocol in `db/repositories/protocols.py` |
 | New service | Module in `app/`; Protocols + `session_factory` keyword-only; DTOs in `app/dto.py`; wire in `build_app` |
@@ -121,4 +123,4 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 Ask the owner before adding any of: alert rules, multi-store routing (choosing a scraper per URL).
 
-Not built yet but decided in `docs/superpowers/specs/` (build from the chunk's spec, do not ask again): database schema and domain models (chunks 3 and 4), scheduler and scan cadence and depth (chunk 6). Raw HTML is never stored (overview).
+Not built yet but decided in `docs/superpowers/specs/` (build from the chunk's spec, do not ask again): database schema (chunk 4), scheduler and scan cadence and depth (chunk 6). Raw HTML is never stored (overview).

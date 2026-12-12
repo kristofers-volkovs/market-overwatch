@@ -12,6 +12,7 @@ FIXTURES_DIRECTORY = (
 SSLV_ORIGIN = "https://www.ss.lv"
 LIST_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 DETAIL_URL_PREFIX = "https://www.ss.lv/msg/lv/"
+VIDEO_CATEGORY_PATH = "electronics/computers/completing-pc/video"
 AD_ROW_ID = re.compile(r"tr_(\d+)")
 
 
