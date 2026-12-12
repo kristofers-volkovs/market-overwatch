@@ -3,7 +3,7 @@
 import re
 from collections.abc import Callable
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, DecimalException
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
@@ -41,6 +41,7 @@ FLOOR_SEPARATOR = "/"
 PRICE_PER_M2_STEP = Decimal("0.01")
 WHOLE_NUMBER = re.compile(r"[0-9]+")
 LEADING_NUMBER = re.compile(r"[0-9]+(?:[.,][0-9]+)?")
+FOLLOWING_NUMBER = re.compile(r"\s+[0-9]")
 TRAILING_BRACKET_GROUP = re.compile(r"\[[^\[\]]*\]\s*$")
 WHITESPACE_RUN = re.compile(r"\s+")
 
@@ -163,10 +164,10 @@ def read_text(*, scraped: ScrapedProduct, key: str) -> str | None:
 
 
 def price_per_square_metre(*, price: Decimal, area_m2: Decimal) -> Decimal | None:
-    """Price over area to the cent, half up; None past Decimal's precision."""
+    """Price over area to the cent, half up; None past Decimal's limits."""
     try:
         return (price / area_m2).quantize(PRICE_PER_M2_STEP, ROUND_HALF_UP)
-    except InvalidOperation:
+    except DecimalException:
         return None
 
 
@@ -197,8 +198,10 @@ def parse_memory_megabytes(*, text: str) -> int | None:
 
 
 def parse_area(*, text: str) -> Decimal | None:
-    match = LEADING_NUMBER.match(text.strip())
-    if match is None:
+    """The leading number; None when another follows it, as in `1 200 m²`."""
+    stripped = text.strip()
+    match = LEADING_NUMBER.match(stripped)
+    if match is None or FOLLOWING_NUMBER.match(stripped, match.end()) is not None:
         return None
     area = Decimal(match.group().replace(",", "."))
     return area if area != 0 else None

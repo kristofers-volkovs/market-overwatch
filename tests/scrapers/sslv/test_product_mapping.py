@@ -26,6 +26,7 @@ from src.scrapers.sslv.product_mapping import (
     parse_floor,
     parse_memory_megabytes,
     parse_posted_at,
+    price_per_square_metre,
     split_brand_and_model,
     strip_map_link,
 )
@@ -206,6 +207,13 @@ class TestMapFlat:
         assert flat.area_m2 is not None
         assert flat.rooms == 4
 
+    def test_price_per_m2_past_the_exponent_limit_gives_none(self) -> None:
+        price_per_m2 = price_per_square_metre(
+            price=Decimal(326830), area_m2=Decimal("1E-1000001")
+        )
+
+        assert price_per_m2 is None
+
     def test_rooms_that_is_no_number(self) -> None:
         scraped = scraped_product(
             url=FLATS_DETAIL_URL,
@@ -327,12 +335,13 @@ class TestParseArea:
             ("28 m²", Decimal(28)),
             ("18,2 m²", Decimal("18.2")),
             ("18.2", Decimal("18.2")),
+            ("113 m²", Decimal(113)),
         ],
     )
     def test_parses(self, text: str, expected: Decimal) -> None:
         assert parse_area(text=text) == expected
 
-    @pytest.mark.parametrize("text", ["0", "", "liels"])
+    @pytest.mark.parametrize("text", ["0", "", "liels", "1 200 m²", "1 200"])
     def test_unreadable_gives_none(self, text: str) -> None:
         assert parse_area(text=text) is None
 

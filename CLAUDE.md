@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Market Overwatch: personal ss.lv classifieds watcher driven by a Discord bot. `/scrape` reads an ss.lv category, narrowed by filters picked in a Discord message, or an ss.lv search, in the background and posts the ads as a CSV in the channel, with typed columns for a mapped category (video cards, flats) and raw label columns otherwise. PostgreSQL is migrated at start and stores no ads. Single user, runs via Docker Compose.
+Market Overwatch: personal ss.lv classifieds watcher driven by a Discord bot. `/scrape` reads an ss.lv category, narrowed by filters picked in a Discord message, or an ss.lv search, in the background and posts the ads as a CSV in the channel, with typed columns for a mapped category (video cards, flats), raw label columns for an unmapped category, common columns only for a mix. PostgreSQL is migrated at start and stores no ads. Single user, runs via Docker Compose.
 
 ## Stack
 

@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import text
 
@@ -147,7 +147,7 @@ async def test_scrape_typed_columns(app: ScenarioApp) -> None:
             assert int(row["total_floors"]) == FLAT_TOTAL_FLOORS
             assert Decimal(row["price_per_m2"]) == (
                 Decimal(row["price"]) / Decimal(row["area_m2"])
-            ).quantize(CENT), row["price_per_m2"]
+            ).quantize(CENT, ROUND_HALF_UP), row["price_per_m2"]
 
     with step("3. an unmapped category: the common columns, then raw labels"):
         message = await scrape_category(app=app, url=DOGS_LIST_URL)
