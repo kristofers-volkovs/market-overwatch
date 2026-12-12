@@ -13,6 +13,7 @@ from src.app.exceptions import (
     FilterInputError,
     InvalidScrapeTargetError,
     ScrapeAlreadyRunningError,
+    UnknownSourceError,
 )
 from src.app.filter_input import (
     build_choice_value,
@@ -27,6 +28,7 @@ from src.app.scrape_service import (
     SKIP_DUPLICATE,
     ScrapeService,
 )
+from src.app.scraper_registry import ScraperRegistry
 from src.app.status_service import StatusService
 
 __all__ = [
@@ -43,8 +45,10 @@ __all__ = [
     "ScrapeAlreadyRunningError",
     "ScrapeService",
     "ScrapeStarted",
+    "ScraperRegistry",
     "StatusReport",
     "StatusService",
+    "UnknownSourceError",
     "build_choice_value",
     "build_range_value",
     "build_text_value",

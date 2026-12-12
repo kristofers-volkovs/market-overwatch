@@ -1,5 +1,3 @@
-import csv
-import io
 import re
 from decimal import Decimal
 
@@ -7,10 +5,13 @@ from sqlalchemy import text
 
 from scenarios.harness import ScenarioApp, step
 from scenarios.harness.scrape_command import (
+    COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
     START_LABEL,
     STARTED_TAIL,
+    VIDEO_CARD_COLUMNS,
     VIDEO_CSV_FILENAME,
+    csv_header,
     csv_rows,
     invoke_scrape,
 )
@@ -19,6 +20,7 @@ from scenarios.harness.sslv_pages import (
     DETAIL_URL_PREFIX,
     LIST_HTML,
     LIST_URL,
+    VIDEO_CATEGORY_PATH,
     fixture_list_rows,
 )
 
@@ -26,26 +28,6 @@ PASTED_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/tod
 SEARCH_URL = "https://www.ss.lv/lv/search-result/?q=rtx"
 FOREIGN_URL = "https://example.com/lv/x/"
 UNSERVED_LIST_URL = "https://www.ss.lv/lv/transport/cars/sell/"
-CATEGORY_PATH = "electronics/computers/completing-pc/video"
-CSV_FIXED_COLUMNS = [
-    "source",
-    "source_id",
-    "url",
-    "category_path",
-    "title",
-    "description",
-    "price",
-    "currency",
-    "scraped_at",
-]
-DETAIL_FIELD_COLUMNS = [
-    "Marka",
-    "Atmiņas apjoms, Mb",
-    "Slots",
-    "Stāvoklis",
-    "Vieta",
-    "Datums",
-]
 # The synthetic description in video_detail.html, its `<br>` breaks as newlines.
 FIXTURE_DESCRIPTION = (
     "Pārdodu video karti, strādā bez problēmām.\n"
@@ -94,7 +76,8 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
        scrape of it, 1 page.
     4. A second /scrape is refused while the first runs.
     5. ss.lv resumes; the summary and CSV arrive as a channel message. One
-       detail page fails with 404: it is reported and its row left out.
+       detail page fails with 404: it is reported and its row left out. The
+       CSV has the common columns, then the video card columns.
     6. ss.lv saw the list page twice (the filter form, then the list), then
        each row's detail page in list order; no cookie sent, the settings'
        User-Agent on every request.
@@ -167,18 +150,17 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
         [csv_bytes] = message.files.values()
-        header = next(csv.reader(io.StringIO(csv_bytes.decode("utf-8"))))
-        assert header[: len(CSV_FIXED_COLUMNS)] == CSV_FIXED_COLUMNS
-        for column in DETAIL_FIELD_COLUMNS:
-            assert column in header, column
+        assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
         rows = csv_rows(message=message)
         assert len(rows) == ROW_COUNT - 1
         for row in rows:
             assert row["source"] == "sslv"
-            assert row["category_path"] == CATEGORY_PATH
+            assert row["category_path"] == VIDEO_CATEGORY_PATH
             assert Decimal(row["price"]) > 0, row["price"]
             assert row["currency"] == "EUR"
             assert row["description"] == FIXTURE_DESCRIPTION
+            assert row["brand"] == "Gigabyte"
+            assert row["memory_mb"] == "3072"
         assert [row["source_id"] for row in rows] == [
             ad.source_id for ad in FETCHED_ADS
         ]

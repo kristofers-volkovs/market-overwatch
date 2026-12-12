@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from src.app import ScrapeService, StatusService
+from src.app import ScraperRegistry, ScrapeService, StatusService
 from src.configs import Settings, error_context
 from src.db import (
     build_engine,
@@ -76,12 +76,15 @@ async def build_app(
                 )
             with error_context("building ss.lv scraper"):
                 scraper = SslvScraper(client=sslv_client)
+            with error_context("building scraper registry"):
+                scraper_registry = ScraperRegistry(scrapers=[scraper])
             with error_context("building scrape notifier"):
                 scrape_notifier = ChannelNotifier()
             with error_context("building services"):
                 status_service = StatusService(session_factory=session_factory)
                 scrape_service = ScrapeService(
                     scraper=scraper,
+                    scraper_registry=scraper_registry,
                     notifier=scrape_notifier,
                     request_delay_seconds=settings.SSLV_REQUEST_DELAY_SECONDS,
                 )

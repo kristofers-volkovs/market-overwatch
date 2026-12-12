@@ -17,3 +17,7 @@ class FilterFormError(BaseAppError):
 
 class FilterInputError(BaseAppError):
     """Filter input the owner typed or picked is not usable; msg is shown to the owner."""
+
+
+class UnknownSourceError(BaseAppError):
+    """No scraper is registered for a product's source; a wiring mistake."""

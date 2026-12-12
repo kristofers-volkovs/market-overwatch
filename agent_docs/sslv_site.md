@@ -107,7 +107,7 @@ Columns by page type:
 - Row text truncated: video-card list ~74–76 chars cut mid-word, no ellipsis; site-wide search ~95 chars. Full text only on detail page. This row text is the start of the ad's description; the list parser keeps it as the row `title` (the CSV `title` column), so a title holds whatever the seller typed there.
 - Video-card "Marka" cell: brand and second line split by `<br>`; second line is seller free text (`3070`, `Rtx`, `Suprim x`) — not a reliable model field.
 
-## Detail Page (verified 2026-09-30; video card 2026-11-28)
+## Detail Page (verified 2026-09-30; video card 2026-11-28; flat value cells 2026-12-12)
 
 | Field | Selector |
 |-------|----------|
@@ -133,6 +133,22 @@ The description (`read_description` in `detail_parser.py`) is the div's own text
 `table.contacts_table` lies outside `#msg_div_msg`, so no contact text reaches the description. The list row's title snippet (see List and Search Rows) is kept apart as the title.
 
 Flats `tdo_N`: `20` city, `856` district, `11` street, `1` rooms, `3` area, `4` floor, `6` series, `2` house type, `1734` amenities. Other categories use other `N`; read labels from `td.ads_opt_name`.
+
+Flat value cells, one ad in `real-estate/flats/riga/centre` (2026-12-12, saved as `flats_detail.html`); the text is what `read_options` returns:
+
+| Cell | Text | Notes |
+|------|------|-------|
+| `tdo_20` city | `Rīga` | wrapped in `<b>` |
+| `tdo_856` district | `centrs` | wrapped in `<b>`, lower case |
+| `tdo_11` street | `Kungu 25  [ Karte ]` | street in `<b>`, then `<span class="td15">[<a class="ads_opt_link_map">Karte</a>]</span>`: the map link text arrives in the raw value, with spaces inside the brackets and two before them. The link's `onclick` carries the coordinates |
+| `tdo_1` rooms | `4` | plain number |
+| `tdo_3` area | `113 m²` | number, a space, the unit |
+| `tdo_4` floor | `5/5/lifts` | floor, total floors, then `lifts` when the house has one; the list row shows `5/5` |
+| `tdo_6` series | `Jaun.` | |
+| `tdo_2` house type | `Paneļu - ķieģeļu` | |
+| `tdo_8` price | `326 830 € (2 892.30 €/m²)` | the per-unit part is not kept; the list row had `Cena, m2` `2,892 €` |
+
+This ad had no `tdo_1734` row. Its contacts table had a `WWW:` row (a `/go/` redirect link) besides phone, e-mail and `Vieta:`. Area with decimals, a floor without a total and a street without a map link were not observed.
 
 Video cards `tdo_N`: `127` brand and model joined by a space (list row splits them with `<br>`; no separate model row), `41` memory Mb, `131` slot, `352` condition. List columns map to the same numbers.
 

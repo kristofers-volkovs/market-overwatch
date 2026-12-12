@@ -42,7 +42,7 @@ scans              id, target_id (nullable), kind (shallow|deep|manual), status
 
 - `payload` and `filters` are the `ScanTarget` parts, stored as given and handed back to the scraper unchanged. As built in chunk 2: `payload` is `{"list_url": ...}`, `search` is the search words with whitespace collapsed (empty without search), `filters` is a list of `FilterValue` (`key`, `label`, `minimum`, `maximum`, `value`, `display`). `category_path` is empty for a site-wide search.
 - A stored filter is not checked when the target is loaded. The filtered scan reads the category's form again on every scan and refuses a key or option that is no longer in it, so a target whose filter ss.lv dropped fails every scan with an error line and reads nothing; there is no unfiltered fallback. The owner removes the target and adds it again.
-- `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped. `description` is the detail page's ad text as the seller wrote it.
+- `raw_fields` is the detail page pairs, `row_fields` the list row pairs, both exactly as scraped. `posted_at` and `location`, typed common fields of `Product` since chunk 3, are read from `raw_fields` by the mapper, so they need no column. `description` is the detail page's ad text as the seller wrote it.
 - `title` is the list row's text, the description's first ~75 characters. `row_fields` hold the row's data cells only, not that text.
 - Repositories follow `agent_docs/conventions.md`; this chunk adds `BaseRepository`.
 
@@ -100,7 +100,7 @@ Overwatch targets, page 1/2
 - URL, search words and filters are written as chunk 2 writes them (`link_without_preview`, `search_and_filter_parts` in `discord_bot/formatting.py`); the mock-up above shows the content only.
 - "Scan N" queues a deep scan of that target now and says so; refused with a short message if one is already queued or running. (Call: added so a target can be rescanned before the schedule exists in chunk 6; it stays afterwards.)
 - "Remove N" asks for confirmation ("Remove" / "Back"), then sets `is_deleted` and `deleted_at`. Products, snapshots, reads and scans stay. A scan in progress finishes.
-- "CSV N" posts a separate message with the file: every product that has a read from any scan of that target, latest snapshot each, built through `to_product`, columns by the chunk 3 rule. No products: a short message instead.
+- "CSV N" posts a separate message with the file: every product that has a read from any scan of that target, latest snapshot each, built through `ScraperRegistry.to_product` (`app`, chunk 3), columns by the chunk 3 rule. No products: a short message instead.
 - The message stops working after 15 minutes without use.
 
 ## Tests

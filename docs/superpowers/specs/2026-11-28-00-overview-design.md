@@ -14,7 +14,7 @@ Every chunk ends with something the owner can do in Discord to see that it works
 |---|-------|---------------|
 | 1 | Scrape to CSV: scraper Protocol, ss.lv list and detail parsers, retries, `/scrape url pages`. Built; as built: end of its doc | `/scrape` a category, open the CSV |
 | 2 | Filters and search: read the filter form, one-at-a-time filter message, filtered scan, `search` option. Built; as built: end of its doc | `/scrape` with a price maximum, every row is under it |
-| 3 | Typed products: typed classes, ss.lv mapping table, typed CSV columns | Same `/scrape`, CSV has typed columns |
+| 3 | Typed products: typed classes, ss.lv mapping table, typed CSV columns. Built; as built: end of its doc | Same `/scrape`, CSV has typed columns |
 | 4 | Storage and overwatch: targets, products, snapshots, reads, scans; `/overwatch add`, `/overwatch list` with Scan now, Remove, Download CSV | Add a target, list it, download its CSV, scan again and see only reads written |
 | 5 | Workers and errors: pool of 3, live stats, errors with UUIDs, `/workers running`, `/workers history` | Watch two scans, open history, open an error |
 | 6 | Cron and settings: settings table, `/settings`, shallow and deep scans | Set the shallow interval to 2 minutes, see scans appear |

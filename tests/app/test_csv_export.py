@@ -1,16 +1,18 @@
 import csv
 import gzip
 import io
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytest
+
 from src.app.csv_export import (
-    FIXED_COLUMNS,
+    COMMON_COLUMNS,
     GZIP_THRESHOLD_BYTES,
     build_csv_file,
     products_to_csv,
 )
-from src.products import RawField, ScrapedProduct
+from src.products import Flat, GenericProduct, Product, RawField, VideoCard
 
 SCRAPED_AT = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
 
@@ -22,8 +24,8 @@ def make_product(
     description: str = "Strādā.\nAr lādētāju.",
     price: Decimal = Decimal("150"),
     raw_fields: tuple[RawField, ...] = (),
-) -> ScrapedProduct:
-    return ScrapedProduct(
+) -> GenericProduct:
+    return GenericProduct(
         source="sslv",
         source_id=source_id,
         url=f"https://www.ss.lv/msg/lv/electronics/computers/{source_id}.html",
@@ -34,6 +36,36 @@ def make_product(
         currency="EUR",
         raw_fields=raw_fields,
         scraped_at=SCRAPED_AT,
+    )
+
+
+def make_video_card(
+    *,
+    source_id: str = "card",
+    brand: str | None = "Gigabyte",
+    model: str | None = "RTX 3060",
+    memory_mb: int | None = 8192,
+) -> VideoCard:
+    return VideoCard(
+        **make_product(
+            source_id=source_id,
+            raw_fields=(field(label="Marka:", value="Gigabyte"),),
+        ).model_dump(),
+        brand=brand,
+        model=model,
+        memory_mb=memory_mb,
+        slot="PCI-E",
+        condition="lietota",
+    )
+
+
+def make_flat(*, source_id: str = "flat") -> Flat:
+    return Flat(
+        **make_product(source_id=source_id, price=Decimal("74000")).model_dump(),
+        city="Rīga",
+        rooms=1,
+        area_m2=Decimal("18.2"),
+        price_per_m2=Decimal("4065.93"),
     )
 
 
@@ -48,7 +80,7 @@ def read_rows(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
 
 
 class TestProductsToCsv:
-    def test_header_has_fixed_columns_then_labels_in_first_seen_order(self) -> None:
+    def test_header_has_common_columns_then_labels_in_first_seen_order(self) -> None:
         products = [
             make_product(
                 source_id="first",
@@ -68,7 +100,7 @@ class TestProductsToCsv:
 
         header, _ = read_rows(products_to_csv(products=products))
 
-        assert header == [*FIXED_COLUMNS, "Marka", "Slots", "Vieta"]
+        assert header == [*COMMON_COLUMNS, "Marka", "Slots", "Vieta"]
 
     def test_label_with_and_without_colon_is_one_column(self) -> None:
         products = [
@@ -78,7 +110,7 @@ class TestProductsToCsv:
 
         header, rows = read_rows(products_to_csv(products=products))
 
-        assert header == [*FIXED_COLUMNS, "Marka"]
+        assert header == [*COMMON_COLUMNS, "Marka"]
         assert [row["Marka"] for row in rows] == ["Dell", "HP"]
 
     def test_missing_label_is_empty_cell(self) -> None:
@@ -92,8 +124,11 @@ class TestProductsToCsv:
         assert rows[0]["Vieta"] == ""
         assert rows[1]["Marka"] == ""
 
-    def test_fixed_values(self) -> None:
-        product = make_product(price=Decimal("290.50"))
+    def test_common_values(self) -> None:
+        posted_at = datetime(2026, 12, 10, 9, 15, tzinfo=timezone(timedelta(hours=2)))
+        product = make_product(price=Decimal("290.50")).model_copy(
+            update={"posted_at": posted_at, "location": "Rīga, Centrs"}
+        )
 
         _, rows = read_rows(products_to_csv(products=[product]))
 
@@ -107,6 +142,8 @@ class TestProductsToCsv:
         assert row["price"] == "290.50"
         assert row["currency"] == "EUR"
         assert datetime.fromisoformat(row["scraped_at"]) == SCRAPED_AT
+        assert datetime.fromisoformat(row["posted_at"]) == posted_at
+        assert row["location"] == "Rīga, Centrs"
 
     def test_duplicate_label_values_are_joined(self) -> None:
         product = make_product(
@@ -118,7 +155,7 @@ class TestProductsToCsv:
 
         header, rows = read_rows(products_to_csv(products=[product]))
 
-        assert header == [*FIXED_COLUMNS, "Piezīmes"]
+        assert header == [*COMMON_COLUMNS, "Piezīmes"]
         assert rows[0]["Piezīmes"] == "a; b"
 
     def test_commas_quotes_and_newlines_survive(self) -> None:
@@ -131,19 +168,62 @@ class TestProductsToCsv:
 
         header, rows = read_rows(products_to_csv(products=[product]))
 
-        assert header == [*FIXED_COLUMNS, "Atmiņas apjoms, Mb"]
+        assert header == [*COMMON_COLUMNS, "Atmiņas apjoms, Mb"]
         assert len(rows) == 1
         assert rows[0]["Atmiņas apjoms, Mb"] == value
         assert rows[0]["title"] == title
 
     def test_description_column_follows_title(self) -> None:
-        assert FIXED_COLUMNS[FIXED_COLUMNS.index("title") + 1] == "description"
+        assert COMMON_COLUMNS[COMMON_COLUMNS.index("title") + 1] == "description"
 
     def test_no_products_gives_header_only(self) -> None:
         header, rows = read_rows(products_to_csv(products=[]))
 
-        assert header == list(FIXED_COLUMNS)
+        assert header == list(COMMON_COLUMNS)
         assert rows == []
+
+    def test_common_columns_are_the_product_fields(self) -> None:
+        assert list(COMMON_COLUMNS) == [
+            name for name in Product.model_fields if name != "raw_fields"
+        ]
+
+    def test_one_typed_class_gives_its_typed_columns(self) -> None:
+        products = [
+            make_video_card(source_id="a"),
+            make_video_card(source_id="b", brand=None, memory_mb=None),
+        ]
+
+        header, rows = read_rows(products_to_csv(products=products))
+
+        assert header == [
+            *COMMON_COLUMNS,
+            "brand",
+            "model",
+            "memory_mb",
+            "slot",
+            "condition",
+        ]
+        assert [row["brand"] for row in rows] == ["Gigabyte", ""]
+        assert [row["memory_mb"] for row in rows] == ["8192", ""]
+
+    @pytest.mark.parametrize(
+        "products",
+        [
+            [make_video_card(), make_flat()],
+            [make_video_card(), make_product()],
+            [make_product(), make_video_card()],
+        ],
+        ids=["video_and_flat", "video_then_generic", "generic_then_video"],
+    )
+    def test_mix_of_classes_gives_common_columns_only(
+        self, products: list[Product]
+    ) -> None:
+        header, rows = read_rows(products_to_csv(products=products))
+
+        assert header == list(COMMON_COLUMNS)
+        assert [row["source_id"] for row in rows] == [
+            product.source_id for product in products
+        ]
 
 
 class TestBuildCsvFile:
