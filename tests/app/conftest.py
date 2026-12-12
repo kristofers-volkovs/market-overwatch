@@ -12,6 +12,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app import (
+    OverwatchService,
     ScanQueue,
     ScraperRegistry,
     ScrapeService,
@@ -24,9 +25,15 @@ from src.db import (
     OverwatchTarget,
     OverwatchTargetRepository,
     ProductRepository,
+    Read,
     ReadRepository,
+    Scan,
+    ScanKind,
     ScanRepository,
+    ScanStatus,
+    Snapshot,
     SnapshotRepository,
+    StoredProduct,
 )
 from src.db.repositories.protocols import ProductRepositoryProtocol
 from src.products import (
@@ -59,6 +66,10 @@ SITE_WIDE_SEARCH_TARGET = ScanTarget(
 type ServePages = Callable[..., None]
 type WaitForNotification = Callable[[], Awaitable[None]]
 type AddStoredTarget = Callable[..., Awaitable[OverwatchTarget]]
+type AddStoredProduct = Callable[..., Awaitable[StoredProduct]]
+type AddStoredSnapshot = Callable[..., Awaitable[Snapshot]]
+type AddStoredScan = Callable[..., Awaitable[Scan]]
+type AddStoredRead = Callable[..., Awaitable[Read]]
 type BuildTargetScanService = Callable[..., TargetScanService]
 
 
@@ -232,7 +243,10 @@ def add_stored_target(session: AsyncSession) -> AddStoredTarget:
     """Store a target built from a `ScanTarget` (TARGET by default) and flush."""
 
     async def add(
-        *, target: ScanTarget = TARGET, is_deleted: bool = False
+        *,
+        target: ScanTarget = TARGET,
+        is_deleted: bool = False,
+        created_at: datetime = FIXED_NOW,
     ) -> OverwatchTarget:
         stored = OverwatchTarget(
             source=target.source,
@@ -241,7 +255,7 @@ def add_stored_target(session: AsyncSession) -> AddStoredTarget:
             search=target.search,
             filters=[filter_value.model_dump() for filter_value in target.filters],
             payload=dict(target.payload),
-            created_at=FIXED_NOW,
+            created_at=created_at,
             is_deleted=is_deleted,
             deleted_at=FIXED_NOW if is_deleted else None,
         )
@@ -284,3 +298,123 @@ def target_scan_service(
     build_target_scan_service: BuildTargetScanService,
 ) -> TargetScanService:
     return build_target_scan_service()
+
+
+@pytest.fixture
+def add_stored_product(session: AsyncSession) -> AddStoredProduct:
+    """Store a product of TARGET's category by default and flush."""
+
+    async def add(
+        *,
+        source_id: str,
+        source: str = "sslv",
+        category_path: str = TARGET.category_path,
+    ) -> StoredProduct:
+        product = StoredProduct(
+            source=source,
+            source_id=source_id,
+            url=f"https://www.ss.lv/msg/lv/{category_path}/{source_id}.html",
+            category_path=category_path,
+            first_seen_at=FIXED_NOW,
+        )
+        session.add(product)
+        await session.flush()
+        return product
+
+    return add
+
+
+@pytest.fixture
+def add_stored_snapshot(session: AsyncSession) -> AddStoredSnapshot:
+    async def add(
+        *,
+        product: StoredProduct,
+        title: str = "Card",
+        price: Decimal = Decimal("100"),
+        raw_fields: Sequence[RawField] = (),
+        created_at: datetime = FIXED_NOW,
+    ) -> Snapshot:
+        snapshot = Snapshot(
+            product_id=product.id,
+            title=title,
+            description=f"Description of {product.source_id}.",
+            price=price,
+            currency="EUR",
+            raw_fields=[raw_field.model_dump() for raw_field in raw_fields],
+            row_fields=[],
+            created_at=created_at,
+        )
+        session.add(snapshot)
+        await session.flush()
+        return snapshot
+
+    return add
+
+
+@pytest.fixture
+def add_stored_scan(session: AsyncSession) -> AddStoredScan:
+    async def add(
+        *,
+        target: OverwatchTarget,
+        status: ScanStatus = ScanStatus.FINISHED,
+        finished_at: datetime | None = FIXED_NOW,
+    ) -> Scan:
+        scan = Scan(
+            target_id=target.id,
+            kind=ScanKind.DEEP,
+            status=status,
+            stats={},
+            started_at=FIXED_NOW,
+            finished_at=finished_at,
+        )
+        session.add(scan)
+        await session.flush()
+        return scan
+
+    return add
+
+
+@pytest.fixture
+def add_stored_read(session: AsyncSession) -> AddStoredRead:
+    async def add(*, snapshot: Snapshot, scan: Scan) -> Read:
+        read = Read(
+            product_id=snapshot.product_id,
+            snapshot_id=snapshot.id,
+            scan_id=scan.id,
+            read_at=FIXED_NOW,
+        )
+        session.add(read)
+        await session.flush()
+        return read
+
+    return add
+
+
+@pytest.fixture
+def target_scan_service_mock(mocker: MockerFixture) -> AsyncMock:
+    """A scan service that scans nothing; the real one is `target_scan_service`."""
+    mock: AsyncMock = mocker.AsyncMock(spec=TargetScanService)
+    return mock
+
+
+@pytest.fixture
+def overwatch_service(
+    session_factory: async_sessionmaker[AsyncSession],
+    target_resolver: TargetResolver,
+    scan_queue: ScanQueue,
+    target_scan_service_mock: AsyncMock,
+    scraper_registry: ScraperRegistry,
+) -> OverwatchService:
+    """OverwatchService on real repositories, a real queue and a scan service that scans nothing."""
+    return OverwatchService(
+        session_factory=session_factory,
+        target_resolver=target_resolver,
+        scan_queue=scan_queue,
+        target_scan_service=target_scan_service_mock,
+        scraper_registry=scraper_registry,
+        target_repository=OverwatchTargetRepository(),
+        product_repository=ProductRepository(),
+        snapshot_repository=SnapshotRepository(),
+        scan_repository=ScanRepository(),
+        now=lambda: FIXED_NOW,
+    )

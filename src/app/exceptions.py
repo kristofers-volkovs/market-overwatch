@@ -17,3 +17,15 @@ class FilterInputError(BaseAppError):
 
 class UnknownSourceError(BaseAppError):
     """No scraper is registered for a product's source; a wiring mistake."""
+
+
+class DuplicateTargetError(BaseAppError):
+    """An equal target is already watched."""
+
+
+class TargetNotFoundError(BaseAppError):
+    """No such target, or it was removed."""
+
+
+class ScanAlreadyQueuedError(BaseAppError):
+    """The target has a scan waiting or running."""

@@ -1,6 +1,6 @@
 """Pydantic DTOs returned by services. The only service output other layers see."""
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from src.products import FilterField, FilterValue
 
@@ -102,3 +102,62 @@ class ChoiceMatch(BaseModel):
     filter_value: FilterValue | None
     suggestions: tuple[str, ...]
     suggestions_are_near_misses: bool = False
+
+
+class OverwatchTargetAdded(BaseModel):
+    """A target stored and its first scan queued."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target_id: int
+    target_url: str
+    # Search words, empty without search.
+    search: str
+    # One "Label: display" line per filter.
+    filter_lines: tuple[str, ...]
+    # Page cap of the queued scan.
+    pages: int
+    # Scans to run before this one, the running one included.
+    scans_ahead: int
+
+
+class OverwatchTargetSummary(BaseModel):
+    """One watched target as the list shows it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target_id: int
+    # Position in the whole list, from 1.
+    number: int
+    product_type: str
+    product_category: str
+    target_url: str
+    search: str
+    filter_lines: tuple[str, ...]
+    # Latest finish of any scan, whatever its status.
+    last_scan_at: AwareDatetime | None
+    # Distinct products read by any scan of the target.
+    product_count: int
+
+
+class OverwatchTargetPage(BaseModel):
+    """One page of the watched targets."""
+
+    model_config = ConfigDict(frozen=True)
+
+    targets: tuple[OverwatchTargetSummary, ...]
+    # From 1; 1 when there are no targets.
+    page: int
+    # 0 when there are no targets.
+    page_count: int
+
+
+class TargetCsv(BaseModel):
+    """A target's stored products as a CSV; no file when no row is left."""
+
+    model_config = ConfigDict(frozen=True)
+
+    csv_file: CsvFile | None
+    product_count: int
+    # Rows that could not be typed, logged.
+    rows_left_out: int
