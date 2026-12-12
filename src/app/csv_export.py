@@ -69,28 +69,29 @@ def label_values(*, product: Product, columns: Sequence[str]) -> list[str]:
     ]
 
 
+def field_values(*, product: Product, columns: Sequence[str]) -> list[str]:
+    return [cell_text(getattr(product, column)) for column in columns]
+
+
 def products_to_csv(*, products: Sequence[Product]) -> bytes:
     """UTF-8 CSV: common columns, then raw labels when all are generic, else the shared typed fields."""
-    all_generic = all(isinstance(product, GenericProduct) for product in products)
-    if all_generic:
+    if all(isinstance(product, GenericProduct) for product in products):
         extra_columns = label_columns(products=products)
+        extra_values = label_values
     else:
         extra_columns = typed_columns(products=products)
+        extra_values = field_values
 
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
     writer.writerow([*COMMON_COLUMNS, *extra_columns])
     for product in products:
-        common_values = [
-            cell_text(getattr(product, column)) for column in COMMON_COLUMNS
-        ]
-        if all_generic:
-            extra_values = label_values(product=product, columns=extra_columns)
-        else:
-            extra_values = [
-                cell_text(getattr(product, column)) for column in extra_columns
+        writer.writerow(
+            [
+                *field_values(product=product, columns=COMMON_COLUMNS),
+                *extra_values(product=product, columns=extra_columns),
             ]
-        writer.writerow([*common_values, *extra_values])
+        )
     return buffer.getvalue().encode("utf-8")
 
 

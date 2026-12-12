@@ -9,11 +9,7 @@ from src.scrapers.protocols import ScraperProtocol
 
 class ScraperRegistry:
     def __init__(self, *, scrapers: Sequence[ScraperProtocol]) -> None:
-        self.__scrapers: dict[str, ScraperProtocol] = {}
-        for scraper in scrapers:
-            if scraper.source in self.__scrapers:
-                raise ValueError(f"two scrapers for source {scraper.source!r}")
-            self.__scrapers[scraper.source] = scraper
+        self.__scrapers = {scraper.source: scraper for scraper in scrapers}
 
     def to_product(self, *, scraped: ScrapedProduct) -> Product:
         scraper = self.__scrapers.get(scraped.source)

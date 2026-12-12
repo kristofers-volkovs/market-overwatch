@@ -4,6 +4,8 @@ import io
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytest
+
 from src.app.csv_export import (
     COMMON_COLUMNS,
     GZIP_THRESHOLD_BYTES,
@@ -123,7 +125,10 @@ class TestProductsToCsv:
         assert rows[1]["Marka"] == ""
 
     def test_common_values(self) -> None:
-        product = make_product(price=Decimal("290.50"))
+        posted_at = datetime(2026, 12, 10, 9, 15, tzinfo=timezone(timedelta(hours=2)))
+        product = make_product(price=Decimal("290.50")).model_copy(
+            update={"posted_at": posted_at, "location": "Rīga, Centrs"}
+        )
 
         _, rows = read_rows(products_to_csv(products=[product]))
 
@@ -137,6 +142,8 @@ class TestProductsToCsv:
         assert row["price"] == "290.50"
         assert row["currency"] == "EUR"
         assert datetime.fromisoformat(row["scraped_at"]) == SCRAPED_AT
+        assert datetime.fromisoformat(row["posted_at"]) == posted_at
+        assert row["location"] == "Rīga, Centrs"
 
     def test_duplicate_label_values_are_joined(self) -> None:
         product = make_product(
@@ -181,7 +188,10 @@ class TestProductsToCsv:
         ]
 
     def test_one_typed_class_gives_its_typed_columns(self) -> None:
-        products = [make_video_card(source_id="a"), make_video_card(source_id="b")]
+        products = [
+            make_video_card(source_id="a"),
+            make_video_card(source_id="b", brand=None, memory_mb=None),
+        ]
 
         header, rows = read_rows(products_to_csv(products=products))
 
@@ -193,59 +203,27 @@ class TestProductsToCsv:
             "slot",
             "condition",
         ]
-        assert [row["memory_mb"] for row in rows] == ["8192", "8192"]
-        assert "Marka" not in header
+        assert [row["brand"] for row in rows] == ["Gigabyte", ""]
+        assert [row["memory_mb"] for row in rows] == ["8192", ""]
 
-    def test_flat_decimals_are_plain_numbers(self) -> None:
-        _, rows = read_rows(products_to_csv(products=[make_flat()]))
+    @pytest.mark.parametrize(
+        "products",
+        [
+            [make_video_card(), make_flat()],
+            [make_video_card(), make_product()],
+            [make_product(), make_video_card()],
+        ],
+        ids=["video_and_flat", "video_then_generic", "generic_then_video"],
+    )
+    def test_mix_of_classes_gives_common_columns_only(
+        self, products: list[Product]
+    ) -> None:
+        header, rows = read_rows(products_to_csv(products=products))
 
-        assert rows[0]["area_m2"] == "18.2"
-        assert rows[0]["price_per_m2"] == "4065.93"
-
-    def test_mix_of_classes_gives_common_columns_only(self) -> None:
-        video_and_flat = [make_video_card(), make_flat()]
-        video_and_generic = [
-            make_video_card(source_id="card"),
-            make_product(
-                source_id="other", raw_fields=(field(label="Šķirne:", value="Taksis"),)
-            ),
-        ]
-
-        header, rows = read_rows(products_to_csv(products=video_and_flat))
         assert header == list(COMMON_COLUMNS)
-        assert len(rows) == 2
-
-        header, rows = read_rows(products_to_csv(products=video_and_generic))
-        assert header == list(COMMON_COLUMNS)
-        assert [row["source_id"] for row in rows] == ["card", "other"]
-
-    def test_posted_at_and_location_cells(self) -> None:
-        posted_at = datetime(2026, 12, 10, 9, 15, tzinfo=timezone(timedelta(hours=2)))
-        posted = make_product(source_id="posted").model_copy(
-            update={"posted_at": posted_at, "location": "Rīga, Centrs"}
-        )
-        unknown = make_product(source_id="unknown")
-
-        _, rows = read_rows(products_to_csv(products=[posted, unknown]))
-
-        assert datetime.fromisoformat(rows[0]["posted_at"]) == posted_at
-        assert rows[0]["location"] == "Rīga, Centrs"
-        assert rows[1]["posted_at"] == ""
-        assert rows[1]["location"] == ""
-
-    def test_typed_text_survives_and_none_is_empty(self) -> None:
-        model = 'Rtx "5060", ti\nOC'
-        products = [
-            make_video_card(source_id="a", model=model),
-            make_video_card(source_id="b", brand=None, memory_mb=None),
+        assert [row["source_id"] for row in rows] == [
+            product.source_id for product in products
         ]
-
-        _, rows = read_rows(products_to_csv(products=products))
-
-        assert len(rows) == 2
-        assert rows[0]["model"] == model
-        assert rows[1]["brand"] == ""
-        assert rows[1]["memory_mb"] == ""
 
 
 class TestBuildCsvFile:

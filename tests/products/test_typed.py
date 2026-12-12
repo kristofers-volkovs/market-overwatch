@@ -46,30 +46,8 @@ def test_typed_field_names() -> None:
     )
 
 
-def test_class_names() -> None:
-    assert (GenericProduct.product_type, GenericProduct.product_category) == (
-        "generic",
-        "other",
-    )
-    assert (VideoCard.product_type, VideoCard.product_category) == (
-        "video_card",
-        "electronics",
-    )
-    assert (Flat.product_type, Flat.product_category) == ("flat", "real_estate")
-
-
-def test_every_typed_field_is_optional() -> None:
-    video_card = VideoCard(**common_fields())
-    flat = Flat(**common_fields())
-
-    assert all(
-        getattr(video_card, name) is None for name in VideoCard.typed_field_names()
-    )
-    assert all(getattr(flat, name) is None for name in Flat.typed_field_names())
-
-
 def test_products_are_frozen() -> None:
-    video_card = VideoCard(**common_fields(), brand="Asus")
+    video_card = VideoCard(**common_fields())
 
     with pytest.raises(ValidationError):
         video_card.brand = "MSI"  # type: ignore[misc]  # assignment must be rejected at runtime

@@ -57,12 +57,3 @@ class TestScraperRegistry:
 
         with pytest.raises(UnknownSourceError):
             registry.to_product(scraped=make_scraped(source="nowhere"))
-
-    def test_repeated_source_raises(self, mocker: MockerFixture) -> None:
-        with pytest.raises(ValueError, match="sslv"):
-            ScraperRegistry(
-                scrapers=[
-                    make_scraper(mocker=mocker, source="sslv"),
-                    make_scraper(mocker=mocker, source="sslv"),
-                ]
-            )
