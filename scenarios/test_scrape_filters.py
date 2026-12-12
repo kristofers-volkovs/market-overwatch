@@ -12,10 +12,13 @@ from scenarios.harness.fake_sslv import (
     request_cookies,
 )
 from scenarios.harness.scrape_command import (
+    COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
     START_LABEL,
     STARTED_TAIL,
+    VIDEO_CARD_COLUMNS,
     VIDEO_CSV_FILENAME,
+    csv_header,
     csv_rows,
     invoke_scrape,
 )
@@ -116,16 +119,17 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
        give a channel message with products 0, one `filter did not apply`
        error line and no file.
     7. /scrape search:rtx 3060: no prompt, the started text names the search;
-       ss.lv saw the site-wide search URL and no cookie.
+       ss.lv saw the site-wide search URL and no cookie. The rows come from
+       three categories, so the CSV has the common columns only.
     8. /scrape url:<video> search:3060: ss.lv saw the category's search URL;
-       the CSV is named sslv-video-...
+       the CSV is named sslv-video-... and has the video card columns.
     9. /scrape with neither option: refused, ss.lv untouched.
     """
     app.sslv.serve(url=LIST_URL, html=LIST_HTML)
     app.sslv.serve_filter(list_url=LIST_URL, html=FILTERED_HTML)
     app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
     app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
-    app.sslv.serve(url=CATEGORY_SEARCH_URL, html=SEARCH_HTML)
+    app.sslv.serve(url=CATEGORY_SEARCH_URL, html=LIST_HTML)
 
     with step("1. the prompt lists no filters and offers the category's fields"):
         prompt = await invoke_scrape(app=app, url=LIST_URL)
@@ -215,6 +219,9 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         message = await app.discord.wait_for_channel_message()
         [filename] = message.files
         assert SEARCH_CSV_FILENAME.fullmatch(filename), filename
+        assert csv_header(message=message) == COMMON_COLUMNS
+        categories = {row["category_path"] for row in csv_rows(message=message)}
+        assert len(categories) == 3, categories
         await app.wait_for_scrape_to_end()
         searched = app.sslv.requests[requests_before:]
         assert str(searched[0].url) == SITE_WIDE_SEARCH_URL
@@ -232,6 +239,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         message = await app.discord.wait_for_channel_message()
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
+        assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
         await app.wait_for_scrape_to_end()
         assert str(app.sslv.requests[requests_before].url) == CATEGORY_SEARCH_URL
 

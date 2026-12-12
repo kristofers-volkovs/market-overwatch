@@ -13,7 +13,6 @@ SSLV_ORIGIN = "https://www.ss.lv"
 LIST_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 DETAIL_URL_PREFIX = "https://www.ss.lv/msg/lv/"
 VIDEO_CATEGORY_PATH = "electronics/computers/completing-pc/video"
-FLATS_LIST_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 AD_ROW_ID = re.compile(r"tr_(\d+)")
 
 
@@ -50,13 +49,5 @@ def fixture_list_rows(*, html: str) -> tuple[list[FixtureAd], int]:
     return ads, other_rows
 
 
-def moved_to_category(*, html: str, category_path: str) -> str:
-    """The saved video list as if it belonged to another category: its rows'
-    detail links and its filter form name `category_path` instead."""
-    return html.replace(VIDEO_CATEGORY_PATH, category_path)
-
-
 LIST_HTML = read_fixture("video_list.html")
 DETAIL_HTML = read_fixture("video_detail.html")
-FLATS_LIST_HTML = read_fixture("flats_list.html")
-FLATS_DETAIL_HTML = read_fixture("flats_detail.html")
