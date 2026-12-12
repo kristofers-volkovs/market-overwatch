@@ -3,7 +3,7 @@
 import re
 from collections.abc import Callable
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
@@ -96,7 +96,7 @@ def map_flat(scraped: ScrapedProduct) -> Flat:
         series=read_text(scraped=scraped, key=SERIES_KEY),
         house_type=read_text(scraped=scraped, key=HOUSE_TYPE_KEY),
         price_per_m2=(
-            (scraped.price / area_m2).quantize(PRICE_PER_M2_STEP, ROUND_HALF_UP)
+            price_per_square_metre(price=scraped.price, area_m2=area_m2)
             if area_m2 is not None
             else None
         ),
@@ -160,6 +160,14 @@ def read_text(*, scraped: ScrapedProduct, key: str) -> str | None:
     """The first raw value with that key; an empty value is None."""
     field = find_raw_field(scraped=scraped, key=key)
     return (field.value or None) if field is not None else None
+
+
+def price_per_square_metre(*, price: Decimal, area_m2: Decimal) -> Decimal | None:
+    """Price over area to the cent, half up; None past Decimal's precision."""
+    try:
+        return (price / area_m2).quantize(PRICE_PER_M2_STEP, ROUND_HALF_UP)
+    except InvalidOperation:
+        return None
 
 
 def parse_posted_at(*, text: str) -> datetime | None:

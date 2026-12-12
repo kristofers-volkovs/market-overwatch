@@ -101,9 +101,6 @@ def assert_common_fields(*, product: Product, scraped: ScrapedProduct) -> None:
 class TestMapVideoCard:
     def test_saved_page(self) -> None:
         scraped = scraped_from_fixture(name="video_detail.html", url=VIDEO_DETAIL_URL)
-        location = next(
-            field.value for field in scraped.raw_fields if field.label == "Vieta:"
-        )
 
         video_card = map_video_card(scraped)
 
@@ -114,24 +111,27 @@ class TestMapVideoCard:
         assert video_card.slot == "PCI-E"
         assert video_card.condition == "lietota"
         assert video_card.posted_at == datetime(2026, 11, 29, 13, 55, tzinfo=UTC)
-        assert video_card.location == location
+        assert video_card.location == "Rīga"
         assert_common_fields(product=video_card, scraped=scraped)
 
     def test_missing_key_gives_none(self) -> None:
         scraped = scraped_product(
             url=VIDEO_DETAIL_URL,
-            raw_fields=(RawField(key="tdo_41", label="Atmiņa:", value="8"),),
+            raw_fields=(
+                RawField(key="tdo_41", label="Atmiņa:", value="8"),
+                RawField(key="tdo_131", label="Slots:", value="PCI-E"),
+            ),
         )
 
         video_card = map_video_card(scraped)
 
-        assert video_card.memory_mb == 8192
         assert video_card.brand is None
         assert video_card.model is None
-        assert video_card.slot is None
         assert video_card.condition is None
         assert video_card.posted_at is None
         assert video_card.location is None
+        assert video_card.memory_mb == 8192
+        assert video_card.slot == "PCI-E"
 
     def test_first_of_duplicate_keys_wins(self) -> None:
         scraped = scraped_product(
@@ -181,6 +181,29 @@ class TestMapFlat:
 
         assert flat.area_m2 is None
         assert flat.price_per_m2 is None
+        assert flat.rooms == 4
+
+    @pytest.mark.parametrize(
+        ("area", "price"),
+        [
+            ("0,00000000000000000000001", Decimal(326830)),
+            ("113 m²", Decimal(10) ** 30),
+        ],
+    )
+    def test_extreme_price_per_m2_gives_none(self, area: str, price: Decimal) -> None:
+        scraped = scraped_product(
+            url=FLATS_DETAIL_URL,
+            raw_fields=(
+                RawField(key="tdo_3", label="Platība:", value=area),
+                *fields_without(key="tdo_3"),
+            ),
+            price=price,
+        )
+
+        flat = map_flat(scraped)
+
+        assert flat.price_per_m2 is None
+        assert flat.area_m2 is not None
         assert flat.rooms == 4
 
     def test_rooms_that_is_no_number(self) -> None:
