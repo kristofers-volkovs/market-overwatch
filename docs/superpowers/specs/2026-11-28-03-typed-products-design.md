@@ -27,7 +27,7 @@ Storage (chunk 4). Filtering by typed fields. More classes than the two below.
 
 ### Classes (`src/products`, Pydantic, frozen)
 
-- `Product`: the common fields (`source`, `source_id`, `url`, `category_path`, `title`, `description`, `price`, `currency`, `scraped_at`) and `raw_fields`. Two class-level names: `product_type` and `product_category`. `description` is the ad text as the seller wrote it, line breaks kept; it is not parsed in this chunk. `title` is the list row's text, the description's first ~75 characters.
+- `Product`: the common fields (`source`, `source_id`, `url`, `category_path`, `title`, `description`, `price`, `currency`, `scraped_at`, `posted_at`, `location`) and `raw_fields`. `posted_at` (see Mapping) joined this list on 2026-12-12. `location` is a common field (owner, 2026-12-12): the ad's place (`Vieta`), optional text, filled by the scraper's mapper; without it a typed CSV, which has no raw label columns, would lose the place. Two class-level names: `product_type` and `product_category`. `description` is the ad text as the seller wrote it, line breaks kept; it is not parsed in this chunk. `title` is the list row's text, the description's first ~75 characters.
 - `GenericProduct(Product)`: `product_type = "generic"`, no extra fields.
 - `VideoCard(Product)`: `product_type = "video_card"`, `product_category = "electronics"`. Fields: `brand`, `model`, `memory_mb`, `slot`, `condition`. A memory value too small to be megabytes, such as `16`, is read as gigabytes (owner); the threshold and the factor are left to the builder.
 - `Flat(Product)`: `product_type = "flat"`, `product_category = "real_estate"`. Fields: `city`, `district`, `street`, `rooms`, `area_m2`, `floor`, `total_floors`, `series`, `house_type`, `price_per_m2`.
@@ -71,6 +71,8 @@ Replaces the chunk 1 column rule:
 | All one typed class | Common fields, then that class's typed fields, by field name |
 | All `GenericProduct` | Common fields, then one column per raw label (as chunk 1) |
 | A mix of classes | Common fields, then only the columns every product's class has |
+
+The common columns, in order (2026-12-12): `source`, `source_id`, `url`, `category_path`, `title`, `description`, `price`, `currency`, `scraped_at`, `posted_at`, `location`. Every CSV has a `location` column (owner, 2026-12-12).
 
 The owner asked for CSV column names to match what is stored. Typed values are no longer stored, so typed columns use the class field names; raw labels appear only for generic products. (Call, open to change.)
 
