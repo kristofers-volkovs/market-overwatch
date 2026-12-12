@@ -7,6 +7,7 @@ from pathlib import Path
 from selectolax.lexbor import LexborHTMLParser
 
 from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.fake_sslv import FILTER_SEGMENT
 
 FIXTURES_DIRECTORY = (
     Path(__file__).resolve().parents[2] / "tests/scrapers/sslv/fixtures"
@@ -75,3 +76,8 @@ def with_row_price(*, html: str, source_id: str, price_text: str) -> str:
 
 LIST_HTML = read_fixture("video_list.html")
 DETAIL_HTML = read_fixture("video_detail.html")
+FILTER_URL = LIST_URL + FILTER_SEGMENT
+FILTERED_HTML = read_fixture("video_list_filtered.html")
+FILTERED_ADS, _ = fixture_list_rows(html=FILTERED_HTML)
+SEARCH_HTML = read_fixture("search_list.html")
+SITE_WIDE_SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"

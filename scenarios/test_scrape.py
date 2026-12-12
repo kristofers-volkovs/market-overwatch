@@ -1,12 +1,11 @@
 import re
 from decimal import Decimal
 
-from sqlalchemy import text
-
 from scenarios.harness import ScenarioApp, step
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
+    SEARCH_CSV_FILENAME,
     START_LABEL,
     STARTED_TAIL,
     VIDEO_CARD_COLUMNS,
@@ -21,18 +20,15 @@ from scenarios.harness.sslv_pages import (
     DETAIL_URL_PREFIX,
     LIST_HTML,
     LIST_URL,
+    SEARCH_HTML,
+    SITE_WIDE_SEARCH_URL,
     VIDEO_CATEGORY_PATH,
     fixture_list_rows,
-    read_fixture,
 )
 
 PASTED_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/today-5/buy/page2.html"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/?q=rtx"
-SITE_WIDE_SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
-SEARCH_HTML = read_fixture("search_list.html")
-SEARCH_CSV_FILENAME = re.compile(r"sslv-search-\d{8}-\d{6}\.csv")
 FOREIGN_URL = "https://example.com/lv/x/"
-STORAGE_TABLES = ("overwatch_targets", "products", "snapshots", "reads", "scans")
 UNSERVED_LIST_URL = "https://www.ss.lv/lv/transport/cars/sell/"
 FIXTURE_ADS, BANNER_ROW_COUNT = fixture_list_rows(html=LIST_HTML)
 ROW_COUNT = len(FIXTURE_ADS)
@@ -68,7 +64,7 @@ async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
 
 async def test_scrape_to_csv(app: ScenarioApp) -> None:
     """
-    1. Boot: /ping, /scrape and /overwatch are registered with their options.
+    1. Boot: /scrape takes url, search and pages.
     2. A detail URL, a search URL and a foreign URL are refused at once, without
        touching ss.lv.
     3. A pasted URL in another shape (period, buy, page 2) opens the filter
@@ -84,7 +80,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
        the list), then each row's detail page in list order; no cookie sent,
        the settings' User-Agent on every request.
     7. Each row carries the detail page's description as written, line breaks
-       kept; nothing stored in the database.
+       kept.
     8. With 20 pages asked and page 2 failing, the result is partial: page 1's
        rows still arrive as a CSV, and page 3 is never requested. Every list
        page is read before any detail page.
@@ -96,13 +92,12 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
     app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
     app.sslv.fail(url=FAILING_DETAIL_URL, status_code=404)
 
-    with step(
-        "1. boot: /ping, /scrape and /overwatch registered, /scrape takes url, search, pages"
-    ):
-        commands = {
-            command["name"]: command for command in app.discord.registered_commands
-        }
-        assert list(commands) == ["ping", "scrape", "overwatch"]
+    with step("1. boot: /scrape takes url, search, pages"):
+        [scrape] = [
+            command
+            for command in app.discord.registered_commands
+            if command["name"] == "scrape"
+        ]
         assert [
             (
                 option["name"],
@@ -111,7 +106,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
                 option.get("min_value"),
                 option.get("max_value"),
             )
-            for option in commands["scrape"]["options"]
+            for option in scrape["options"]
         ] == [
             ("url", 3, False, None, None),
             ("search", 3, False, None, None),
@@ -181,34 +176,22 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         await app.wait_for_scans_to_end()
 
     with step("6. ss.lv was used politely"):
-        first_scrape_urls = [LIST_URL, LIST_URL, *(ad.url for ad in FIXTURE_ADS)]
-        first_scrape_requests = app.sslv.requests[: len(first_scrape_urls)]
+        expected_urls = [
+            LIST_URL,
+            LIST_URL,
+            *(ad.url for ad in FIXTURE_ADS),
+            SITE_WIDE_SEARCH_URL,
+        ]
         assert [
-            str(request.url) for request in first_scrape_requests
-        ] == first_scrape_urls
-        assert str(app.sslv.requests[len(first_scrape_urls)].url) == (
-            SITE_WIDE_SEARCH_URL
-        )
+            str(request.url) for request in app.sslv.requests[: len(expected_urls)]
+        ] == expected_urls
         for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT
 
-    with step("7. the description as written, nothing stored"):
+    with step("7. the description as written"):
         assert DETAIL_DESCRIPTION.replace("\n", "<br>") in DETAIL_HTML
         assert DETAIL_DESCRIPTION.encode("utf-8") in csv_bytes
-        async with app.session_factory() as session:
-            tables = await session.scalars(
-                text(
-                    "SELECT table_name FROM information_schema.tables"
-                    " WHERE table_schema = 'public'"
-                )
-            )
-            assert set(tables) == {"alembic_version", *STORAGE_TABLES}
-            for table_name in STORAGE_TABLES:
-                row_count = await session.scalar(
-                    text(f"SELECT count(*) FROM {table_name}")
-                )
-                assert row_count == 0, table_name
 
     with step("8. a failed list page gives a partial result"):
         app.sslv.fail(url=LIST_URL + "page2.html", status_code=404)

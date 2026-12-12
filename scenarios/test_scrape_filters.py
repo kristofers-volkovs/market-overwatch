@@ -1,16 +1,10 @@
-import re
-
 from scenarios.harness import BotMessage, ScenarioApp, step
 from scenarios.harness.driver import (
     MESSAGE_REPLY,
     STRING_SELECT,
     components_of_type,
 )
-from scenarios.harness.fake_sslv import (
-    FILTER_SEGMENT,
-    SESSION_COOKIE_NAME,
-    request_cookies,
-)
+from scenarios.harness.fake_sslv import SESSION_COOKIE_NAME, request_cookies
 from scenarios.harness.filter_prompt import (
     ADD_FILTER,
     FILTER_LINES,
@@ -20,6 +14,7 @@ from scenarios.harness.filter_prompt import (
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
+    SEARCH_CSV_FILENAME,
     START_LABEL,
     STARTED_TAIL,
     VIDEO_CARD_COLUMNS,
@@ -31,17 +26,15 @@ from scenarios.harness.scrape_command import (
 from scenarios.harness.sslv_pages import (
     DETAIL_HTML,
     DETAIL_URL_PREFIX,
+    FILTER_URL,
+    FILTERED_ADS,
+    FILTERED_HTML,
     LIST_HTML,
     LIST_URL,
-    fixture_list_rows,
-    read_fixture,
+    SEARCH_HTML,
+    SITE_WIDE_SEARCH_URL,
 )
 
-FILTER_URL = LIST_URL + FILTER_SEGMENT
-FILTERED_HTML = read_fixture("video_list_filtered.html")
-FILTERED_ADS, _ = fixture_list_rows(html=FILTERED_HTML)
-SEARCH_HTML = read_fixture("search_list.html")
-SITE_WIDE_SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 CATEGORY_SEARCH_URL = (
     "https://www.ss.lv/lv/electronics/computers/completing-pc/video"
     "/search-result/sell/?q=3060"
@@ -61,7 +54,6 @@ FILTER_FIELD_NAMES = {
     "opt[352]",
 }
 FILTER_SID_COOKIE_NAME = "sid"
-SEARCH_CSV_FILENAME = re.compile(r"sslv-search-\d{8}-\d{6}\.csv")
 
 
 def select_options(*, message: BotMessage, placeholder: str) -> list[str]:

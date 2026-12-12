@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 REPLY_TIMEOUT_SECONDS = 5.0
 CHANNEL_MESSAGE_TIMEOUT_SECONDS = 5.0
 FIRST_INTERACTION_ID = 920000000000000001
-# Ids the driver gives messages sent as interaction replies; the fake answers none.
+# Ids the driver gives messages sent by type 4 replies; the fake returns no message object.
 FIRST_SENT_MESSAGE_ID = 930000000000000001
 EPHEMERAL_FLAG = 64
 # Discord interaction types.
@@ -215,16 +215,15 @@ def select_value(*, select: dict[str, Any], value: str) -> str:
     )
 
 
-def find_subcommand(*, command: dict[str, Any], name: str) -> dict[str, Any]:
-    """The synced command's subcommand option with this name; else lists those present."""
+def require_subcommand(*, command: dict[str, Any], name: str) -> None:
+    """Refuse a subcommand the synced command lacks, listing those present."""
     subcommands: list[dict[str, Any]] = [
         option
         for option in command.get("options") or []
         if option["type"] == SUBCOMMAND_OPTION
     ]
-    for subcommand in subcommands:
-        if subcommand["name"] == name:
-            return subcommand
+    if any(subcommand["name"] == name for subcommand in subcommands):
+        return
     present = ", ".join(subcommand["name"] for subcommand in subcommands)
     raise ScenarioHarnessError(
         f"no subcommand {name!r} of /{command['name']}; subcommands synced: {present}"
@@ -267,10 +266,11 @@ class DiscordDriver:
 
     async def invoke(self, name: str, /, **options: str | int | float | bool) -> Reply:
         """Invoke as USER_ID; a name with a space (`overwatch add`) invokes a subcommand."""
-        command_name, _, subcommand = name.partition(" ")
+        command_name, _, subcommand_text = name.partition(" ")
+        subcommand = subcommand_text or None
         command = self.__find_command(name=command_name)
-        if subcommand:
-            find_subcommand(command=command, name=subcommand)
+        if subcommand is not None:
+            require_subcommand(command=command, name=subcommand)
         interaction_id = next(self.__interaction_ids)
         command_error = asyncio.get_running_loop().create_future()
         self.__command_errors[interaction_id] = command_error
@@ -280,7 +280,7 @@ class DiscordDriver:
                 interaction_type=SLASH_COMMAND_INTERACTION,
                 data=slash_command_data(
                     command=command,
-                    subcommand=subcommand or None,
+                    subcommand=subcommand,
                     guild_id=self.__guild_id,
                     options=options,
                 ),
@@ -405,12 +405,8 @@ class DiscordDriver:
         )
 
     def message_sent(self, *, reply: Reply) -> BotMessage:
-        """The new message a type 4 reply sent, with its components.
-
-        The fake answers the callback with no message, so discord.py stores the
-        reply's view without a message id and finds it by custom id alone; the id
-        given here only names the message the next interactions are on.
-        """
+        """The new message a type 4 reply sent; the id is the driver's own, since
+        discord.py finds the reply's view by custom id alone."""
         if reply.type != MESSAGE_REPLY:
             raise ScenarioHarnessError(
                 f"reply of type {reply.type} sends no new message (type {MESSAGE_REPLY})"
@@ -437,6 +433,10 @@ class DiscordDriver:
             else previous.content,
             components=data.get("components", previous.components),
         )
+
+    @property
+    def channel_messages_posted(self) -> int:
+        return self.__server.channel_message_count(channel_id=CHANNEL_ID)
 
     async def wait_for_channel_message(
         self, *, timeout_seconds: float = CHANNEL_MESSAGE_TIMEOUT_SECONDS

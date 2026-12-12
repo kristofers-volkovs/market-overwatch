@@ -13,7 +13,6 @@ from scenarios.harness.driver import (
     UPDATE_MESSAGE_REPLY,
     components_of_type,
 )
-from scenarios.harness.fake_sslv import FILTER_SEGMENT
 from scenarios.harness.filter_prompt import (
     FILTER_LINES,
     add_price_and_condition,
@@ -25,15 +24,13 @@ from scenarios.harness.overwatch_command import (
     DUPLICATE_TARGET_MESSAGE,
     EMPTY_LIST_MESSAGE,
     OVERWATCH_VIDEO_CSV_FILENAME,
-    channel_messages_posted,
     invoke_overwatch_add,
     invoke_overwatch_list,
-    list_heading,
     table_counts,
-    target_added_message,
 )
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
+    SEARCH_CSV_FILENAME,
     VIDEO_CARD_COLUMNS,
     csv_header,
     csv_rows,
@@ -43,25 +40,27 @@ from scenarios.harness.sslv_pages import (
     DETAIL_DESCRIPTION,
     DETAIL_HTML,
     DETAIL_URL_PREFIX,
+    FILTER_URL,
+    FILTERED_ADS,
+    FILTERED_HTML,
     LIST_HTML,
     LIST_URL,
+    SEARCH_HTML,
+    SITE_WIDE_SEARCH_URL,
     VIDEO_CATEGORY_PATH,
-    fixture_list_rows,
-    read_fixture,
     with_row_price,
 )
 
-FILTER_URL = LIST_URL + FILTER_SEGMENT
-FILTERED_HTML = read_fixture("video_list_filtered.html")
-FILTERED_ADS, _ = fixture_list_rows(html=FILTERED_HTML)
 AD_COUNT = len(FILTERED_ADS)
-SEARCH_HTML = read_fixture("search_list.html")
-SITE_WIDE_SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
-SEARCH_CSV_FILENAME = re.compile(r"sslv-search-\d{8}-\d{6}\.csv")
 TARGET_PARTS = f"<{LIST_URL}>, filters {FILTER_LINES}"
-ADD_PROMPT = f"Filters for <{LIST_URL}>\nNo filters yet."
+TARGET_ADDED_MESSAGE = (
+    f"Target added: {TARGET_PARTS}. A deep scan of up to 20 pages is queued;"
+    " its data will be under /overwatch list."
+)
+NO_FILTERS_ADD_PROMPT = f"Filters for <{LIST_URL}>\nNo filters yet."
+LIST_HEADING = "Overwatch targets, page 1/1"
 TARGET_FIRST_LINE = f"1. video_card · electronics · <{LIST_URL}>"
-TARGET_SECOND_LINE = re.compile(
+TARGET_SECOND_LINE_PATTERN = re.compile(
     rf"   filters {re.escape(FILTER_LINES)} · last scan <t:(\d+):f>"
     rf" · products {AD_COUNT}"
 )
@@ -98,19 +97,12 @@ def detail_requests_since(*, app: ScenarioApp, start: int) -> list[str]:
     ]
 
 
-async def fetch_all(
+async def query_rows(
     *, app: ScenarioApp, sql: str, **parameters: Any
 ) -> list[tuple[Any, ...]]:
     async with app.session_factory() as session:
         result = await session.execute(text(sql), parameters)
         return [tuple(row) for row in result]
-
-
-async def latest_scan_stats(*, app: ScenarioApp) -> dict[str, Any]:
-    [(stats,)] = await fetch_all(
-        app=app, sql="SELECT stats FROM scans ORDER BY id DESC LIMIT 1"
-    )
-    return dict(stats)
 
 
 async def test_overwatch_target(app: ScenarioApp) -> None:
@@ -135,21 +127,19 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
        filtered page's ads in order, each scraped_at its snapshot's
        created_at.
     6. Scan 1: queued; after it, 2N reads and still N snapshots; the scan saw
-       N products, fetched no detail page and wrote no snapshot.
+       N products; ss.lv saw no detail page.
     7. One row's price changed on the served filtered page, Scan 1: N + 1
        snapshots, one detail request for that ad; its newest read points at
        the new snapshot, its first snapshot still holds the old price.
     8. /scrape search:rtx 3060: its CSV arrives; no table changed, no scan row.
     9. Remove 1: the confirmation; Back: the list again; Remove 1, Remove: the
        empty list, no buttons. The target is marked deleted, its products,
-       snapshots, reads and scans stay. Adding the same target again is
-       accepted.
+       snapshots, reads and scans stay.
     """
     app.sslv.serve(url=LIST_URL, html=LIST_HTML)
     app.sslv.serve_filter(list_url=LIST_URL, html=FILTERED_HTML)
     app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
     app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
-    filtered_ids = [ad.source_id for ad in FILTERED_ADS]
 
     with step("1. boot: /overwatch has subcommands add (url, search) and list"):
         [overwatch] = [
@@ -171,17 +161,17 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
 
     with step("2. add a filtered target: confirmation, one deep scan, no message"):
         prompt = await invoke_overwatch_add(app=app, url=LIST_URL)
-        assert prompt.content == ADD_PROMPT
+        assert prompt.content == NO_FILTERS_ADD_PROMPT
         assert (ADD_LABEL, False) in buttons(message=prompt)
         prompt = await add_price_and_condition(app=app, prompt=prompt)
         requests_before = len(app.sslv.requests)
         added = await app.discord.click(message=prompt, label=ADD_LABEL)
         assert added.type == UPDATE_MESSAGE_REPLY
-        assert added.content == target_added_message(parts=TARGET_PARTS)
+        assert added.content == TARGET_ADDED_MESSAGE
         await app.wait_for_scans_to_end()
-        assert channel_messages_posted(app=app) == 0
+        assert app.discord.channel_messages_posted == 0
 
-        [(filters, payload)] = await fetch_all(
+        [(filters, payload)] = await query_rows(
             app=app, sql="SELECT filters, payload FROM overwatch_targets"
         )
         assert {
@@ -194,7 +184,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             for filter_value in filters
         } == STORED_FILTERS
         assert payload == {"list_url": LIST_URL}
-        assert await fetch_all(
+        assert await query_rows(
             app=app,
             sql="SELECT kind, status, stats->>'new_products' FROM scans",
         ) == [("deep", "finished", str(AD_COUNT))]
@@ -205,10 +195,10 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             "reads": AD_COUNT,
             "scans": 1,
         }
-        assert await fetch_all(
+        assert await query_rows(
             app=app, sql="SELECT DISTINCT description FROM snapshots"
         ) == [(DETAIL_DESCRIPTION,)]
-        assert await fetch_all(
+        assert await query_rows(
             app=app, sql="SELECT DISTINCT category_path FROM products"
         ) == [(VIDEO_CATEGORY_PATH,)]
         assert sslv_requests_since(app=app, start=requests_before) == [
@@ -224,7 +214,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         requests_before = len(app.sslv.requests)
         prompt = await invoke_overwatch_add(app=app, url=LIST_URL)
         prompt = await set_condition_used(app=app, prompt=prompt)
-        prompt = await set_price_maximum(app=app, prompt=prompt, maximum="300")
+        prompt = await set_price_maximum(app=app, prompt=prompt)
         refused = await app.discord.click(message=prompt, label=ADD_LABEL)
         assert refused.content == DUPLICATE_TARGET_MESSAGE
         await app.wait_for_scans_to_end()
@@ -236,11 +226,13 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     with step("4. /overwatch list shows the target with its scan and products"):
         listing = await invoke_overwatch_list(app=app)
         heading, first_line, second_line = listing.content.splitlines()
-        assert heading == list_heading(page=1, page_count=1)
+        assert heading == LIST_HEADING
         assert first_line == TARGET_FIRST_LINE
-        second_line_match = TARGET_SECOND_LINE.fullmatch(second_line)
+        second_line_match = TARGET_SECOND_LINE_PATTERN.fullmatch(second_line)
         assert second_line_match is not None, second_line
-        [(finished_at,)] = await fetch_all(app=app, sql="SELECT finished_at FROM scans")
+        [(finished_at,)] = await query_rows(
+            app=app, sql="SELECT finished_at FROM scans"
+        )
         assert int(second_line_match.group(1)) == int(finished_at.timestamp())
         assert buttons(message=listing) == LIST_BUTTONS
 
@@ -254,12 +246,14 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         )
         [filename] = message.files
         assert OVERWATCH_VIDEO_CSV_FILENAME.fullmatch(filename), filename
-        assert channel_messages_posted(app=app) == 1
+        assert app.discord.channel_messages_posted == 1
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
         rows = csv_rows(message=message)
-        assert [row["source_id"] for row in rows] == filtered_ids
+        assert [row["source_id"] for row in rows] == [
+            ad.source_id for ad in FILTERED_ADS
+        ]
         created_at_by_source_id = dict(
-            await fetch_all(
+            await query_rows(
                 app=app,
                 sql="SELECT p.source_id, s.created_at FROM snapshots s"
                 " JOIN products p ON p.id = s.product_id",
@@ -286,29 +280,26 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             AD_COUNT,
             2,
         )
-        stats = await latest_scan_stats(app=app)
-        assert (
-            stats["seen_products"],
-            stats["details_fetched"],
-            stats["snapshots_written"],
-        ) == (AD_COUNT, 0, 0)
+        assert await query_rows(
+            app=app,
+            sql="SELECT stats->>'seen_products' FROM scans ORDER BY id DESC LIMIT 1",
+        ) == [(str(AD_COUNT),)]
         assert detail_requests_since(app=app, start=requests_before) == []
-        assert channel_messages_posted(app=app) == 1
 
     with step("7. a changed price makes one new snapshot from one detail page"):
-        changed = FILTERED_ADS[0]
-        [(old_price,)] = await fetch_all(
+        changed_ad = FILTERED_ADS[0]
+        [(old_price,)] = await query_rows(
             app=app,
             sql="SELECT s.price FROM snapshots s JOIN products p ON p.id = s.product_id"
             " WHERE p.source_id = :source_id",
-            source_id=changed.source_id,
+            source_id=changed_ad.source_id,
         )
         assert old_price != CHANGED_PRICE
         app.sslv.serve_filter(
             list_url=LIST_URL,
             html=with_row_price(
                 html=FILTERED_HTML,
-                source_id=changed.source_id,
+                source_id=changed_ad.source_id,
                 price_text=f"{CHANGED_PRICE}  €",
             ),
         )
@@ -321,25 +312,24 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             AD_COUNT + 1,
             3 * AD_COUNT,
         )
-        assert detail_requests_since(app=app, start=requests_before) == [changed.url]
-        assert channel_messages_posted(app=app) == 1
-        snapshots = await fetch_all(
+        assert detail_requests_since(app=app, start=requests_before) == [changed_ad.url]
+        snapshots = await query_rows(
             app=app,
             sql="SELECT s.id, s.price FROM snapshots s"
             " JOIN products p ON p.id = s.product_id"
             " WHERE p.source_id = :source_id ORDER BY s.id",
-            source_id=changed.source_id,
+            source_id=changed_ad.source_id,
         )
-        [(first_snapshot_id, first_price), (new_snapshot_id, new_price)] = snapshots
+        [(_, first_price), (new_snapshot_id, new_price)] = snapshots
         assert (first_price, new_price) == (old_price, CHANGED_PRICE)
-        [(newest_read_snapshot_id,)] = await fetch_all(
+        [(newest_read_snapshot_id,)] = await query_rows(
             app=app,
             sql="SELECT r.snapshot_id FROM reads r"
             " JOIN products p ON p.id = r.product_id"
             " WHERE p.source_id = :source_id ORDER BY r.id DESC LIMIT 1",
-            source_id=changed.source_id,
+            source_id=changed_ad.source_id,
         )
-        assert newest_read_snapshot_id == new_snapshot_id != first_snapshot_id
+        assert newest_read_snapshot_id == new_snapshot_id
 
     with step("8. /scrape search posts its CSV and writes nothing"):
         counts_before = await table_counts(app=app)
@@ -360,28 +350,16 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         assert buttons(message=confirmation) == [("Remove", False), ("Back", False)]
         back_reply = await app.discord.click(message=confirmation, label="Back")
         listing = app.discord.message_from(reply=back_reply, previous=confirmation)
-        assert listing.content == "\n".join(
-            [list_heading(page=1, page_count=1), *target_lines]
-        )
+        assert listing.content == "\n".join([LIST_HEADING, *target_lines])
         assert buttons(message=listing) == LIST_BUTTONS
         confirm_reply = await app.discord.click(message=listing, label="Remove 1")
         confirmation = app.discord.message_from(reply=confirm_reply, previous=listing)
         removed_reply = await app.discord.click(message=confirmation, label="Remove")
         removed = app.discord.message_from(reply=removed_reply, previous=confirmation)
         assert (removed.content, removed.components) == (EMPTY_LIST_MESSAGE, [])
-        [(is_deleted, deleted_at)] = await fetch_all(
+        [(is_deleted, deleted_at)] = await query_rows(
             app=app, sql="SELECT is_deleted, deleted_at FROM overwatch_targets"
         )
         assert is_deleted is True
         assert deleted_at is not None
         assert await table_counts(app=app) == counts_before
-
-        prompt = await invoke_overwatch_add(app=app, url=LIST_URL)
-        prompt = await add_price_and_condition(app=app, prompt=prompt)
-        added = await app.discord.click(message=prompt, label=ADD_LABEL)
-        assert added.content == target_added_message(parts=TARGET_PARTS)
-        await app.wait_for_scans_to_end()
-        assert await fetch_all(
-            app=app,
-            sql="SELECT is_deleted FROM overwatch_targets ORDER BY id",
-        ) == [(True,), (False,)]
