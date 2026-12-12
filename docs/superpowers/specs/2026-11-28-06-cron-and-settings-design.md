@@ -60,7 +60,8 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 4. Deep due: queue a deep scan (20 pages). Otherwise shallow due: queue a shallow scan (1 page). When both are due only the deep scan runs, which is the collision rule.
 5. A target already queued or running is skipped: the scheduler asks the coordinator first and logs nothing for it.
 
-- A failed or partial scan counts as done for timing; the target is tried again at the next interval, not immediately.
+- A failed or partial scan counts as done for timing; the target is tried again at the next interval, not immediately. This includes a target whose stored filter ss.lv no longer offers (chunk 4): it fails at every interval until the owner removes it, and each failure is in `/workers history`.
+- A shallow scan of a filtered target is four list requests, not one: the form read, the session start, the POST and the filtered page (chunk 2). A plain category or a search is one. At the 2-second request spacing that is about 6 extra seconds per filtered target per hour.
 - Because due times come from the `scans` table, a restart continues where it left off, and an overdue target is scanned once.
 - The loop reads intervals from the settings service on every wake, so an edit applies within 30 seconds.
 - An exception inside one wake is saved as an error (chunk 5) and the loop continues.

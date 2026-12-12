@@ -19,7 +19,7 @@ The proof of concept delivers the harness and one scenario, `/ping`.
 ## Non-goals
 
 - Scenarios for commands that do not exist yet.
-- Buttons, select menus, modals, autocomplete, deferred replies and follow-ups. The harness should not make them hard to add, but none are built now.
+- Buttons, select menus, modals, autocomplete, deferred replies and follow-ups. The harness should not make them hard to add, but none are built now. (Changed 2026-12-06 in chunk 2: the harness handles deferred replies, edits of the original response, button clicks, select choices and modal submits, and `FakeSslvSite` plays the ss.lv filter session. Autocomplete and follow-ups are still not built. How to use them: "Scenario Tests" in `agent_docs/testing.md`.)
 - ss.lv in scenarios. Not part of this work. (Changed 2026-11-29 in chunk 1: scenarios fake ss.lv with `FakeSslvSite`, serving saved pages through `build_app`'s `sslv_transport` seam. Was: later scenarios fetch live ss.lv and check the shape of the result (owner's decision).)
 - Testing the gateway connection, the real token, or how Discord renders a message. Those stay with the owner's manual check.
 
@@ -68,6 +68,7 @@ A small `aiohttp.web` application (aiohttp is already installed with discord.py)
 - current user and application info (login)
 - bulk command overwrite for the guild (sync); the response gives each command an id
 - interaction callback (the reply)
+- a message posted to a channel (chunk 1) and an edit of an interaction's original response (chunk 2)
 
 Every request is recorded: method, path, JSON body. A request to a route the fake does not know is recorded and answered with an error, and the scenario fails with the route named, so a new kind of call is noticed rather than silently accepted.
 
@@ -81,6 +82,8 @@ reply = await discord.invoke("search", category="cars", max_price=5000)  # later
 `invoke` builds the `INTERACTION_CREATE` payload Discord would send (command id from the recorded sync, options, a fixed fake user, guild and channel), hands it to the bot's connection state through `parse_interaction_create`, waits until the fake server has recorded the callback for that interaction, and returns it as a small typed object: `content`, `ephemeral`, and the raw payload for anything else. It fails with a clear message if no reply arrives within a short timeout, or if the command name was never synced.
 
 The harness also exposes the recorded command sync, so a scenario can check command names, descriptions and options.
+
+Since chunk 2 a deferred command's reply is read with `wait_for_original_response`, and a message's components are driven with `click`, `choose` and `submit_modal`, each sent as the interaction Discord would send and each returning the bot's reply.
 
 ### Writing a scenario
 

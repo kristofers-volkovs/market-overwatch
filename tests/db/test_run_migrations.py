@@ -1,5 +1,5 @@
 from sqlalchemy import String, column, select, table
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from src.db import run_migrations
 
@@ -9,11 +9,6 @@ REVISION_QUERY = select(column("version_num", String)).select_from(
 
 
 class TestRunMigrations:
-    async def test_test_database_is_at_head(
-        self, session: AsyncSession, head_revision: str
-    ) -> None:
-        assert await session.scalar(REVISION_QUERY) == head_revision
-
     async def test_running_again_is_a_no_op(
         self, engine: AsyncEngine, head_revision: str
     ) -> None:

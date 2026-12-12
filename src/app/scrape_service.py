@@ -3,16 +3,21 @@
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import aclosing
 from datetime import UTC, datetime
 
 from src.app.csv_export import build_csv_file, products_to_csv
-from src.app.dto import CsvFile, ScanStats, ScrapeStarted
-from src.app.exceptions import InvalidScrapeUrlError, ScrapeAlreadyRunningError
+from src.app.dto import CsvFile, FilterForm, ScanStats, ScrapeStarted
+from src.app.exceptions import (
+    FilterFormError,
+    InvalidScrapeTargetError,
+    ScrapeAlreadyRunningError,
+)
+from src.app.filter_input import filter_line
 from src.app.protocols import ScrapeNotifierProtocol
 from src.configs import describe_exception, error_context, handle_error
-from src.products import ListingRow, ScrapedProduct
+from src.products import FilterValue, ListingRow, ScrapedProduct
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ScanTarget, ScraperProtocol
 
@@ -24,10 +29,22 @@ SCRAPE_TASK_NAME = "scrape"
 SKIP_DUPLICATE = "duplicate"
 # One list page plus up to 30 product pages.
 ESTIMATED_REQUESTS_PER_PAGE = 31
+NO_CATEGORY_CSV_NAME = "search"
 
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def filter_lines(*, target: ScanTarget) -> tuple[str, ...]:
+    return tuple(
+        filter_line(filter_value=filter_value) for filter_value in target.filters
+    )
+
+
+def filters_log_text(*, target: ScanTarget) -> str:
+    lines = filter_lines(target=target)
+    return f"[{'; '.join(lines)}]" if lines else "none"
 
 
 def error_line(exc: Exception) -> str:
@@ -52,19 +69,42 @@ class ScrapeService:
         self.__monotonic = monotonic
         self.__task: asyncio.Task[None] | None = None
 
-    async def start_scrape(
-        self, *, url: str, pages: int, channel_id: int
-    ) -> ScrapeStarted:
-        """Validate the URL and start the scrape in the background; the notifier gets the result."""
-        if self.__task is not None and not self.__task.done():
-            raise ScrapeAlreadyRunningError("a scrape is already running")
+    async def describe_filters(
+        self, *, url: str | None, search: str | None
+    ) -> FilterForm:
+        """The filters the target offers; none for a search."""
+        self.__refuse_while_running()
+        target = self.__resolve_target(url=url, search=search)
         try:
-            target = self.__scraper.resolve_target(url=url)
+            with error_context(
+                "reading the filter form", target_url=target.display_url
+            ):
+                fields = await self.__scraper.describe_filters(target=target)
         except ScraperError as exc:
-            raise InvalidScrapeUrlError(exc.msg) from exc
+            raise FilterFormError("could not read the filter form") from exc
+        return FilterForm(target_url=target.display_url, fields=tuple(fields))
+
+    async def start_scrape(
+        self,
+        *,
+        url: str | None,
+        search: str | None,
+        pages: int,
+        channel_id: int,
+        filters: Sequence[FilterValue] = (),
+    ) -> ScrapeStarted:
+        """Validate the target and start the scrape in the background; the notifier gets the result."""
+        self.__refuse_while_running()
+        target = self.__resolve_target(url=url, search=search)
+        try:
+            target = self.__scraper.with_filters(target=target, filters=filters)
+        except ScraperError as exc:
+            raise FilterFormError("the filters could not be applied") from exc
         page_limit = min(pages, MAX_PAGES)
         self.__task = asyncio.create_task(
-            self.__run(target=target, page_limit=page_limit, channel_id=channel_id),
+            self.__scrape_and_notify(
+                target=target, page_limit=page_limit, channel_id=channel_id
+            ),
             name=SCRAPE_TASK_NAME,
         )
         return ScrapeStarted(
@@ -73,6 +113,8 @@ class ScrapeService:
             estimated_seconds=page_limit
             * ESTIMATED_REQUESTS_PER_PAGE
             * self.__request_delay_seconds,
+            search=target.search,
+            filter_lines=filter_lines(target=target),
         )
 
     async def close(self) -> None:
@@ -83,7 +125,17 @@ class ScrapeService:
         # wait() does not re-raise the task's cancellation but still lets ours through.
         await asyncio.wait([self.__task])
 
-    async def __run(
+    def __refuse_while_running(self) -> None:
+        if self.__task is not None and not self.__task.done():
+            raise ScrapeAlreadyRunningError("a scrape is already running")
+
+    def __resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget:
+        try:
+            return self.__scraper.resolve_target(url=url, search=search)
+        except ScraperError as exc:
+            raise InvalidScrapeTargetError(exc.msg) from exc
+
+    async def __scrape_and_notify(
         self, *, target: ScanTarget, page_limit: int, channel_id: int
     ) -> None:
         try:
@@ -137,7 +189,11 @@ class ScrapeService:
         self, *, target: ScanTarget, page_limit: int
     ) -> tuple[ScanStats, CsvFile | None]:
         logger.info(
-            "Scrape started: target=%s page_limit=%d", target.display_url, page_limit
+            "Scrape started: target=%s page_limit=%d search=%s filters=%s",
+            target.display_url,
+            page_limit,
+            repr(target.search) if target.search else "none",
+            filters_log_text(target=target),
         )
         started_at = self.__monotonic()
         rows: list[ListingRow] = []
@@ -193,6 +249,8 @@ class ScrapeService:
             errors=tuple(errors),
             elapsed_seconds=self.__monotonic() - started_at,
             partial=partial,
+            search=target.search,
+            filter_lines=filter_lines(target=target),
         )
         logger.info(
             "Scrape finished: target=%s pages_read=%d rows_seen=%d"
@@ -209,7 +267,9 @@ class ScrapeService:
         )
         if not products:
             return stats, None
-        category_name = target.category_path.rsplit("/", maxsplit=1)[-1]
+        category_name = (
+            target.category_path.rsplit("/", maxsplit=1)[-1] or NO_CATEGORY_CSV_NAME
+        )
         filename_stem = f"{target.source}-{category_name}-{self.__now():%Y%m%d-%H%M%S}"
         csv_file = build_csv_file(
             content=products_to_csv(products=products), filename_stem=filename_stem

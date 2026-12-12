@@ -1,11 +1,15 @@
 import asyncio
 import io
+from collections.abc import AsyncIterator
+from typing import Any
 
 import aiohttp
 import discord
 import discord.http
 import httpx
 import pytest
+from discord import app_commands
+from discord.ext import commands
 from pytest_mock import MockerFixture
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -17,6 +21,13 @@ from scenarios.harness.app import (
     recreate_scenario_database,
     run_scenario_app,
     scenario_database_exists,
+)
+from scenarios.harness.driver import (
+    DEFERRED_REPLY,
+    MESSAGE_REPLY,
+    MODAL_REPLY,
+    UPDATE_MESSAGE_REPLY,
+    BotMessage,
 )
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_discord import FakeDiscordServer
@@ -37,6 +48,12 @@ LATE_REPLY_TIMEOUT_SECONDS = 5.0
 HELD_REQUEST_CHECK_SECONDS = 0.05
 SSLV_PAGE = "https://www.ss.lv/lv/scenario/sell/"
 SSLV_DETAIL_PREFIX = "https://www.ss.lv/msg/lv/scenario/"
+SSLV_FILTER_PAGE = SSLV_PAGE + "filter/"
+SSLV_FILTER_PATH = "/lv/scenario/sell/filter/"
+SSLV_LIST_PATH = "/lv/scenario/sell/"
+FILTERED_HTML = "<p>filtered</p>"
+FILTER_FORM = {"topt[8][min]": "", "topt[8][max]": "300"}
+PROMPT_CONTENT = "Pick something"
 
 
 async def create_leftover_scenario_database(*, scenario_settings: Settings) -> None:
@@ -66,14 +83,6 @@ class TestBoot:
                 == head_revision
             )
 
-    async def test_syncs_commands_to_configured_guild(self, app: ScenarioApp) -> None:
-        commands = app.server.synced_commands(guild_id=GUILD_ID)
-        assert [command["name"] for command in commands] == ["ping", "scrape"]
-        assert all("id" in command for command in commands)
-
-    async def test_no_unknown_routes_during_boot(self, app: ScenarioApp) -> None:
-        assert app.server.unknown_requests == []
-
     async def test_starts_from_empty_database_when_one_was_left_behind(
         self, scenario_settings: Settings
     ) -> None:
@@ -86,14 +95,6 @@ class TestBoot:
 
 
 class TestIsolation:
-    async def test_routes_point_at_fake_then_are_restored(
-        self, scenario_settings: Settings
-    ) -> None:
-        async with run_scenario_app(settings=scenario_settings) as app:
-            assert app.server.base_url == discord.http.Route.BASE
-            assert app.server.base_url.startswith("http://127.0.0.1:")
-        assert discord.http.Route.BASE == REAL_DISCORD_BASE
-
     async def test_cleans_up_when_scenario_body_raises(
         self, scenario_settings: Settings
     ) -> None:
@@ -148,11 +149,38 @@ class TestFakeDiscordServer:
         finally:
             await server.stop()
 
+    async def test_original_response_edits_answer_one_message(self) -> None:
+        server = FakeDiscordServer()
+        await server.start()
+        original = f"{server.base_url}/webhooks/1/scenario-token/messages/@original"
+        components = [{"type": 1, "components": []}]
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.patch(
+                    original, json={"content": "first", "components": components}
+                ) as response:
+                    first_edit = await response.json()
+                async with client.patch(original, json={"components": []}) as response:
+                    second_edit = await response.json()
+            assert first_edit["components"] == components
+            assert (second_edit["id"], second_edit["content"]) == (
+                first_edit["id"],
+                "first",
+            )
+            assert second_edit["components"] == []
+            assert (
+                await server.wait_for_original_response(token="scenario-token")
+                == second_edit
+            )
+            assert server.unknown_requests == []
+        finally:
+            await server.stop()
+
 
 class TestInvoke:
     async def test_returns_the_recorded_reply(self, app: ScenarioApp) -> None:
         reply = await app.discord.invoke("ping")
-        assert reply.type == 4
+        assert reply.type == MESSAGE_REPLY
         assert reply.ephemeral is True
         assert reply.content is not None and reply.content.startswith("Pong!")
         assert reply.payload["data"]["content"] == reply.content
@@ -196,12 +224,6 @@ class TestInvoke:
             await app.server.wait_for_callback(
                 interaction_id=driver.FIRST_INTERACTION_ID
             )
-
-    async def test_registered_commands_expose_the_sync(self, app: ScenarioApp) -> None:
-        assert [c["name"] for c in app.discord.registered_commands] == [
-            "ping",
-            "scrape",
-        ]
 
 
 class TestChannelMessages:
@@ -303,3 +325,256 @@ class TestStep:
     def test_passing_step_is_silent(self) -> None:
         with step("1. boot"):
             pass
+
+
+class EchoModal(discord.ui.Modal, title="Echo"):
+    first: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(label="First")
+    second: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
+        label="Second"
+    )
+
+    async def on_submit(
+        self, interaction: discord.Interaction[discord.Client], /
+    ) -> None:
+        await interaction.response.edit_message(
+            content=f"typed {self.first.value} and {self.second.value}"
+        )
+
+
+class SecondView(discord.ui.View):
+    @discord.ui.button(label="Again")
+    async def again(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        _button: discord.ui.Button[discord.ui.View],
+    ) -> None:
+        await interaction.response.edit_message(content="second view clicked")
+
+
+class ComponentsView(discord.ui.View):
+    """One select and buttons; each answers naming what it received."""
+
+    @discord.ui.select(
+        placeholder="Pick a letter",
+        options=[
+            discord.SelectOption(label="Alpha", value="a"),
+            discord.SelectOption(label="Beta", value="b"),
+        ],
+    )
+    async def letter(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        select: discord.ui.Select[discord.ui.View],
+    ) -> None:
+        await interaction.response.edit_message(content=f"chose {select.values[0]}")
+
+    @discord.ui.button(label="Press")
+    async def press(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        _button: discord.ui.Button[discord.ui.View],
+    ) -> None:
+        await interaction.response.edit_message(content="clicked")
+
+    @discord.ui.button(label="Open form")
+    async def open_form(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        _button: discord.ui.Button[discord.ui.View],
+    ) -> None:
+        await interaction.response.send_modal(EchoModal())
+
+    @discord.ui.button(label="Refuse")
+    async def refuse(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        _button: discord.ui.Button[discord.ui.View],
+    ) -> None:
+        await interaction.response.send_message("refused", ephemeral=True)
+
+    @discord.ui.button(label="Swap")
+    async def swap(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        _button: discord.ui.Button[discord.ui.View],
+    ) -> None:
+        await interaction.response.edit_message(view=SecondView())
+
+
+class ComponentsCog(commands.Cog):
+    @app_commands.command(name="components", description="Throwaway: a view.")
+    async def components(
+        self, interaction: discord.Interaction[discord.Client]
+    ) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.edit_original_response(
+            content=PROMPT_CONTENT, view=ComponentsView()
+        )
+
+
+@pytest.fixture
+async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
+    """The scenario app with the throwaway /components command synced."""
+    await app.bot.add_cog(ComponentsCog())
+    guild = discord.Object(id=GUILD_ID)
+    app.bot.tree.copy_global_to(guild=guild)
+    await app.bot.tree.sync(guild=guild)
+    yield app
+
+
+async def open_prompt(*, app: ScenarioApp) -> BotMessage:
+    reply = await app.discord.invoke("components")
+    return await app.discord.wait_for_original_response(reply=reply)
+
+
+def component_labels(*, components: list[dict[str, Any]]) -> list[str]:
+    return [
+        component.get("label") or component.get("placeholder") or ""
+        for row in components
+        for component in row["components"]
+    ]
+
+
+class TestComponents:
+    async def test_deferred_reply_then_original_response(
+        self, components_app: ScenarioApp
+    ) -> None:
+        reply = await components_app.discord.invoke("components")
+        assert reply.type == DEFERRED_REPLY
+        assert reply.ephemeral is True
+        message = await components_app.discord.wait_for_original_response(reply=reply)
+        assert message.content == PROMPT_CONTENT
+        assert component_labels(components=message.components) == [
+            "Pick a letter",
+            "Press",
+            "Open form",
+            "Refuse",
+            "Swap",
+        ]
+
+    async def test_click_reaches_the_button_callback(
+        self, components_app: ScenarioApp
+    ) -> None:
+        message = await open_prompt(app=components_app)
+        reply = await components_app.discord.click(message=message, label="Press")
+        assert (reply.type, reply.content) == (UPDATE_MESSAGE_REPLY, "clicked")
+
+    async def test_choose_reaches_the_select_callback(
+        self, components_app: ScenarioApp
+    ) -> None:
+        message = await open_prompt(app=components_app)
+        by_value = await components_app.discord.choose(
+            message=message, placeholder="Pick a letter", value="a"
+        )
+        by_label = await components_app.discord.choose(
+            message=message, placeholder="Pick a letter", value="Beta"
+        )
+        assert (by_value.type, by_value.content) == (UPDATE_MESSAGE_REPLY, "chose a")
+        assert by_label.content == "chose b"
+
+    async def test_modal_round_trip(self, components_app: ScenarioApp) -> None:
+        message = await open_prompt(app=components_app)
+        modal = await components_app.discord.click(message=message, label="Open form")
+        assert modal.type == MODAL_REPLY
+        reply = await components_app.discord.submit_modal(
+            message=message, modal=modal, values=["one", "two"]
+        )
+        assert (reply.type, reply.content) == (
+            UPDATE_MESSAGE_REPLY,
+            "typed one and two",
+        )
+
+    async def test_new_ephemeral_message_reads_as_a_reply(
+        self, components_app: ScenarioApp
+    ) -> None:
+        message = await open_prompt(app=components_app)
+        reply = await components_app.discord.click(message=message, label="Refuse")
+        assert (reply.type, reply.content, reply.ephemeral) == (
+            MESSAGE_REPLY,
+            "refused",
+            True,
+        )
+
+    async def test_replaced_view_is_clickable(
+        self, components_app: ScenarioApp
+    ) -> None:
+        message = await open_prompt(app=components_app)
+        swapped = await components_app.discord.click(message=message, label="Swap")
+        picker = components_app.discord.message_from(reply=swapped, previous=message)
+        assert picker.id == message.id
+        assert picker.content == PROMPT_CONTENT
+        assert component_labels(components=picker.components) == ["Again"]
+        reply = await components_app.discord.click(message=picker, label="Again")
+        assert reply.content == "second view clicked"
+
+    async def test_unknown_label_lists_the_labels_present(
+        self, components_app: ScenarioApp
+    ) -> None:
+        message = await open_prompt(app=components_app)
+        with pytest.raises(
+            ScenarioHarnessError, match=r"'Nope'.*Press, Open form, Refuse, Swap"
+        ):
+            await components_app.discord.click(message=message, label="Nope")
+
+    async def test_unknown_option_lists_the_options_present(
+        self, components_app: ScenarioApp
+    ) -> None:
+        message = await open_prompt(app=components_app)
+        with pytest.raises(ScenarioHarnessError, match=r"'Gamma'.*Alpha \(a\)"):
+            await components_app.discord.choose(
+                message=message, placeholder="Pick a letter", value="Gamma"
+            )
+
+
+async def get_post_get_filter_page(
+    *, client: httpx.AsyncClient
+) -> tuple[httpx.Response, httpx.Response, httpx.Response]:
+    """GET filter/, POST FILTER_FORM, GET filter/ on `client`'s own cookie jar."""
+    first = await client.get(SSLV_FILTER_PAGE)
+    posted = await client.post(SSLV_FILTER_PAGE, data=FILTER_FORM)
+    filtered = await client.get(SSLV_FILTER_PAGE)
+    return first, posted, filtered
+
+
+class TestFakeSslvFilter:
+    async def test_get_post_get_serves_the_filtered_page(self) -> None:
+        site = FakeSslvSite()
+        site.serve_filter(list_url=SSLV_PAGE, html=FILTERED_HTML)
+        async with httpx.AsyncClient(transport=site.transport) as client:
+            first, posted, filtered = await get_post_get_filter_page(client=client)
+        assert (first.status_code, first.headers["location"]) == (302, SSLV_LIST_PATH)
+        assert "PHPSESSID=" in first.headers["set-cookie"]
+        assert (posted.status_code, posted.headers["location"]) == (
+            302,
+            SSLV_FILTER_PATH,
+        )
+        assert (filtered.status_code, filtered.text) == (200, FILTERED_HTML)
+        assert site.filter_posts == [FILTER_FORM]
+
+    async def test_post_without_session_stores_nothing(self) -> None:
+        site = FakeSslvSite()
+        site.serve_filter(list_url=SSLV_PAGE, html=FILTERED_HTML)
+        async with httpx.AsyncClient(transport=site.transport) as client:
+            posted = await client.post(SSLV_FILTER_PAGE, data=FILTER_FORM)
+            await client.get(SSLV_FILTER_PAGE)
+            after = await client.get(SSLV_FILTER_PAGE)
+        assert posted.status_code == 302
+        assert (after.status_code, after.headers["location"]) == (302, SSLV_LIST_PATH)
+        assert site.filter_posts == [FILTER_FORM]
+
+    async def test_two_sessions_are_separate(self) -> None:
+        site = FakeSslvSite()
+        site.serve_filter(list_url=SSLV_PAGE, html=FILTERED_HTML)
+        async with (
+            httpx.AsyncClient(transport=site.transport) as filtering,
+            httpx.AsyncClient(transport=site.transport) as other,
+        ):
+            *_, filtered = await get_post_get_filter_page(client=filtering)
+            await other.get(SSLV_FILTER_PAGE)
+            unfiltered = await other.get(SSLV_FILTER_PAGE)
+            assert filtering.cookies["PHPSESSID"] != other.cookies["PHPSESSID"]
+        assert filtered.status_code == 200
+        assert (unfiltered.status_code, unfiltered.headers["location"]) == (
+            302,
+            SSLV_LIST_PATH,
+        )

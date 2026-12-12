@@ -6,7 +6,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-from src.products.models import RawField
+from src.products import RawField
 from src.scrapers.sslv.exceptions import SslvError
 from src.scrapers.sslv.list_parser import cell_text
 from src.scrapers.sslv.prices import Price, parse_price

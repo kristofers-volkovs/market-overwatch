@@ -45,12 +45,7 @@ class ScenarioApp:
     discord: DiscordDriver
 
     async def wait_for_scrape_to_end(self) -> None:
-        """Wait until the background scrape task has returned.
-
-        The fake records the CSV message before the bot has read Discord's answer,
-        so the scrape still runs for a few loop turns after the message arrives.
-        A person never types the next /scrape that fast; a scenario would.
-        """
+        """Wait until the background scrape task has returned, past its channel message."""
         scrape_tasks = [
             task for task in asyncio.all_tasks() if task.get_name() == SCRAPE_TASK_NAME
         ]
