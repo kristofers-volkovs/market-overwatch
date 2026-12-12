@@ -7,7 +7,8 @@ from datetime import datetime
 from typing import Protocol
 from urllib.parse import urlsplit
 
-from src.products import FilterField, FilterValue, ListingRow, ScrapedProduct
+from src.configs import error_context, handle_error
+from src.products import FilterField, FilterValue, ListingRow, Product, ScrapedProduct
 from src.scrapers.protocols import ListingPage, ScanTarget
 from src.scrapers.sslv.detail_parser import parse_detail_page
 from src.scrapers.sslv.exceptions import SslvError
@@ -21,6 +22,7 @@ from src.scrapers.sslv.list_parser import (
     parse_listing_rows,
     parse_total_pages,
 )
+from src.scrapers.sslv.product_mapping import find_mapper, map_generic
 from src.scrapers.sslv.protocols import SslvClientProtocol
 from src.scrapers.sslv.urls import (
     category_path_from_detail_url,
@@ -245,6 +247,20 @@ class SslvScraper:
             raw_fields=detail.raw_fields,
             scraped_at=scraped_at,
         )
+
+    def to_product(self, *, scraped: ScrapedProduct) -> Product:
+        """Map by the product's own category; a mapper that raises is logged, generic kept."""
+        mapper = find_mapper(category_path=scraped.category_path)
+        try:
+            with error_context(
+                "mapping a product",
+                source_id=scraped.source_id,
+                category_path=scraped.category_path,
+            ):
+                return mapper(scraped)
+        except Exception as exc:
+            handle_error(exc)
+        return map_generic(scraped)
 
     def __listing_page(
         self, *, html: str, page_url: str, page_number: int, total_pages: int

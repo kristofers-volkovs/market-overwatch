@@ -6,7 +6,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from src.products import FilterField, FilterValue, ListingRow, ScrapedProduct
+from src.products import FilterField, FilterValue, ListingRow, Product, ScrapedProduct
 
 
 class ScanTarget(BaseModel):
@@ -58,3 +58,7 @@ class ScraperProtocol(Protocol):
     async def fetch_product(
         self, *, row: ListingRow, scraped_at: datetime
     ) -> ScrapedProduct: ...
+
+    def to_product(self, *, scraped: ScrapedProduct) -> Product:
+        """The typed product for the product's own category; never raises on a value."""
+        ...
