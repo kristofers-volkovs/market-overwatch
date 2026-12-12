@@ -67,6 +67,16 @@ def error_log_text(*, caplog: pytest.LogCaptureFixture) -> str:
     )
 
 
+def start_log_line(*, caplog: pytest.LogCaptureFixture) -> str:
+    [line] = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "src.app.scrape_service"
+        and record.getMessage().startswith("Scrape started:")
+    ]
+    return line
+
+
 async def return_not_a_product(**_: object) -> object:
     """A scraper breaking its contract, so the service's own CSV building fails."""
     return object()
@@ -622,6 +632,71 @@ class TestStartScrape:
         assert len(records) == 2
         assert TARGET.display_url in records[0].getMessage()
         assert "pages_read=1" in records[1].getMessage()
+
+    async def test_start_line_names_no_search_and_no_filters_for_a_plain_scan(
+        self,
+        scrape_service: ScrapeService,
+        serve_pages: ServePages,
+        wait_for_notification: WaitForNotification,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        serve_pages(pages=[])
+        caplog.set_level(logging.INFO, logger="src.app.scrape_service")
+
+        await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
+        )
+        await wait_for_notification()
+
+        assert start_log_line(caplog=caplog) == (
+            f"Scrape started: target={TARGET.display_url} page_limit=1"
+            " search=none filters=none"
+        )
+
+    async def test_start_line_names_the_filters(
+        self,
+        scrape_service: ScrapeService,
+        serve_pages: ServePages,
+        wait_for_notification: WaitForNotification,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        serve_pages(pages=[])
+        caplog.set_level(logging.INFO, logger="src.app.scrape_service")
+        condition = FilterValue(
+            key="condition", label="Stāv.", value="used", display="lietota"
+        )
+
+        await scrape_service.start_scrape(
+            url=URL,
+            search=None,
+            pages=1,
+            channel_id=CHANNEL_ID,
+            filters=[PRICE_MAXIMUM, condition],
+        )
+        await wait_for_notification()
+
+        assert start_log_line(caplog=caplog).endswith(
+            " search=none filters=[Cena: max 300; Stāv.: lietota]"
+        )
+
+    async def test_start_line_names_the_search_words(
+        self,
+        scrape_service: ScrapeService,
+        scraper_mock: MagicMock,
+        serve_pages: ServePages,
+        wait_for_notification: WaitForNotification,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        serve_pages(pages=[])
+        scraper_mock.resolve_target.return_value = SITE_WIDE_SEARCH_TARGET
+        caplog.set_level(logging.INFO, logger="src.app.scrape_service")
+
+        await scrape_service.start_scrape(
+            url=None, search="rtx 3060", pages=1, channel_id=CHANNEL_ID
+        )
+        await wait_for_notification()
+
+        assert start_log_line(caplog=caplog).endswith(" search='rtx 3060' filters=none")
 
     async def test_filters_reach_the_listing_and_the_stats(
         self,

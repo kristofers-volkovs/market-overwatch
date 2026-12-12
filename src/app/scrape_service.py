@@ -42,6 +42,11 @@ def filter_lines(*, target: ScanTarget) -> tuple[str, ...]:
     )
 
 
+def filters_log_text(*, target: ScanTarget) -> str:
+    lines = filter_lines(target=target)
+    return f"[{'; '.join(lines)}]" if lines else "none"
+
+
 def error_line(exc: Exception) -> str:
     """One-line summary entry: compose_message() or 'Type: text', whitespace collapsed."""
     return " ".join(describe_exception(exc).split())
@@ -184,7 +189,11 @@ class ScrapeService:
         self, *, target: ScanTarget, page_limit: int
     ) -> tuple[ScanStats, CsvFile | None]:
         logger.info(
-            "Scrape started: target=%s page_limit=%d", target.display_url, page_limit
+            "Scrape started: target=%s page_limit=%d search=%s filters=%s",
+            target.display_url,
+            page_limit,
+            repr(target.search) if target.search else "none",
+            filters_log_text(target=target),
         )
         started_at = self.__monotonic()
         rows: list[ListingRow] = []
