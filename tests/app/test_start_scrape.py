@@ -18,7 +18,7 @@ from src.app import (
     ScrapeAlreadyRunningError,
     ScrapeService,
 )
-from src.products import FilterValue, ListingRow, ScrapedProduct
+from src.products import FilterValue, ListingRow, Product, ScrapedProduct, VideoCard
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ListingPage
 from tests.app.conftest import (
@@ -28,6 +28,7 @@ from tests.app.conftest import (
     TARGET,
     ServePages,
     WaitForNotification,
+    generic_product,
     make_page,
     product_from_row,
     target_with_filters,
@@ -77,9 +78,13 @@ def start_log_line(*, caplog: pytest.LogCaptureFixture) -> str:
     return line
 
 
-async def return_not_a_product(**_: object) -> object:
+def return_not_a_product(**_: object) -> object:
     """A scraper breaking its contract, so the service's own CSV building fails."""
     return object()
+
+
+def video_card(*, scraped: ScrapedProduct) -> Product:
+    return VideoCard.model_validate({**scraped.model_dump(), "brand": "Gigabyte"})
 
 
 class TestStartScrape:
@@ -292,6 +297,67 @@ class TestStartScrape:
         assert csv_file is not None
         assert csv_source_ids(csv_file) == ["a", "c", "d"]
 
+    async def test_csv_has_typed_columns_when_the_scraper_types_products(
+        self,
+        scrape_service: ScrapeService,
+        scraper_mock: MagicMock,
+        notifier_mock: AsyncMock,
+        serve_pages: ServePages,
+        wait_for_notification: WaitForNotification,
+    ) -> None:
+        serve_pages(pages=[make_page(page_number=1, source_ids=["a", "b"])])
+        scraper_mock.to_product.side_effect = video_card
+
+        await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
+        )
+        await wait_for_notification()
+
+        _, csv_file = finished_call(notifier_mock)
+        assert csv_file is not None
+        reader = csv.DictReader(
+            io.StringIO(csv_file.content.decode("utf-8"), newline="")
+        )
+        rows = list(reader)
+        assert list(reader.fieldnames or [])[-5:] == [
+            "brand",
+            "model",
+            "memory_mb",
+            "slot",
+            "condition",
+        ]
+        assert [row["brand"] for row in rows] == ["Gigabyte", "Gigabyte"]
+
+    async def test_product_that_cannot_be_mapped_is_an_error_line(
+        self,
+        scrape_service: ScrapeService,
+        scraper_mock: MagicMock,
+        notifier_mock: AsyncMock,
+        serve_pages: ServePages,
+        wait_for_notification: WaitForNotification,
+    ) -> None:
+        serve_pages(pages=[make_page(page_number=1, source_ids=["a", "b", "c"])])
+
+        def fail_on_b(*, scraped: ScrapedProduct) -> Product:
+            if scraped.source_id == "b":
+                raise ValueError("cannot map b")
+            return generic_product(scraped=scraped)
+
+        scraper_mock.to_product.side_effect = fail_on_b
+
+        await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
+        )
+        await wait_for_notification()
+
+        stats, csv_file = finished_call(notifier_mock)
+        assert stats.errors == ("ValueError: cannot map b",)
+        assert stats.products_fetched == 2
+        assert stats.partial is False
+        assert csv_file is not None
+        assert csv_source_ids(csv_file) == ["a", "c"]
+        notifier_mock.scrape_failed.assert_not_awaited()
+
     @pytest.mark.parametrize(
         ("error", "recorded"),
         [
@@ -451,7 +517,7 @@ class TestStartScrape:
         wait_for_notification: WaitForNotification,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
-        scraper_mock.fetch_product.side_effect = return_not_a_product
+        scraper_mock.to_product.side_effect = return_not_a_product
 
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
@@ -461,7 +527,7 @@ class TestStartScrape:
         notifier_mock.scrape_failed.assert_awaited_once_with(channel_id=CHANNEL_ID)
         notifier_mock.scrape_finished.assert_not_awaited()
 
-        scraper_mock.fetch_product.side_effect = product_from_row
+        scraper_mock.to_product.side_effect = generic_product
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
@@ -564,7 +630,7 @@ class TestStartScrape:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
-        scraper_mock.fetch_product.side_effect = return_not_a_product
+        scraper_mock.to_product.side_effect = return_not_a_product
         notifier_mock.scrape_failed.side_effect = RuntimeError("discord down")
 
         await scrape_service.start_scrape(

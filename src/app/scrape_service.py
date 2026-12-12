@@ -16,8 +16,9 @@ from src.app.exceptions import (
 )
 from src.app.filter_input import filter_line
 from src.app.protocols import ScrapeNotifierProtocol
+from src.app.scraper_registry import ScraperRegistry
 from src.configs import describe_exception, error_context, handle_error
-from src.products import FilterValue, GenericProduct, ListingRow, ScrapedProduct
+from src.products import FilterValue, ListingRow, Product
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ScanTarget, ScraperProtocol
 
@@ -57,12 +58,14 @@ class ScrapeService:
         self,
         *,
         scraper: ScraperProtocol,
+        scraper_registry: ScraperRegistry,
         notifier: ScrapeNotifierProtocol,
         request_delay_seconds: float,
         now: Callable[[], datetime] = utc_now,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.__scraper = scraper
+        self.__scraper_registry = scraper_registry
         self.__notifier = notifier
         self.__request_delay_seconds = request_delay_seconds
         self.__now = now
@@ -197,7 +200,7 @@ class ScrapeService:
         )
         started_at = self.__monotonic()
         rows: list[ListingRow] = []
-        products: list[ScrapedProduct] = []
+        products: list[Product] = []
         errors: list[str] = []
         skipped_rows: dict[str, int] = {}
         seen_source_ids: set[str] = set()
@@ -232,9 +235,11 @@ class ScrapeService:
         for row in rows:
             try:
                 with error_context("fetching an ad", url=row.url):
-                    product = await self.__scraper.fetch_product(
+                    scraped = await self.__scraper.fetch_product(
                         row=row, scraped_at=self.__now()
                     )
+                with error_context("typing an ad", url=row.url):
+                    product = self.__scraper_registry.to_product(scraped=scraped)
             except Exception as exc:
                 handle_error(exc)
                 errors.append(error_line(exc))
@@ -272,12 +277,6 @@ class ScrapeService:
         )
         filename_stem = f"{target.source}-{category_name}-{self.__now():%Y%m%d-%H%M%S}"
         csv_file = build_csv_file(
-            content=products_to_csv(
-                products=[
-                    GenericProduct.model_validate(product.model_dump())
-                    for product in products
-                ]
-            ),
-            filename_stem=filename_stem,
+            content=products_to_csv(products=products), filename_stem=filename_stem
         )
         return stats, csv_file

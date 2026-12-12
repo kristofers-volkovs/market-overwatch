@@ -11,9 +11,16 @@ import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app import ScrapeService, StatusService
+from src.app import ScraperRegistry, ScrapeService, StatusService
 from src.app.protocols import ScrapeNotifierProtocol
-from src.products import FilterValue, ListingRow, RawField, ScrapedProduct
+from src.products import (
+    FilterValue,
+    GenericProduct,
+    ListingRow,
+    Product,
+    RawField,
+    ScrapedProduct,
+)
 from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
 
 FIXED_NOW = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
@@ -78,6 +85,10 @@ async def product_from_row(*, row: ListingRow, scraped_at: datetime) -> ScrapedP
     )
 
 
+def generic_product(*, scraped: ScrapedProduct) -> Product:
+    return GenericProduct.model_validate(scraped.model_dump())
+
+
 def target_with_filters(
     *, target: ScanTarget, filters: Sequence[FilterValue]
 ) -> ScanTarget:
@@ -94,7 +105,7 @@ def status_service(session_factory: async_sessionmaker[AsyncSession]) -> StatusS
 
 @pytest.fixture
 def scraper_mock(mocker: MockerFixture) -> MagicMock:
-    """Scraper resolving to TARGET, setting filters, building products from rows, no pages by default."""
+    """Scraper resolving to TARGET, setting filters, building generic products from rows, no pages by default."""
     mock: MagicMock = mocker.MagicMock(spec=ScraperProtocol)
     mock.source = "sslv"
     mock.resolve_target.return_value = TARGET
@@ -102,7 +113,13 @@ def scraper_mock(mocker: MockerFixture) -> MagicMock:
     mock.with_filters.side_effect = target_with_filters
     fetch_product: AsyncMock = mocker.AsyncMock(side_effect=product_from_row)
     mock.fetch_product = fetch_product
+    mock.to_product.side_effect = generic_product
     return mock
+
+
+@pytest.fixture
+def scraper_registry(scraper_mock: MagicMock) -> ScraperRegistry:
+    return ScraperRegistry(scrapers=[scraper_mock])
 
 
 @pytest.fixture
@@ -158,12 +175,15 @@ def serve_pages(scraper_mock: MagicMock) -> ServePages:
 
 @pytest.fixture
 async def scrape_service(
-    scraper_mock: MagicMock, notifier_mock: AsyncMock
+    scraper_mock: MagicMock,
+    scraper_registry: ScraperRegistry,
+    notifier_mock: AsyncMock,
 ) -> AsyncIterator[ScrapeService]:
     """ScrapeService on the mocks, fixed clock, closed at teardown."""
     monotonic_values: Iterator[float] = count(start=100.0, step=MONOTONIC_STEP_SECONDS)
     service = ScrapeService(
         scraper=scraper_mock,
+        scraper_registry=scraper_registry,
         notifier=notifier_mock,
         request_delay_seconds=REQUEST_DELAY_SECONDS,
         now=lambda: FIXED_NOW,
