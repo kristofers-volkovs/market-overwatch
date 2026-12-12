@@ -27,6 +27,7 @@ from scenarios.harness.sslv_pages import (
 PASTED_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/today-5/buy/page2.html"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/?q=rtx"
 FOREIGN_URL = "https://example.com/lv/x/"
+STORAGE_TABLES = ("overwatch_targets", "products", "snapshots", "reads", "scans")
 UNSERVED_LIST_URL = "https://www.ss.lv/lv/transport/cars/sell/"
 # The synthetic description in video_detail.html, its `<br>` breaks as newlines.
 FIXTURE_DESCRIPTION = (
@@ -188,7 +189,12 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
                     " WHERE table_schema = 'public'"
                 )
             )
-            assert list(tables) == ["alembic_version"]
+            assert set(tables) == {"alembic_version", *STORAGE_TABLES}
+            for table_name in STORAGE_TABLES:
+                row_count = await session.scalar(
+                    text(f"SELECT count(*) FROM {table_name}")
+                )
+                assert row_count == 0, table_name
 
     with step("8. a failed list page gives a partial result"):
         app.sslv.fail(url=LIST_URL + "page2.html", status_code=404)
