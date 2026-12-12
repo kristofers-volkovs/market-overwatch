@@ -1,33 +1,26 @@
-"""Runs one background scrape at a time and hands its CSV to the notifier."""
+"""Queues a scrape behind the other scans and hands its CSV to the notifier."""
 
-import asyncio
 import logging
 import time
 from collections.abc import Callable, Sequence
-from contextlib import aclosing
 from datetime import UTC, datetime
+from functools import partial
 
 from src.app.csv_export import build_csv_file, products_to_csv
 from src.app.dto import CsvFile, FilterForm, ScanStats, ScrapeStarted
-from src.app.exceptions import (
-    FilterFormError,
-    InvalidScrapeTargetError,
-    ScrapeAlreadyRunningError,
-)
 from src.app.filter_input import filter_line
+from src.app.listing import error_line, read_listing
 from src.app.protocols import ScrapeNotifierProtocol
+from src.app.scan_queue import ScanQueue
 from src.app.scraper_registry import ScraperRegistry
-from src.configs import describe_exception, error_context, handle_error
-from src.products import FilterValue, ListingRow, Product
-from src.scrapers import ScraperError
+from src.app.target_resolver import TargetResolver
+from src.configs import error_context, handle_error
+from src.products import FilterValue, Product
 from src.scrapers.protocols import ScanTarget, ScraperProtocol
 
 logger = logging.getLogger(__name__)
 
 MAX_PAGES = 20
-SCRAPE_TASK_NAME = "scrape"
-# A row already seen in this scrape: newer ads pushed it onto a later page.
-SKIP_DUPLICATE = "duplicate"
 # One list page plus up to 30 product pages.
 ESTIMATED_REQUESTS_PER_PAGE = 31
 NO_CATEGORY_CSV_NAME = "search"
@@ -48,17 +41,14 @@ def filters_log_text(*, target: ScanTarget) -> str:
     return f"[{'; '.join(lines)}]" if lines else "none"
 
 
-def error_line(exc: Exception) -> str:
-    """One-line summary entry: compose_message() or 'Type: text', whitespace collapsed."""
-    return " ".join(describe_exception(exc).split())
-
-
 class ScrapeService:
     def __init__(
         self,
         *,
         scraper: ScraperProtocol,
         scraper_registry: ScraperRegistry,
+        target_resolver: TargetResolver,
+        scan_queue: ScanQueue,
         notifier: ScrapeNotifierProtocol,
         request_delay_seconds: float,
         now: Callable[[], datetime] = utc_now,
@@ -66,26 +56,18 @@ class ScrapeService:
     ) -> None:
         self.__scraper = scraper
         self.__scraper_registry = scraper_registry
+        self.__target_resolver = target_resolver
+        self.__scan_queue = scan_queue
         self.__notifier = notifier
         self.__request_delay_seconds = request_delay_seconds
         self.__now = now
         self.__monotonic = monotonic
-        self.__task: asyncio.Task[None] | None = None
 
     async def describe_filters(
         self, *, url: str | None, search: str | None
     ) -> FilterForm:
         """The filters the target offers; none for a search."""
-        self.__refuse_while_running()
-        target = self.__resolve_target(url=url, search=search)
-        try:
-            with error_context(
-                "reading the filter form", target_url=target.display_url
-            ):
-                fields = await self.__scraper.describe_filters(target=target)
-        except ScraperError as exc:
-            raise FilterFormError("could not read the filter form") from exc
-        return FilterForm(target_url=target.display_url, fields=tuple(fields))
+        return await self.__target_resolver.describe_filters(url=url, search=search)
 
     async def start_scrape(
         self,
@@ -96,19 +78,16 @@ class ScrapeService:
         channel_id: int,
         filters: Sequence[FilterValue] = (),
     ) -> ScrapeStarted:
-        """Validate the target and start the scrape in the background; the notifier gets the result."""
-        self.__refuse_while_running()
-        target = self.__resolve_target(url=url, search=search)
-        try:
-            target = self.__scraper.with_filters(target=target, filters=filters)
-        except ScraperError as exc:
-            raise FilterFormError("the filters could not be applied") from exc
+        """Validate the target and queue the scrape; the notifier gets the result."""
+        target = self.__target_resolver.resolve(url=url, search=search, filters=filters)
         page_limit = min(pages, MAX_PAGES)
-        self.__task = asyncio.create_task(
-            self.__scrape_and_notify(
-                target=target, page_limit=page_limit, channel_id=channel_id
-            ),
-            name=SCRAPE_TASK_NAME,
+        scans_ahead = self.__scan_queue.submit(
+            job=partial(
+                self.__scrape_and_notify,
+                target=target,
+                page_limit=page_limit,
+                channel_id=channel_id,
+            )
         )
         return ScrapeStarted(
             target_url=target.display_url,
@@ -118,25 +97,8 @@ class ScrapeService:
             * self.__request_delay_seconds,
             search=target.search,
             filter_lines=filter_lines(target=target),
+            scans_ahead=scans_ahead,
         )
-
-    async def close(self) -> None:
-        """Cancel a running scrape and wait for it to end."""
-        if self.__task is None:
-            return
-        self.__task.cancel()
-        # wait() does not re-raise the task's cancellation but still lets ours through.
-        await asyncio.wait([self.__task])
-
-    def __refuse_while_running(self) -> None:
-        if self.__task is not None and not self.__task.done():
-            raise ScrapeAlreadyRunningError("a scrape is already running")
-
-    def __resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget:
-        try:
-            return self.__scraper.resolve_target(url=url, search=search)
-        except ScraperError as exc:
-            raise InvalidScrapeTargetError(exc.msg) from exc
 
     async def __scrape_and_notify(
         self, *, target: ScanTarget, page_limit: int, channel_id: int
@@ -199,40 +161,14 @@ class ScrapeService:
             filters_log_text(target=target),
         )
         started_at = self.__monotonic()
-        rows: list[ListingRow] = []
         products: list[Product] = []
-        errors: list[str] = []
-        skipped_rows: dict[str, int] = {}
-        seen_source_ids: set[str] = set()
-        pages_read = 0
-        rows_seen = 0
-        partial = False
         # All list pages first, so the list cannot shift between pages while
         # details are fetched.
-        try:
-            async with aclosing(
-                self.__scraper.list_pages(target=target, max_pages=page_limit)
-            ) as pages:
-                async for page in pages:
-                    pages_read += 1
-                    rows_seen += len(page.rows) + sum(page.skipped_rows.values())
-                    for reason, skipped_count in page.skipped_rows.items():
-                        skipped_rows[reason] = (
-                            skipped_rows.get(reason, 0) + skipped_count
-                        )
-                    for row in page.rows:
-                        if row.source_id in seen_source_ids:
-                            skipped_rows[SKIP_DUPLICATE] = (
-                                skipped_rows.get(SKIP_DUPLICATE, 0) + 1
-                            )
-                            continue
-                        seen_source_ids.add(row.source_id)
-                        rows.append(row)
-        except Exception as exc:
-            handle_error(exc)
-            errors.append(error_line(exc))
-            partial = True
-        for row in rows:
+        listing = await read_listing(
+            scraper=self.__scraper, target=target, page_limit=page_limit
+        )
+        errors = [listing.error] if listing.error is not None else []
+        for row in listing.rows:
             try:
                 with error_context("fetching an ad", url=row.url):
                     scraped = await self.__scraper.fetch_product(
@@ -247,13 +183,13 @@ class ScrapeService:
             products.append(product)
         stats = ScanStats(
             target_url=target.display_url,
-            pages_read=pages_read,
-            rows_seen=rows_seen,
+            pages_read=listing.pages_read,
+            rows_seen=listing.rows_seen,
             products_fetched=len(products),
-            skipped_rows=skipped_rows,
+            skipped_rows=listing.skipped_rows,
             errors=tuple(errors),
             elapsed_seconds=self.__monotonic() - started_at,
-            partial=partial,
+            partial=listing.error is not None,
             search=target.search,
             filter_lines=filter_lines(target=target),
         )

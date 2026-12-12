@@ -11,7 +11,13 @@ import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app import ScraperRegistry, ScrapeService, StatusService
+from src.app import (
+    ScanQueue,
+    ScraperRegistry,
+    ScrapeService,
+    StatusService,
+    TargetResolver,
+)
 from src.app.protocols import ScrapeNotifierProtocol
 from src.products import (
     FilterValue,
@@ -175,20 +181,35 @@ def serve_pages(scraper_mock: MagicMock) -> ServePages:
 
 
 @pytest.fixture
-async def scrape_service(
+async def scan_queue() -> AsyncIterator[ScanQueue]:
+    """The one-at-a-time queue, closed at teardown."""
+    queue = ScanQueue()
+    yield queue
+    await queue.close()
+
+
+@pytest.fixture
+def target_resolver(scraper_mock: MagicMock) -> TargetResolver:
+    return TargetResolver(scraper=scraper_mock)
+
+
+@pytest.fixture
+def scrape_service(
     scraper_mock: MagicMock,
     scraper_registry: ScraperRegistry,
+    target_resolver: TargetResolver,
+    scan_queue: ScanQueue,
     notifier_mock: AsyncMock,
-) -> AsyncIterator[ScrapeService]:
-    """ScrapeService on the mocks, fixed clock, closed at teardown."""
+) -> ScrapeService:
+    """ScrapeService on the mocks and fixed clock; its queue is closed at teardown."""
     monotonic_values: Iterator[float] = count(start=100.0, step=MONOTONIC_STEP_SECONDS)
-    service = ScrapeService(
+    return ScrapeService(
         scraper=scraper_mock,
         scraper_registry=scraper_registry,
+        target_resolver=target_resolver,
+        scan_queue=scan_queue,
         notifier=notifier_mock,
         request_delay_seconds=REQUEST_DELAY_SECONDS,
         now=lambda: FIXED_NOW,
         monotonic=lambda: next(monotonic_values),
     )
-    yield service
-    await service.close()

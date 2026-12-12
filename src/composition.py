@@ -7,7 +7,13 @@ from dataclasses import dataclass
 
 import httpx
 
-from src.app import ScraperRegistry, ScrapeService, StatusService
+from src.app import (
+    ScanQueue,
+    ScraperRegistry,
+    ScrapeService,
+    StatusService,
+    TargetResolver,
+)
 from src.configs import Settings, error_context
 from src.db import (
     build_engine,
@@ -78,6 +84,10 @@ async def build_app(
                 scraper = SslvScraper(client=sslv_client)
             with error_context("building scraper registry"):
                 scraper_registry = ScraperRegistry(scrapers=[scraper])
+            with error_context("building target resolver"):
+                target_resolver = TargetResolver(scraper=scraper)
+            with error_context("building scan queue"):
+                scan_queue = ScanQueue()
             with error_context("building scrape notifier"):
                 scrape_notifier = ChannelNotifier()
             with error_context("building services"):
@@ -85,6 +95,8 @@ async def build_app(
                 scrape_service = ScrapeService(
                     scraper=scraper,
                     scraper_registry=scraper_registry,
+                    target_resolver=target_resolver,
+                    scan_queue=scan_queue,
                     notifier=scrape_notifier,
                     request_delay_seconds=settings.SSLV_REQUEST_DELAY_SECONDS,
                 )
@@ -99,7 +111,7 @@ async def build_app(
                 logger.info("Application wired")
                 yield App(bot=bot, settings=settings, sslv_client=sslv_client)
             finally:
-                # A running scrape still uses the HTTP client closed right after.
-                await scrape_service.close()
+                # A running scan still uses the HTTP client closed right after.
+                await scan_queue.close()
     finally:
         await engine.dispose()

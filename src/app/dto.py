@@ -46,7 +46,7 @@ class ScanStats(BaseModel):
 
 
 class ScrapeStarted(BaseModel):
-    """Acknowledgement of a scrape started in the background."""
+    """Acknowledgement of a scrape queued to run in the background."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -58,6 +58,8 @@ class ScrapeStarted(BaseModel):
     search: str = ""
     # One "Label: display" line per applied filter.
     filter_lines: tuple[str, ...] = ()
+    # Scans to run before this one, the running one included.
+    scans_ahead: int = 0
 
 
 class FilterForm(BaseModel):

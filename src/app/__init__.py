@@ -12,7 +12,6 @@ from src.app.exceptions import (
     FilterFormError,
     FilterInputError,
     InvalidScrapeTargetError,
-    ScrapeAlreadyRunningError,
     UnknownSourceError,
 )
 from src.app.filter_input import (
@@ -22,18 +21,16 @@ from src.app.filter_input import (
     filter_line,
     match_choice,
 )
-from src.app.scrape_service import (
-    MAX_PAGES,
-    SCRAPE_TASK_NAME,
-    SKIP_DUPLICATE,
-    ScrapeService,
-)
+from src.app.listing import SKIP_DUPLICATE, error_line
+from src.app.scan_queue import SCAN_QUEUE_TASK_NAME, ScanQueue
+from src.app.scrape_service import MAX_PAGES, ScrapeService, filter_lines
 from src.app.scraper_registry import ScraperRegistry
 from src.app.status_service import StatusService
+from src.app.target_resolver import TargetResolver
 
 __all__ = [
     "MAX_PAGES",
-    "SCRAPE_TASK_NAME",
+    "SCAN_QUEUE_TASK_NAME",
     "SKIP_DUPLICATE",
     "ChoiceMatch",
     "CsvFile",
@@ -41,17 +38,20 @@ __all__ = [
     "FilterFormError",
     "FilterInputError",
     "InvalidScrapeTargetError",
+    "ScanQueue",
     "ScanStats",
-    "ScrapeAlreadyRunningError",
     "ScrapeService",
     "ScrapeStarted",
     "ScraperRegistry",
     "StatusReport",
     "StatusService",
+    "TargetResolver",
     "UnknownSourceError",
     "build_choice_value",
     "build_range_value",
     "build_text_value",
+    "error_line",
     "filter_line",
+    "filter_lines",
     "match_choice",
 ]

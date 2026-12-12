@@ -1,4 +1,4 @@
-"""/scrape: start a background ss.lv scrape whose CSV the notifier posts later."""
+"""/scrape: queue a background ss.lv scrape whose CSV the notifier posts later."""
 
 import discord
 from discord import app_commands
@@ -8,7 +8,6 @@ from src.app import (
     MAX_PAGES,
     FilterFormError,
     InvalidScrapeTargetError,
-    ScrapeAlreadyRunningError,
     ScrapeService,
     ScrapeStarted,
 )
@@ -17,9 +16,6 @@ from src.discord_bot.filter_view import FilterPrompt
 from src.discord_bot.formatting import link_without_preview, search_and_filter_parts
 from src.products import FilterValue
 
-ALREADY_RUNNING_MESSAGE = (
-    "A scrape is already running. Wait for its CSV, then try again."
-)
 FILTERS_NOT_READ_MESSAGE = "Could not read the filters for that category. See the log."
 FILTERS_NOT_APPLIED_MESSAGE = "Could not apply those filters. See the log."
 UNEXPECTED_ERROR_MESSAGE = "Something went wrong. See the log."
@@ -27,13 +23,20 @@ START_LABEL = "Start"
 
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
-    minutes = max(1, round(started.estimated_seconds / 60))
     parts = [
         link_without_preview(url=started.target_url),
         *search_and_filter_parts(
             search=started.search, filter_lines=started.filter_lines
         ),
     ]
+    if started.scans_ahead:
+        # The estimate counts from the scan's start, unknown while it waits.
+        return (
+            f"Scrape queued behind {started.scans_ahead} scan(s):"
+            f" {', '.join(parts)}, {started.pages} page(s)."
+            " The CSV will be posted in this channel when its turn comes."
+        )
+    minutes = max(1, round(started.estimated_seconds / 60))
     return (
         f"Scrape started: {', '.join(parts)}, {started.pages} page(s),"
         f" about {minutes} min. The CSV will be posted in this channel."
@@ -52,8 +55,6 @@ def scrape_error_reply(
         # With no URL given the reason is about the options, not a URL.
         subject = "that URL" if url is not None else "that"
         return f"Cannot scrape {subject}: {error.msg}"
-    if isinstance(error, ScrapeAlreadyRunningError):
-        return ALREADY_RUNNING_MESSAGE
     if isinstance(error, FilterFormError):
         handle_error(error)
         return filter_error_reply

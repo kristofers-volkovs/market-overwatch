@@ -48,7 +48,7 @@ async def scrape_category(*, app: ScenarioApp, url: str) -> ChannelMessage:
     prompt = await invoke_scrape(app=app, url=url)
     await app.discord.click(message=prompt, label=START_LABEL)
     message = await app.discord.wait_for_channel_message()
-    await app.wait_for_scrape_to_end()
+    await app.wait_for_scans_to_end()
     return message
 
 

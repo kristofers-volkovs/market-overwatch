@@ -7,10 +7,6 @@ class InvalidScrapeTargetError(BaseAppError):
     """The scraper rejected the URL; msg is its reason."""
 
 
-class ScrapeAlreadyRunningError(BaseAppError):
-    """A scrape is still running; only one runs at a time."""
-
-
 class FilterFormError(BaseAppError):
     """The filter form could not be read, or the scraper refused the filters."""
 

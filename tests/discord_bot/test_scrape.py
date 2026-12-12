@@ -12,7 +12,6 @@ from src.app import (
     FilterForm,
     FilterFormError,
     InvalidScrapeTargetError,
-    ScrapeAlreadyRunningError,
     ScrapeService,
     ScrapeStarted,
 )
@@ -29,7 +28,6 @@ type ScrapeCallback = Callable[
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 DISCORD_MESSAGE_LIMIT = 2000
-ALREADY_RUNNING_REPLY = "A scrape is already running. Wait for its CSV, then try again."
 PRICE = FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT)
 CONDITION = FilterField(
     key="condition",
@@ -304,6 +302,20 @@ class TestStartWithoutPrompt:
             ", 20 page(s), about 21 min. The CSV will be posted in this channel."
         )
 
+    async def test_queued_scrape_says_so(
+        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
+    ) -> None:
+        scrape_service_mock.start_scrape.return_value = ScrapeStarted(
+            target_url=URL, pages=1, estimated_seconds=62.0, scans_ahead=2
+        )
+
+        await invoke_scrape(cog=cog, interaction=interaction, pages=1)
+
+        assert original_reply(interaction=interaction) == (
+            f"Scrape queued behind 2 scan(s): <{URL}>, 1 page(s)."
+            " The CSV will be posted in this channel when its turn comes."
+        )
+
     async def test_estimate_is_at_least_one_minute(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
@@ -416,28 +428,6 @@ class TestFilterPrompt:
             " 1 page(s), about 1 min. The CSV will be posted in this channel."
         )
 
-    async def test_already_running_at_start_is_reported_in_the_prompt(
-        self,
-        cog: ScrapeCog,
-        scrape_service_mock: AsyncMock,
-        interaction: MagicMock,
-        component_interaction: MagicMock,
-    ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
-        scrape_service_mock.start_scrape.side_effect = ScrapeAlreadyRunningError(
-            "a scrape is already running"
-        )
-        await invoke_scrape(cog=cog, interaction=interaction)
-        prompt = shown_prompt(interaction=interaction)
-
-        await prompt.confirm(interaction=component_interaction)
-        await prompt.confirm(interaction=component_interaction)
-
-        scrape_service_mock.start_scrape.assert_awaited_once()
-        component_interaction.response.edit_message.assert_awaited_once_with(
-            content=ALREADY_RUNNING_REPLY, view=None, suppress_embeds=True
-        )
-
     async def test_refused_filters_at_start_are_reported_in_the_prompt(
         self,
         cog: ScrapeCog,
@@ -545,18 +535,6 @@ class TestRefusals:
         assert "FilterFormError: could not read the filter form" in [
             record.getMessage() for record in caplog.records
         ]
-
-    async def test_already_running_reply(
-        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
-    ) -> None:
-        scrape_service_mock.describe_filters.side_effect = ScrapeAlreadyRunningError(
-            "a scrape is already running"
-        )
-
-        await invoke_scrape(cog=cog, interaction=interaction)
-
-        assert original_reply(interaction=interaction) == ALREADY_RUNNING_REPLY
-        scrape_service_mock.start_scrape.assert_not_awaited()
 
     async def test_unexpected_error_reply_has_no_internals(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock

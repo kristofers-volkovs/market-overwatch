@@ -165,7 +165,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         assert [row["source_id"] for row in csv_rows(message=message)] == [
             ad.source_id for ad in FILTERED_ADS
         ]
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
 
     with step("5. ss.lv saw the form, the filter session, then the detail pages"):
         assert [
@@ -207,7 +207,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
             error_lines
         )
         assert message.files == {}
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
 
     with step("7. a site-wide search starts at once, without filters or cookies"):
         requests_before = len(app.sslv.requests)
@@ -222,7 +222,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         assert csv_header(message=message) == COMMON_COLUMNS
         categories = {row["category_path"] for row in csv_rows(message=message)}
         assert len(categories) == 3, categories
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
         searched = app.sslv.requests[requests_before:]
         assert str(searched[0].url) == SITE_WIDE_SEARCH_URL
         for request in searched[1:]:
@@ -240,7 +240,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
         assert str(app.sslv.requests[requests_before].url) == CATEGORY_SEARCH_URL
 
     with step("9. neither url nor search is refused without touching ss.lv"):
