@@ -7,7 +7,7 @@ from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app.csv_export import build_csv_file, products_to_csv
+from src.app.csv_export import build_csv_file, csv_filename_stem, products_to_csv
 from src.app.dto import (
     FilterForm,
     OverwatchTargetAdded,
@@ -20,25 +20,21 @@ from src.app.exceptions import (
     ScanAlreadyQueuedError,
     TargetNotFoundError,
 )
+from src.app.scan_common import MAX_PAGES, filter_lines, utc_now
 from src.app.scan_queue import ScanQueue
-from src.app.scrape_service import (
-    MAX_PAGES,
-    NO_CATEGORY_CSV_NAME,
-    filter_lines,
-    utc_now,
-)
 from src.app.scraper_registry import ScraperRegistry
+from src.app.stored_rows import scan_target_from_row, scraped_from_rows
 from src.app.target_resolver import TargetResolver
-from src.app.target_scan_service import TargetScanService, scan_target_from_row
+from src.app.target_scan_service import TargetScanService
 from src.configs import error_context, handle_error
-from src.db import OverwatchTarget, ScanKind, Snapshot, StoredProduct
+from src.db import OverwatchTarget, ScanKind
 from src.db.repositories.protocols import (
     OverwatchTargetRepositoryProtocol,
     ProductRepositoryProtocol,
     ScanRepositoryProtocol,
     SnapshotRepositoryProtocol,
 )
-from src.products import FilterValue, Product, RawField, ScrapedProduct
+from src.products import FilterValue, Product
 from src.scrapers.protocols import ScanTarget
 
 logger = logging.getLogger(__name__)
@@ -68,24 +64,6 @@ def target_identity(*, target: ScanTarget) -> TargetIdentity:
             )
             for filter_value in target.filters
         ),
-    )
-
-
-def scraped_from_rows(*, product: StoredProduct, snapshot: Snapshot) -> ScrapedProduct:
-    """The product as scraped when its snapshot was written."""
-    return ScrapedProduct(
-        source=product.source,
-        source_id=product.source_id,
-        url=product.url,
-        category_path=product.category_path,
-        title=snapshot.title,
-        description=snapshot.description,
-        price=snapshot.price,
-        currency=snapshot.currency,
-        raw_fields=tuple(
-            RawField.model_validate(raw_field) for raw_field in snapshot.raw_fields
-        ),
-        scraped_at=snapshot.created_at,
     )
 
 
@@ -267,11 +245,11 @@ class OverwatchService:
             return TargetCsv(
                 csv_file=None, product_count=0, rows_left_out=rows_left_out
             )
-        category_name = (
-            target.category_path.rsplit("/", maxsplit=1)[-1] or NO_CATEGORY_CSV_NAME
-        )
-        filename_stem = (
-            f"{target.source}-{category_name}-overwatch-{self.__now():%Y%m%d-%H%M%S}"
+        filename_stem = csv_filename_stem(
+            source=target.source,
+            category_path=target.category_path,
+            label="overwatch",
+            now=self.__now(),
         )
         return TargetCsv(
             csv_file=build_csv_file(

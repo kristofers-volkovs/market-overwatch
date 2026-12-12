@@ -17,9 +17,8 @@ from src.configs import handle_error
 from src.discord_bot.filter_view import CallbackButton, OnClick
 from src.discord_bot.formatting import (
     UNEXPECTED_ERROR_MESSAGE,
-    link_without_preview,
-    search_and_filter_parts,
     shorten,
+    target_parts,
 )
 from src.discord_bot.permissions import (
     missing_permissions_reply,
@@ -73,17 +72,6 @@ def target_lines(*, target: OverwatchTargetSummary) -> str:
     return (
         f"{first_line}\n   {filters} · last scan {last_scan}"
         f" · products {target.product_count}"
-    )
-
-
-def target_parts(*, target: OverwatchTargetSummary) -> str:
-    return ", ".join(
-        [
-            link_without_preview(url=target.target_url),
-            *search_and_filter_parts(
-                search=target.search, filter_lines=target.filter_lines
-            ),
-        ]
     )
 
 
@@ -271,8 +259,13 @@ class OverwatchListView(discord.ui.View):
         )
         if target_csv.csv_file is None:
             return f"Target {target.number} has no products yet."
+        parts = target_parts(
+            url=target.target_url,
+            search=target.search,
+            filter_lines=target.filter_lines,
+        )
         text = (
-            f"Overwatch CSV, target {target.number}: {target_parts(target=target)}"
+            f"Overwatch CSV, target {target.number}: {parts}"
             f" | products {target_csv.product_count}"
         )
         if target_csv.rows_left_out:

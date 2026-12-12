@@ -31,12 +31,14 @@ from src.app.filter_input import (
 )
 from src.app.listing import SKIP_DUPLICATE, error_line
 from src.app.overwatch_service import TARGETS_PER_PAGE, OverwatchService
+from src.app.scan_common import MAX_PAGES, filter_lines
 from src.app.scan_queue import SCAN_QUEUE_TASK_NAME, ScanQueue
-from src.app.scrape_service import MAX_PAGES, ScrapeService, filter_lines
+from src.app.scrape_service import ScrapeService
 from src.app.scraper_registry import ScraperRegistry
 from src.app.status_service import StatusService
+from src.app.stored_rows import scan_target_from_row
 from src.app.target_resolver import TargetResolver
-from src.app.target_scan_service import TargetScanService, scan_target_from_row
+from src.app.target_scan_service import TargetScanService
 
 __all__ = [
     "MAX_PAGES",

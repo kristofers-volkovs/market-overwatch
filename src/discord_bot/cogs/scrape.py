@@ -9,9 +9,8 @@ from src.discord_bot.filter_view import FilterPrompt
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
-    link_without_preview,
     scrape_error_reply,
-    search_and_filter_parts,
+    target_parts,
 )
 from src.discord_bot.permissions import (
     missing_permissions_reply,
@@ -23,22 +22,21 @@ START_LABEL = "Start"
 
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
-    parts = [
-        link_without_preview(url=started.target_url),
-        *search_and_filter_parts(
-            search=started.search, filter_lines=started.filter_lines
-        ),
-    ]
+    parts = target_parts(
+        url=started.target_url,
+        search=started.search,
+        filter_lines=started.filter_lines,
+    )
     if started.scans_ahead:
         # The estimate counts from the scan's start, unknown while it waits.
         return (
             f"Scrape queued behind {started.scans_ahead} scan(s):"
-            f" {', '.join(parts)}, {started.pages} page(s)."
+            f" {parts}, {started.pages} page(s)."
             " The CSV will be posted in this channel when its turn comes."
         )
     minutes = max(1, round(started.estimated_seconds / 60))
     return (
-        f"Scrape started: {', '.join(parts)}, {started.pages} page(s),"
+        f"Scrape started: {parts}, {started.pages} page(s),"
         f" about {minutes} min. The CSV will be posted in this channel."
     )
 

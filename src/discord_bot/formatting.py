@@ -41,6 +41,16 @@ def search_and_filter_parts(*, search: str, filter_lines: tuple[str, ...]) -> li
     return parts
 
 
+def target_parts(*, url: str, search: str, filter_lines: tuple[str, ...]) -> str:
+    """The linked URL, then `search …` and `filters …` when present, comma-joined."""
+    return ", ".join(
+        [
+            link_without_preview(url=url),
+            *search_and_filter_parts(search=search, filter_lines=filter_lines),
+        ]
+    )
+
+
 def scrape_error_reply(
     *, error: Exception, url: str | None, filter_error_reply: str
 ) -> str:

@@ -1,4 +1,4 @@
-"""Products as CSV bytes, and the attachment built from them."""
+"""Products as CSV bytes, the attachment built from them, and its filename stem."""
 
 import csv
 import gzip
@@ -24,6 +24,7 @@ COMMON_COLUMNS = (
 )
 GZIP_THRESHOLD_BYTES = 8 * 1024 * 1024
 DUPLICATE_VALUE_SEPARATOR = "; "
+NO_CATEGORY_CSV_NAME = "search"
 
 
 def column_name(label: str) -> str:
@@ -102,3 +103,12 @@ def build_csv_file(*, content: bytes, filename_stem: str) -> CsvFile:
             filename=f"{filename_stem}.csv.gz", content=gzip.compress(content)
         )
     return CsvFile(filename=f"{filename_stem}.csv", content=content)
+
+
+def csv_filename_stem(
+    *, source: str, category_path: str, label: str | None, now: datetime
+) -> str:
+    """`source-category[-label]-YYYYmmdd-HHMMSS`; `search` stands in for no category."""
+    category_name = category_path.rsplit("/", maxsplit=1)[-1] or NO_CATEGORY_CSV_NAME
+    label_part = f"{label}-" if label else ""
+    return f"{source}-{category_name}-{label_part}{now:%Y%m%d-%H%M%S}"

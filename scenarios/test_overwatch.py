@@ -254,6 +254,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         )
         [filename] = message.files
         assert OVERWATCH_VIDEO_CSV_FILENAME.fullmatch(filename), filename
+        assert channel_messages_posted(app=app) == 1
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
         rows = csv_rows(message=message)
         assert [row["source_id"] for row in rows] == filtered_ids
@@ -292,6 +293,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             stats["snapshots_written"],
         ) == (AD_COUNT, 0, 0)
         assert detail_requests_since(app=app, start=requests_before) == []
+        assert channel_messages_posted(app=app) == 1
 
     with step("7. a changed price makes one new snapshot from one detail page"):
         changed = FILTERED_ADS[0]
@@ -320,6 +322,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             3 * AD_COUNT,
         )
         assert detail_requests_since(app=app, start=requests_before) == [changed.url]
+        assert channel_messages_posted(app=app) == 1
         snapshots = await fetch_all(
             app=app,
             sql="SELECT s.id, s.price FROM snapshots s"

@@ -25,7 +25,7 @@ No blanket `# type: ignore`. When unavoidable (untyped third party): scoped `[[t
 
 ## Parsing and Mapping
 
-Parsers (ss.lv HTML → Pydantic, selectolax `LexborHTMLParser`) and mappers (`ScrapedProduct` → typed `Product` in `scrapers/sslv/product_mapping.py`; stored rows → `ScanTarget` and `ScrapedProduct`: `scan_target_from_row`, `scraped_from_rows` in `app`) are pure functions:
+Parsers (ss.lv HTML → Pydantic, selectolax `LexborHTMLParser`) and mappers (`ScrapedProduct` → typed `Product` in `scrapers/sslv/product_mapping.py`; stored rows → `ScanTarget` and `ScrapedProduct`: `scan_target_from_row`, `scraped_from_rows` in `app/stored_rows.py`) are pure functions:
 
 - No I/O, no logging, no global state.
 - All inputs explicit args. Wall-clock time passed in, never read inside.

@@ -3,14 +3,14 @@
 import logging
 import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from functools import partial
 
-from src.app.csv_export import build_csv_file, products_to_csv
+from src.app.csv_export import build_csv_file, csv_filename_stem, products_to_csv
 from src.app.dto import CsvFile, FilterForm, ScanStats, ScrapeStarted
-from src.app.filter_input import filter_line
 from src.app.listing import error_line, read_listing
 from src.app.protocols import ScrapeNotifierProtocol
+from src.app.scan_common import MAX_PAGES, filter_lines, filters_log_text, utc_now
 from src.app.scan_queue import ScanQueue
 from src.app.scraper_registry import ScraperRegistry
 from src.app.target_resolver import TargetResolver
@@ -20,25 +20,8 @@ from src.scrapers.protocols import ScanTarget, ScraperProtocol
 
 logger = logging.getLogger(__name__)
 
-MAX_PAGES = 20
 # One list page plus up to 30 product pages.
 ESTIMATED_REQUESTS_PER_PAGE = 31
-NO_CATEGORY_CSV_NAME = "search"
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
-def filter_lines(*, target: ScanTarget) -> tuple[str, ...]:
-    return tuple(
-        filter_line(filter_value=filter_value) for filter_value in target.filters
-    )
-
-
-def filters_log_text(*, target: ScanTarget) -> str:
-    lines = filter_lines(target=target)
-    return f"[{'; '.join(lines)}]" if lines else "none"
 
 
 class ScrapeService:
@@ -208,10 +191,12 @@ class ScrapeService:
         )
         if not products:
             return stats, None
-        category_name = (
-            target.category_path.rsplit("/", maxsplit=1)[-1] or NO_CATEGORY_CSV_NAME
+        filename_stem = csv_filename_stem(
+            source=target.source,
+            category_path=target.category_path,
+            label=None,
+            now=self.__now(),
         )
-        filename_stem = f"{target.source}-{category_name}-{self.__now():%Y%m%d-%H%M%S}"
         csv_file = build_csv_file(
             content=products_to_csv(products=products), filename_stem=filename_stem
         )

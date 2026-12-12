@@ -11,9 +11,8 @@ from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
     UNEXPECTED_ERROR_MESSAGE,
-    link_without_preview,
     scrape_error_reply,
-    search_and_filter_parts,
+    target_parts,
 )
 from src.discord_bot.overwatch_view import EMPTY_LIST_MESSAGE, OverwatchListView
 from src.products import FilterValue
@@ -24,12 +23,11 @@ DUPLICATE_TARGET_MESSAGE = "That target is already watched."
 
 
 def format_target_added(*, added: OverwatchTargetAdded) -> str:
-    parts = [
-        link_without_preview(url=added.target_url),
-        *search_and_filter_parts(search=added.search, filter_lines=added.filter_lines),
-    ]
+    parts = target_parts(
+        url=added.target_url, search=added.search, filter_lines=added.filter_lines
+    )
     return (
-        f"Target added: {', '.join(parts)}. A deep scan of up to {added.pages} pages"
+        f"Target added: {parts}. A deep scan of up to {added.pages} pages"
         " is queued; its data will be under /overwatch list."
     )
 

@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.app.dto import TargetScanStats
 from src.app.listing import ListingRead, error_line, read_listing
 from src.app.row_change import row_changed
-from src.app.scrape_service import filters_log_text, utc_now
+from src.app.scan_common import filters_log_text, utc_now
+from src.app.stored_rows import scan_target_from_row
 from src.configs import error_context, handle_error
 from src.db import (
     OverwatchTarget,
@@ -30,24 +31,10 @@ from src.db.repositories.protocols import (
     ScanRepositoryProtocol,
     SnapshotRepositoryProtocol,
 )
-from src.products import FilterValue, ListingRow, RawField, ScrapedProduct
-from src.scrapers.protocols import ScanTarget, ScraperProtocol
+from src.products import ListingRow, RawField, ScrapedProduct
+from src.scrapers.protocols import ScraperProtocol
 
 logger = logging.getLogger(__name__)
-
-
-def scan_target_from_row(*, target: OverwatchTarget) -> ScanTarget:
-    """The stored target as the scraper takes it; filters are not checked here."""
-    return ScanTarget(
-        source=target.source,
-        category_path=target.category_path,
-        display_url=target.display_url,
-        search=target.search,
-        filters=tuple(
-            FilterValue.model_validate(filter_value) for filter_value in target.filters
-        ),
-        payload=dict(target.payload),
-    )
 
 
 def scan_status(*, listing: ListingRead) -> ScanStatus:
@@ -113,7 +100,11 @@ class TargetScanService:
     async def scan_target(
         self, *, target_id: int, kind: ScanKind, page_limit: int
     ) -> None:
-        """One scan of one stored target, start to finish; never raises."""
+        """One scan of one stored target, start to finish.
+
+        Never raises an `Exception`; cancellation propagates and leaves the scan
+        row `running`.
+        """
         try:
             target = await self.__load_active_target(target_id=target_id)
             if target is None:
