@@ -13,6 +13,20 @@ START_LABEL = "Start"
 NO_FILTERS_PROMPT = f"Filters for <{LIST_URL}>, 1 page(s)\nNo filters yet."
 STARTED_TAIL = ", 1 page(s), about 1 min. The CSV will be posted in this channel."
 VIDEO_CSV_FILENAME = re.compile(r"sslv-video-\d{8}-\d{6}\.csv")
+COMMON_COLUMNS = [
+    "source",
+    "source_id",
+    "url",
+    "category_path",
+    "title",
+    "description",
+    "price",
+    "currency",
+    "scraped_at",
+    "posted_at",
+    "location",
+]
+VIDEO_CARD_COLUMNS = ["brand", "model", "memory_mb", "slot", "condition"]
 
 
 async def invoke_scrape(*, app: ScenarioApp, **options: str | int) -> BotMessage:
@@ -25,3 +39,8 @@ async def invoke_scrape(*, app: ScenarioApp, **options: str | int) -> BotMessage
 def csv_rows(*, message: ChannelMessage) -> list[dict[str, str]]:
     [csv_bytes] = message.files.values()
     return list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"))))
+
+
+def csv_header(*, message: ChannelMessage) -> list[str]:
+    [csv_bytes] = message.files.values()
+    return next(csv.reader(io.StringIO(csv_bytes.decode("utf-8"))))
