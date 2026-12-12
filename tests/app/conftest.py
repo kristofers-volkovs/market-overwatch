@@ -114,6 +114,7 @@ def scraper_mock(mocker: MockerFixture) -> MagicMock:
     fetch_product: AsyncMock = mocker.AsyncMock(side_effect=product_from_row)
     mock.fetch_product = fetch_product
     mock.to_product.side_effect = generic_product
+    mock.product_class.return_value = GenericProduct
     return mock
 
 

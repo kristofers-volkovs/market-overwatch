@@ -18,7 +18,10 @@ from src.scrapers.sslv.detail_parser import (
     parse_detail_page,
 )
 from src.scrapers.sslv.product_mapping import (
+    CATEGORY_MAPPERS,
+    MAPPER_PRODUCT_CLASSES,
     find_mapper,
+    find_product_class,
     map_flat,
     map_generic,
     map_video_card,
@@ -302,3 +305,26 @@ class TestFindMapper:
 
         assert find_mapper(category_path="a/b/c") is map_flat
         assert find_mapper(category_path="a/c") is map_video_card
+
+
+class TestFindProductClass:
+    @pytest.mark.parametrize(
+        ("category_path", "expected"),
+        [
+            ("electronics/computers/completing-pc/video", VideoCard),
+            ("real-estate/flats/riga/all", Flat),
+            ("real-estate/flats-abroad", GenericProduct),
+            ("electronics/computers/pc", GenericProduct),
+            ("", GenericProduct),
+        ],
+    )
+    def test_finds(self, category_path: str, expected: type[Product]) -> None:
+        assert find_product_class(category_path=category_path) is expected
+
+
+def test_every_mapper_has_a_class() -> None:
+    scraped = scraped_product(url=GENERIC_DETAIL_URL, raw_fields=())
+
+    for mapper in [*CATEGORY_MAPPERS.values(), map_generic]:
+        assert mapper in MAPPER_PRODUCT_CLASSES
+        assert isinstance(mapper(scraped), MAPPER_PRODUCT_CLASSES[mapper])

@@ -12,7 +12,13 @@ class ScraperRegistry:
         self.__scrapers = {scraper.source: scraper for scraper in scrapers}
 
     def to_product(self, *, scraped: ScrapedProduct) -> Product:
-        scraper = self.__scrapers.get(scraped.source)
+        return self.__scraper(source=scraped.source).to_product(scraped=scraped)
+
+    def product_class(self, *, source: str, category_path: str) -> type[Product]:
+        return self.__scraper(source=source).product_class(category_path=category_path)
+
+    def __scraper(self, *, source: str) -> ScraperProtocol:
+        scraper = self.__scrapers.get(source)
         if scraper is None:
-            raise UnknownSourceError(f"no scraper for source {scraped.source!r}")
-        return scraper.to_product(scraped=scraped)
+            raise UnknownSourceError(f"no scraper for source {source!r}")
+        return scraper
