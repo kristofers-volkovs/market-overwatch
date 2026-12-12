@@ -102,7 +102,7 @@ One scrape at a time in this chunk. A second `/scrape` while one runs is refused
 - A product that lacks a label gets an empty cell.
 - UTF-8. Sent as `.csv`; gzipped to `.csv.gz` only when the plain file is over 8 MB.
 
-Chunk 3 replaces the raw label columns with typed ones.
+Chunk 3 replaces the raw label columns with typed ones. (As built in chunk 3: `posted_at` and `location` joined the common columns; a mapped category has typed columns, raw label columns remain for unmapped categories. See the chunk 3 doc, "CSV".)
 
 ### Discord
 
@@ -127,7 +127,7 @@ The bot needs the Send Messages and Attach Files permissions in that channel.
 
 1. `make run`. (Changed 2026-12-05: the owner check was removed; commands answer anyone who can see them. Was: put `DISCORD_OWNER_ID` in `.env` first.)
 2. `/scrape url:https://www.ss.lv/lv/electronics/computers/completing-pc/video/ pages:1`.
-3. About a minute later a message with a CSV appears. It has about 30 rows; each has a price, a url, and the columns `Marka`, `Atmiņas apjoms, Mb`, `Slots`, `Stāvoklis`, `Vieta`, `Datums`.
+3. About a minute later a message with a CSV appears. It has about 30 rows; each has a price, a url, and the columns `Marka`, `Atmiņas apjoms, Mb`, `Slots`, `Stāvoklis`, `Vieta`, `Datums`. (Since chunk 3 the video card CSV has `brand`, `model`, `memory_mb`, `slot`, `condition` instead, with `posted_at` and `location` among the common columns.)
 4. `/scrape` with a detail page URL is refused at once.
 5. The log shows the start line and the finish line with the stats.
 

@@ -25,7 +25,8 @@ How www.ss.lv behaves, as observed. Each section carries its verification date. 
 
 - Category path depth varies: `/lv/real-estate/flats/riga/centre/sell/`, `/lv/electronics/computers/completing-pc/video/`.
 - Top-level categories: 12, links `a.a1`. Subcategory links `a.a_category`.
-- `riga/all/` = all Riga districts.
+- `riga/all/` = all Riga districts. Its rows link to each ad's own district (`/msg/lv/real-estate/flats/riga/sarkandaugava/<id>.html`), never to `riga/all/`: 30 rows of `/lv/real-estate/flats/riga/all/sell/` held 14 districts (verified 2026-12-12). So an ad has one detail URL, and one `category_path`, whichever list shows it. The list's first data column there is `Pagasts` (the district), in place of a district list's street column.
+- For real estate the region and district are path segments, in list and detail URLs alike, so a flat's `category_path` is category plus location (`real-estate/flats/riga/teika`). For other categories location is a `*_f/` suffix (`/lv/transport/cars/audi/q2/sell/riga_f/`), robots-disallowed and refused; a car's path is `transport/cars/audi/q2`.
 
 | Action segment | Meaning |
 |----------------|---------|
