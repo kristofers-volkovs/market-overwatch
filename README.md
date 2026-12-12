@@ -56,8 +56,8 @@ make run
 
 ## Using `/overwatch`
 
-- `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once; it posts nothing, its finish line is in the log. A target equal to one already watched (same category or search, same filters in any order) is refused.
-- Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change.
+- `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once; it posts nothing, its finish line is in the log. A target equal to one already watched (same list URL and search words, same filter values in any order) is refused.
+- Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change.
 - `/overwatch list` shows the watched targets, 5 a page, with their filters, last scan time and product count, visible only to you. "Scan N" queues another scan of that target; "Remove N" asks first, then hides the target, keeping its rows in the database; "CSV N" posts that target's ads in the channel, each with its latest snapshot, typed as in `/scrape`. The message stops working after 15 minutes without use.
 
 ## Migrations
