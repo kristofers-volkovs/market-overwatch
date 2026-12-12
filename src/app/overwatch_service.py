@@ -1,14 +1,17 @@
 """Watched targets: add, list, scan now, remove, and a target's CSV from stored snapshots."""
 
 import logging
+import math
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.app.clock import utc_now
 from src.app.csv_export import build_csv_file, csv_filename_stem, products_to_csv
 from src.app.dto import (
+    CsvFile,
     FilterForm,
     OverwatchTargetAdded,
     OverwatchTargetPage,
@@ -20,7 +23,8 @@ from src.app.exceptions import (
     ScanAlreadyQueuedError,
     TargetNotFoundError,
 )
-from src.app.scan_common import MAX_PAGES, filter_lines, utc_now
+from src.app.filter_input import filter_lines
+from src.app.listing import MAX_PAGES
 from src.app.scan_queue import ScanQueue
 from src.app.scraper_registry import ScraperRegistry
 from src.app.stored_rows import scan_target_from_row, scraped_from_rows
@@ -41,29 +45,28 @@ logger = logging.getLogger(__name__)
 
 TARGETS_PER_PAGE = 5
 
-type TargetIdentity = tuple[
-    str,
-    tuple[tuple[str, str], ...],
-    str,
-    frozenset[tuple[str, str | None, str | None, str | None]],
-]
+
+def filter_values(
+    *, target: ScanTarget
+) -> set[tuple[str, str | None, str | None, str | None]]:
+    return {
+        (
+            filter_value.key,
+            filter_value.minimum,
+            filter_value.maximum,
+            filter_value.value,
+        )
+        for filter_value in target.filters
+    }
 
 
-def target_identity(*, target: ScanTarget) -> TargetIdentity:
-    """What makes two targets equal; a filter's label and display are left out."""
+def is_same_target(*, first: ScanTarget, second: ScanTarget) -> bool:
+    """Same source, payload, search and filter values; a filter's label and display are left out."""
     return (
-        target.source,
-        tuple(sorted(target.payload.items())),
-        target.search,
-        frozenset(
-            (
-                filter_value.key,
-                filter_value.minimum,
-                filter_value.maximum,
-                filter_value.value,
-            )
-            for filter_value in target.filters
-        ),
+        first.source == second.source
+        and first.payload == second.payload
+        and first.search == second.search
+        and filter_values(target=first) == filter_values(target=second)
     )
 
 
@@ -104,21 +107,20 @@ class OverwatchService:
         *,
         url: str | None,
         search: str | None,
-        filters: Sequence[FilterValue] = (),
+        filters: Sequence[FilterValue],
     ) -> OverwatchTargetAdded:
         """Store the target unless an equal one is watched, then queue a deep scan of it."""
         target = self.__target_resolver.resolve(url=url, search=search, filters=filters)
-        identity = target_identity(target=target)
         async with self.__session_factory() as session:
-            active = await self.__target_repository.list_active(session=session)
+            active_targets = await self.__target_repository.list_active(session=session)
             if any(
-                target_identity(target=scan_target_from_row(target=stored)) == identity
-                for stored in active
+                is_same_target(first=target, second=scan_target_from_row(target=stored))
+                for stored in active_targets
             ):
                 raise DuplicateTargetError(
                     f"{target.display_url} with these search words and filters is already watched"
                 )
-            stored = await self.__target_repository.add(
+            added_target = await self.__target_repository.add(
                 session=session,
                 instance=OverwatchTarget(
                     source=target.source,
@@ -135,39 +137,37 @@ class OverwatchService:
                 ),
             )
             await session.commit()
-            target_id = stored.id
+            target_id = added_target.id
         logger.info(
             "Overwatch target added: target_id=%d target=%s",
             target_id,
             target.display_url,
         )
-        scans_ahead = self.__queue_deep_scan(target_id=target_id)
+        self.__queue_deep_scan(target_id=target_id)
         return OverwatchTargetAdded(
             target_id=target_id,
             target_url=target.display_url,
             search=target.search,
             filter_lines=filter_lines(target=target),
-            pages=MAX_PAGES,
-            scans_ahead=scans_ahead,
         )
 
     async def list_targets(self, *, page: int) -> OverwatchTargetPage:
         """The targets not removed, oldest first; `page` clamped into 1..page_count."""
         async with self.__session_factory() as session:
-            active = await self.__target_repository.list_active(session=session)
-            page_count = -(-len(active) // TARGETS_PER_PAGE)
+            active_targets = await self.__target_repository.list_active(session=session)
+            page_count = math.ceil(len(active_targets) / TARGETS_PER_PAGE)
             shown_page = max(1, min(page, page_count))
             first_index = (shown_page - 1) * TARGETS_PER_PAGE
-            shown = active[first_index : first_index + TARGETS_PER_PAGE]
-            shown_ids = [target.id for target in shown]
+            page_targets = active_targets[first_index : first_index + TARGETS_PER_PAGE]
+            page_target_ids = [target.id for target in page_targets]
             product_counts = await self.__product_repository.count_by_target(
-                session=session, target_ids=shown_ids
+                session=session, target_ids=page_target_ids
             )
-            last_scans = await self.__scan_repository.last_finished_at_by_target(
-                session=session, target_ids=shown_ids
+            last_scan_times = await self.__scan_repository.last_finished_at_by_target(
+                session=session, target_ids=page_target_ids
             )
         summaries = []
-        for number, target in enumerate(shown, start=first_index + 1):
+        for number, target in enumerate(page_targets, start=first_index + 1):
             product_class = self.__scraper_registry.product_class(
                 source=target.source, category_path=target.category_path
             )
@@ -182,7 +182,7 @@ class OverwatchService:
                     filter_lines=filter_lines(
                         target=scan_target_from_row(target=target)
                     ),
-                    last_scan_at=last_scans.get(target.id),
+                    last_scan_at=last_scan_times.get(target.id),
                     product_count=product_counts.get(target.id, 0),
                 )
             )
@@ -223,39 +223,37 @@ class OverwatchService:
             )
         products: list[Product] = []
         rows_left_out = 0
-        for product, snapshot in stored_rows:
+        for stored_product, snapshot in stored_rows:
             try:
                 with error_context(
                     "typing a stored product",
                     target_id=target_id,
-                    product_id=product.id,
+                    product_id=stored_product.id,
                     snapshot_id=snapshot.id,
                 ):
                     products.append(
                         self.__scraper_registry.to_product(
                             scraped=scraped_from_rows(
-                                product=product, snapshot=snapshot
+                                product=stored_product, snapshot=snapshot
                             )
                         )
                     )
             except Exception as exc:
                 handle_error(exc)
                 rows_left_out += 1
-        if not products:
-            return TargetCsv(
-                csv_file=None, product_count=0, rows_left_out=rows_left_out
-            )
-        filename_stem = csv_filename_stem(
-            source=target.source,
-            category_path=target.category_path,
-            label="overwatch",
-            now=self.__now(),
-        )
-        return TargetCsv(
-            csv_file=build_csv_file(
+        csv_file: CsvFile | None = None
+        if products:
+            csv_file = build_csv_file(
                 content=products_to_csv(products=products),
-                filename_stem=filename_stem,
-            ),
+                filename_stem=csv_filename_stem(
+                    source=target.source,
+                    category_path=target.category_path,
+                    csv_kind="overwatch",
+                    now=self.__now(),
+                ),
+            )
+        return TargetCsv(
+            csv_file=csv_file,
             product_count=len(products),
             rows_left_out=rows_left_out,
         )

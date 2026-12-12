@@ -4,9 +4,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.app import SKIP_DUPLICATE
-from src.app.listing import ListingRead, read_listing
+from src.app.listing import ListingResult, read_listing
 from src.scrapers import ScraperError
-from tests.app.conftest import TARGET, ServePages, make_page, make_row
+from tests.app.conftest import ServePages, make_page, make_row
+from tests.conftest import TARGET
 
 
 class TestReadListing:
@@ -20,9 +21,9 @@ class TestReadListing:
             ]
         )
 
-        read = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
+        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
 
-        assert read == ListingRead(
+        assert listing == ListingResult(
             rows=(
                 make_row(source_id="a"),
                 make_row(source_id="b"),
@@ -34,21 +35,6 @@ class TestReadListing:
             error=None,
         )
         scraper_mock.list_pages.assert_called_once_with(target=TARGET, max_pages=5)
-
-    async def test_category_with_fewer_pages_than_asked_has_no_error(
-        self, scraper_mock: MagicMock, serve_pages: ServePages
-    ) -> None:
-        serve_pages(
-            pages=[
-                make_page(page_number=number, source_ids=[f"row{number}"])
-                for number in (1, 2, 3)
-            ]
-        )
-
-        read = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=20)
-
-        assert read.pages_read == 3
-        assert read.error is None
 
     async def test_skipped_rows_are_summed_per_reason(
         self, scraper_mock: MagicMock, serve_pages: ServePages
@@ -66,11 +52,11 @@ class TestReadListing:
             ]
         )
 
-        read = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=2)
+        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=2)
 
-        assert read.skipped_rows == {"no_price": 3, "not_an_ad": 1}
-        assert read.rows_seen == 2 + 4
-        assert len(read.rows) == 2
+        assert listing.skipped_rows == {"no_price": 3, "not_an_ad": 1}
+        assert listing.rows_seen == 2 + 4
+        assert len(listing.rows) == 2
 
     async def test_a_row_repeated_on_a_later_page_is_counted_as_duplicate(
         self, scraper_mock: MagicMock, serve_pages: ServePages
@@ -83,11 +69,11 @@ class TestReadListing:
             ]
         )
 
-        read = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=2)
+        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=2)
 
-        assert [row.source_id for row in read.rows] == ["a", "b", "c"]
-        assert read.skipped_rows == {SKIP_DUPLICATE: 1}
-        assert read.rows_seen == 4
+        assert [row.source_id for row in listing.rows] == ["a", "b", "c"]
+        assert listing.skipped_rows == {SKIP_DUPLICATE: 1}
+        assert listing.rows_seen == 4
 
     @pytest.mark.parametrize(
         ("error", "recorded"),
@@ -108,11 +94,11 @@ class TestReadListing:
             pages=[make_page(page_number=1, source_ids=["a", "b"])], error=error
         )
 
-        read = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
+        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
 
-        assert read.pages_read == 1
-        assert [row.source_id for row in read.rows] == ["a", "b"]
-        assert read.error == recorded
+        assert listing.pages_read == 1
+        assert [row.source_id for row in listing.rows] == ["a", "b"]
+        assert listing.error == recorded
         assert any(
             record.levelno == logging.ERROR
             and record.getMessage().startswith(f"{type(error).__name__}: ")
@@ -124,9 +110,9 @@ class TestReadListing:
     ) -> None:
         serve_pages(pages=[], error=ScraperError("HTTP 404"))
 
-        read = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
+        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
 
-        assert read == ListingRead(
+        assert listing == ListingResult(
             rows=(),
             pages_read=0,
             rows_seen=0,

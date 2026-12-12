@@ -4,11 +4,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import ScanRepository, ScanStatus, StorageError
-from tests.db.conftest import FIXED_NOW, AddScan, AddTarget
+from tests.conftest import FIXED_NOW, AddStoredScan, AddStoredTarget
 
 
 @pytest.fixture
-def repository() -> ScanRepository:
+def scan_repository() -> ScanRepository:
     return ScanRepository()
 
 
@@ -16,15 +16,15 @@ class TestComplete:
     async def test_sets_status_stats_and_finished_at(
         self,
         session: AsyncSession,
-        repository: ScanRepository,
-        add_target: AddTarget,
-        add_scan: AddScan,
+        scan_repository: ScanRepository,
+        add_stored_target: AddStoredTarget,
+        add_stored_scan: AddStoredScan,
     ) -> None:
-        scan = await add_scan(target=await add_target())
-        stats = {"new_products": 2, "errors": {"detail": ["HTTP 404"]}}
+        scan = await add_stored_scan(target=await add_stored_target())
+        stats = {"new_products": 2, "errors": ["HTTP 404"]}
         finished_at = FIXED_NOW + timedelta(minutes=5)
 
-        await repository.complete(
+        await scan_repository.complete(
             session=session,
             scan=scan,
             status=ScanStatus.PARTIAL,
@@ -40,12 +40,12 @@ class TestComplete:
     async def test_completing_a_finished_scan_raises(
         self,
         session: AsyncSession,
-        repository: ScanRepository,
-        add_target: AddTarget,
-        add_scan: AddScan,
+        scan_repository: ScanRepository,
+        add_stored_target: AddStoredTarget,
+        add_stored_scan: AddStoredScan,
     ) -> None:
-        scan = await add_scan(target=await add_target())
-        await repository.complete(
+        scan = await add_stored_scan(target=await add_stored_target())
+        await scan_repository.complete(
             session=session,
             scan=scan,
             status=ScanStatus.FINISHED,
@@ -54,7 +54,7 @@ class TestComplete:
         )
 
         with pytest.raises(StorageError):
-            await repository.complete(
+            await scan_repository.complete(
                 session=session,
                 scan=scan,
                 status=ScanStatus.FAILED,
@@ -69,38 +69,42 @@ class TestLastFinishedAtByTarget:
     async def test_latest_finish_per_target(
         self,
         session: AsyncSession,
-        repository: ScanRepository,
-        add_target: AddTarget,
-        add_scan: AddScan,
+        scan_repository: ScanRepository,
+        add_stored_target: AddStoredTarget,
+        add_stored_scan: AddStoredScan,
     ) -> None:
-        scanned = await add_target()
-        still_running = await add_target()
-        never_scanned = await add_target()
+        scanned = await add_stored_target()
+        still_running = await add_stored_target()
+        never_scanned = await add_stored_target()
         latest = FIXED_NOW + timedelta(hours=3)
-        await add_scan(
+        await add_stored_scan(
             target=scanned, status=ScanStatus.FINISHED, finished_at=FIXED_NOW
         )
-        await add_scan(target=scanned, status=ScanStatus.FAILED, finished_at=latest)
-        await add_scan(
+        await add_stored_scan(
+            target=scanned, status=ScanStatus.FAILED, finished_at=latest
+        )
+        await add_stored_scan(
             target=scanned,
             status=ScanStatus.PARTIAL,
             finished_at=FIXED_NOW + timedelta(hours=1),
         )
-        await add_scan(target=scanned)
-        await add_scan(target=still_running)
-        await add_scan(target=None, status=ScanStatus.FINISHED, finished_at=latest)
+        await add_stored_scan(target=scanned)
+        await add_stored_scan(target=still_running)
+        await add_stored_scan(
+            target=None, status=ScanStatus.FINISHED, finished_at=latest
+        )
 
-        last_finished = await repository.last_finished_at_by_target(
+        last_finished = await scan_repository.last_finished_at_by_target(
             session=session,
             target_ids=[scanned.id, still_running.id, never_scanned.id],
         )
 
         assert last_finished == {scanned.id: latest}
 
-    async def test_empty_target_ids(
-        self, session: AsyncSession, repository: ScanRepository
+    async def test_no_target_ids_gives_no_finishes(
+        self, session: AsyncSession, scan_repository: ScanRepository
     ) -> None:
-        last_finished = await repository.last_finished_at_by_target(
+        last_finished = await scan_repository.last_finished_at_by_target(
             session=session, target_ids=[]
         )
 

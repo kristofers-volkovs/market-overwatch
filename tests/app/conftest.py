@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from itertools import count
 from unittest.mock import AsyncMock, MagicMock
@@ -22,20 +22,12 @@ from src.app import (
 )
 from src.app.protocols import ScrapeNotifierProtocol
 from src.db import (
-    OverwatchTarget,
     OverwatchTargetRepository,
     ProductRepository,
-    Read,
     ReadRepository,
-    Scan,
-    ScanKind,
     ScanRepository,
-    ScanStatus,
-    Snapshot,
     SnapshotRepository,
-    StoredProduct,
 )
-from src.db.repositories.protocols import ProductRepositoryProtocol
 from src.products import (
     FilterValue,
     GenericProduct,
@@ -45,16 +37,10 @@ from src.products import (
     ScrapedProduct,
 )
 from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
+from tests.conftest import FIXED_NOW, TARGET
 
-FIXED_NOW = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
 REQUEST_DELAY_SECONDS = 2.0
 MONOTONIC_STEP_SECONDS = 7.5
-TARGET = ScanTarget(
-    source="sslv",
-    category_path="electronics/computers/video",
-    display_url="https://www.ss.lv/lv/electronics/computers/video/sell/",
-    payload={},
-)
 SITE_WIDE_SEARCH_TARGET = ScanTarget(
     source="sslv",
     category_path="",
@@ -65,12 +51,6 @@ SITE_WIDE_SEARCH_TARGET = ScanTarget(
 
 type ServePages = Callable[..., None]
 type WaitForNotification = Callable[[], Awaitable[None]]
-type AddStoredTarget = Callable[..., Awaitable[OverwatchTarget]]
-type AddStoredProduct = Callable[..., Awaitable[StoredProduct]]
-type AddStoredSnapshot = Callable[..., Awaitable[Snapshot]]
-type AddStoredScan = Callable[..., Awaitable[Scan]]
-type AddStoredRead = Callable[..., Awaitable[Read]]
-type BuildTargetScanService = Callable[..., TargetScanService]
 
 
 def make_row(*, source_id: str) -> ListingRow:
@@ -88,13 +68,18 @@ def make_row(*, source_id: str) -> ListingRow:
 def make_page(
     *,
     page_number: int,
-    source_ids: Sequence[str],
+    source_ids: Sequence[str] = (),
+    rows: Sequence[ListingRow] = (),
     skipped_rows: dict[str, int] | None = None,
 ) -> ListingPage:
+    """Rows built from `source_ids`, then the given `rows`."""
     return ListingPage(
         page_number=page_number,
         total_pages=page_number,
-        rows=tuple(make_row(source_id=source_id) for source_id in source_ids),
+        rows=(
+            *(make_row(source_id=source_id) for source_id in source_ids),
+            *rows,
+        ),
         skipped_rows=skipped_rows or {},
     )
 
@@ -239,155 +224,22 @@ def scrape_service(
 
 
 @pytest.fixture
-def add_stored_target(session: AsyncSession) -> AddStoredTarget:
-    """Store a target built from a `ScanTarget` (TARGET by default) and flush."""
-
-    async def add(
-        *,
-        target: ScanTarget = TARGET,
-        is_deleted: bool = False,
-        created_at: datetime = FIXED_NOW,
-    ) -> OverwatchTarget:
-        stored = OverwatchTarget(
-            source=target.source,
-            category_path=target.category_path,
-            display_url=target.display_url,
-            search=target.search,
-            filters=[filter_value.model_dump() for filter_value in target.filters],
-            payload=dict(target.payload),
-            created_at=created_at,
-            is_deleted=is_deleted,
-            deleted_at=FIXED_NOW if is_deleted else None,
-        )
-        session.add(stored)
-        await session.flush()
-        return stored
-
-    return add
-
-
-@pytest.fixture
-def build_target_scan_service(
-    session_factory: async_sessionmaker[AsyncSession], scraper_mock: MagicMock
-) -> BuildTargetScanService:
-    """TargetScanService on real repositories and the fixed clock; the product repository may be replaced."""
-
-    def build(
-        *, product_repository: ProductRepositoryProtocol | None = None
-    ) -> TargetScanService:
-        monotonic_values: Iterator[float] = count(
-            start=100.0, step=MONOTONIC_STEP_SECONDS
-        )
-        return TargetScanService(
-            session_factory=session_factory,
-            scraper=scraper_mock,
-            target_repository=OverwatchTargetRepository(),
-            product_repository=product_repository or ProductRepository(),
-            snapshot_repository=SnapshotRepository(),
-            read_repository=ReadRepository(),
-            scan_repository=ScanRepository(),
-            now=lambda: FIXED_NOW,
-            monotonic=lambda: next(monotonic_values),
-        )
-
-    return build
-
-
-@pytest.fixture
 def target_scan_service(
-    build_target_scan_service: BuildTargetScanService,
+    session_factory: async_sessionmaker[AsyncSession], scraper_mock: MagicMock
 ) -> TargetScanService:
-    return build_target_scan_service()
-
-
-@pytest.fixture
-def add_stored_product(session: AsyncSession) -> AddStoredProduct:
-    """Store a product of TARGET's category by default and flush."""
-
-    async def add(
-        *,
-        source_id: str,
-        source: str = "sslv",
-        category_path: str = TARGET.category_path,
-    ) -> StoredProduct:
-        product = StoredProduct(
-            source=source,
-            source_id=source_id,
-            url=f"https://www.ss.lv/msg/lv/{category_path}/{source_id}.html",
-            category_path=category_path,
-            first_seen_at=FIXED_NOW,
-        )
-        session.add(product)
-        await session.flush()
-        return product
-
-    return add
-
-
-@pytest.fixture
-def add_stored_snapshot(session: AsyncSession) -> AddStoredSnapshot:
-    async def add(
-        *,
-        product: StoredProduct,
-        title: str = "Card",
-        price: Decimal = Decimal("100"),
-        raw_fields: Sequence[RawField] = (),
-        created_at: datetime = FIXED_NOW,
-    ) -> Snapshot:
-        snapshot = Snapshot(
-            product_id=product.id,
-            title=title,
-            description=f"Description of {product.source_id}.",
-            price=price,
-            currency="EUR",
-            raw_fields=[raw_field.model_dump() for raw_field in raw_fields],
-            row_fields=[],
-            created_at=created_at,
-        )
-        session.add(snapshot)
-        await session.flush()
-        return snapshot
-
-    return add
-
-
-@pytest.fixture
-def add_stored_scan(session: AsyncSession) -> AddStoredScan:
-    async def add(
-        *,
-        target: OverwatchTarget,
-        status: ScanStatus = ScanStatus.FINISHED,
-        finished_at: datetime | None = FIXED_NOW,
-    ) -> Scan:
-        scan = Scan(
-            target_id=target.id,
-            kind=ScanKind.DEEP,
-            status=status,
-            stats={},
-            started_at=FIXED_NOW,
-            finished_at=finished_at,
-        )
-        session.add(scan)
-        await session.flush()
-        return scan
-
-    return add
-
-
-@pytest.fixture
-def add_stored_read(session: AsyncSession) -> AddStoredRead:
-    async def add(*, snapshot: Snapshot, scan: Scan) -> Read:
-        read = Read(
-            product_id=snapshot.product_id,
-            snapshot_id=snapshot.id,
-            scan_id=scan.id,
-            read_at=FIXED_NOW,
-        )
-        session.add(read)
-        await session.flush()
-        return read
-
-    return add
+    """TargetScanService on real repositories and the fixed clock."""
+    monotonic_values: Iterator[float] = count(start=100.0, step=MONOTONIC_STEP_SECONDS)
+    return TargetScanService(
+        session_factory=session_factory,
+        scraper=scraper_mock,
+        target_repository=OverwatchTargetRepository(),
+        product_repository=ProductRepository(),
+        snapshot_repository=SnapshotRepository(),
+        read_repository=ReadRepository(),
+        scan_repository=ScanRepository(),
+        now=lambda: FIXED_NOW,
+        monotonic=lambda: next(monotonic_values),
+    )
 
 
 @pytest.fixture

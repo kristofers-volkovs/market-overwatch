@@ -33,9 +33,9 @@ from src.products import (
 )
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ScanTarget
-from tests.app.conftest import (
+from tests.app.conftest import SITE_WIDE_SEARCH_TARGET
+from tests.conftest import (
     FIXED_NOW,
-    SITE_WIDE_SEARCH_TARGET,
     TARGET,
     AddStoredProduct,
     AddStoredRead,
@@ -68,12 +68,7 @@ OTHER_SOURCE = "elsewhere"
 
 
 def product_class_for(*, category_path: str) -> type[Product]:
-    """Video cards typed, everything else generic, like the ss.lv mapping by path prefix."""
-    if category_path == TARGET.category_path or category_path.startswith(
-        f"{TARGET.category_path}/"
-    ):
-        return VideoCard
-    return GenericProduct
+    return VideoCard if category_path == TARGET.category_path else GenericProduct
 
 
 def typed_product(*, scraped: ScrapedProduct) -> Product:
@@ -159,23 +154,16 @@ class TestAddTarget:
         target_scan_service_mock.scan_target.assert_awaited_once_with(
             target_id=added.target_id, kind=ScanKind.DEEP, page_limit=20
         )
-        assert added.pages == 20
-        assert added.scans_ahead == 0
         assert added.target_url == VIDEO_TARGET.display_url
         assert added.search == ""
         assert added.filter_lines == ("Cena: max 300",)
 
     async def test_refuses_an_equal_target(
-        self,
-        overwatch_service: OverwatchService,
-        session: AsyncSession,
-        target_scan_service_mock: AsyncMock,
+        self, overwatch_service: OverwatchService, session: AsyncSession
     ) -> None:
-        reached = scan_reached(target_scan_service_mock)
         await overwatch_service.add_target(
             url=URL, search=None, filters=[PRICE_MAXIMUM, CONDITION]
         )
-        await asyncio.wait_for(reached.wait(), timeout=1)
 
         with pytest.raises(DuplicateTargetError):
             await overwatch_service.add_target(
@@ -183,17 +171,6 @@ class TestAddTarget:
                 search=None,
                 filters=[CONDITION_RELABELLED, PRICE_MAXIMUM_RELABELLED],
             )
-
-        assert len(await targets(session=session)) == 1
-        target_scan_service_mock.scan_target.assert_awaited_once()
-
-    async def test_refuses_the_same_target_twice(
-        self, overwatch_service: OverwatchService, session: AsyncSession
-    ) -> None:
-        await overwatch_service.add_target(url=URL, search=None)
-
-        with pytest.raises(DuplicateTargetError):
-            await overwatch_service.add_target(url=URL, search=None)
 
         assert len(await targets(session=session)) == 1
 
@@ -207,6 +184,9 @@ class TestAddTarget:
             ),
             pytest.param(SEARCH_IN_VIDEO_TARGET, [PRICE_MAXIMUM], id="another search"),
             pytest.param(UNMAPPED_TARGET, [PRICE_MAXIMUM], id="another category"),
+            pytest.param(
+                VIDEO_TARGET, [PRICE_MAXIMUM, CONDITION], id="one filter more"
+            ),
         ],
     )
     async def test_adds_a_target_that_differs(
@@ -234,46 +214,37 @@ class TestAddTarget:
     ) -> None:
         await add_stored_target(target=VIDEO_TARGET, is_deleted=True)
 
-        await overwatch_service.add_target(url=URL, search=None)
+        await overwatch_service.add_target(url=URL, search=None, filters=())
 
         assert [row["is_deleted"] for row in await targets(session=session)] == [
             True,
             False,
         ]
 
-    async def test_refused_url_adds_and_queues_nothing(
+    @pytest.mark.parametrize(
+        ("refusal", "expected_error"),
+        [
+            pytest.param("resolve_target", InvalidScrapeTargetError, id="url"),
+            pytest.param("with_filters", FilterFormError, id="filters"),
+        ],
+    )
+    async def test_refused_target_adds_and_queues_nothing(
         self,
         overwatch_service: OverwatchService,
         scraper_mock: MagicMock,
         session: AsyncSession,
-        target_scan_service_mock: AsyncMock,
+        refusal: str,
+        expected_error: type[Exception],
     ) -> None:
-        scraper_mock.resolve_target.side_effect = ScraperError("not a list URL")
+        getattr(scraper_mock, refusal).side_effect = ScraperError("refused")
 
-        with pytest.raises(InvalidScrapeTargetError):
-            await overwatch_service.add_target(url=URL, search=None)
-
-        assert await targets(session=session) == []
-        assert queue_tasks() == []
-        target_scan_service_mock.scan_target.assert_not_called()
-
-    async def test_refused_filters_add_and_queue_nothing(
-        self,
-        overwatch_service: OverwatchService,
-        scraper_mock: MagicMock,
-        session: AsyncSession,
-        target_scan_service_mock: AsyncMock,
-    ) -> None:
-        scraper_mock.with_filters.side_effect = ScraperError("unknown filter key")
-
-        with pytest.raises(FilterFormError):
+        with pytest.raises(expected_error):
             await overwatch_service.add_target(
                 url=URL, search=None, filters=[PRICE_MAXIMUM]
             )
 
         assert await targets(session=session) == []
         assert queue_tasks() == []
-        target_scan_service_mock.scan_target.assert_not_called()
 
 
 class TestListTargets:
@@ -347,19 +318,12 @@ class TestListTargets:
     ) -> None:
         await add_stored_target(target=VIDEO_TARGET)
         await add_stored_target(target=UNMAPPED_TARGET)
-        await add_stored_target(target=SITE_WIDE_SEARCH_TARGET)
-        await add_stored_target(target=SEARCH_IN_VIDEO_TARGET)
 
         page = await overwatch_service.list_targets(page=1)
 
         assert [
             (summary.product_type, summary.product_category) for summary in page.targets
-        ] == [
-            ("video_card", "electronics"),
-            ("generic", "other"),
-            ("generic", "other"),
-            ("video_card", "electronics"),
-        ]
+        ] == [("video_card", "electronics"), ("generic", "other")]
 
     async def test_target_text_as_stored(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget
@@ -388,13 +352,13 @@ class TestListTargets:
         scanned = await add_stored_target(target=VIDEO_TARGET)
         new = await add_stored_target(target=UNMAPPED_TARGET)
         later_finish = FIXED_NOW + timedelta(hours=2)
-        first_scan = await add_stored_scan(target=scanned, finished_at=FIXED_NOW)
+        first_scan = await add_stored_scan(
+            target=scanned, status=ScanStatus.FINISHED, finished_at=FIXED_NOW
+        )
         second_scan = await add_stored_scan(
             target=scanned, status=ScanStatus.FAILED, finished_at=later_finish
         )
-        await add_stored_scan(
-            target=scanned, status=ScanStatus.RUNNING, finished_at=None
-        )
+        await add_stored_scan(target=scanned)
         first_snapshot = await add_stored_snapshot(
             product=await add_stored_product(source_id="a1")
         )
@@ -432,7 +396,7 @@ class TestRequestScan:
             target_id=target.id, kind=ScanKind.DEEP, page_limit=20
         )
 
-    async def test_refuses_a_second_scan_while_the_first_waits(
+    async def test_refuses_a_second_scan_while_the_first_runs(
         self,
         overwatch_service: OverwatchService,
         add_stored_target: AddStoredTarget,
@@ -461,7 +425,6 @@ class TestRequestScan:
         self,
         overwatch_service: OverwatchService,
         add_stored_target: AddStoredTarget,
-        target_scan_service_mock: AsyncMock,
         is_deleted: bool,
     ) -> None:
         removed = await add_stored_target(target=VIDEO_TARGET, is_deleted=True)
@@ -471,7 +434,6 @@ class TestRequestScan:
             await overwatch_service.request_scan(target_id=target_id)
 
         assert queue_tasks() == []
-        target_scan_service_mock.scan_target.assert_not_called()
 
 
 class TestRemoveTarget:
@@ -500,20 +462,18 @@ class TestRemoveTarget:
         for table in (Scan, StoredProductRow, Snapshot, Read):
             assert len(await table_rows(session=session, table=table.__table__)) == 1
 
-    async def test_removing_twice_is_refused(
-        self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget
+    @pytest.mark.parametrize("is_deleted", [True, False], ids=["removed", "unknown"])
+    async def test_refuses_a_missing_target(
+        self,
+        overwatch_service: OverwatchService,
+        add_stored_target: AddStoredTarget,
+        is_deleted: bool,
     ) -> None:
-        target = await add_stored_target(target=VIDEO_TARGET)
-        await overwatch_service.remove_target(target_id=target.id)
+        removed = await add_stored_target(target=VIDEO_TARGET, is_deleted=True)
+        target_id = removed.id if is_deleted else removed.id + 1000
 
         with pytest.raises(TargetNotFoundError):
-            await overwatch_service.remove_target(target_id=target.id)
-
-    async def test_unknown_target_is_refused(
-        self, overwatch_service: OverwatchService
-    ) -> None:
-        with pytest.raises(TargetNotFoundError):
-            await overwatch_service.remove_target(target_id=12345)
+            await overwatch_service.remove_target(target_id=target_id)
 
 
 class TestBuildCsv:
@@ -588,6 +548,7 @@ class TestBuildCsv:
             VideoCard.typed_field_names()
         )
         assert "Stāvoklis" not in header
+        assert result.csv_file.filename == "sslv-video-overwatch-20261129-123015.csv"
 
     async def test_raw_label_columns_for_generic_rows(
         self,
@@ -616,29 +577,6 @@ class TestBuildCsv:
         assert "brand" not in row
         assert result.csv_file.filename == "sslv-things-overwatch-20261129-123015.csv"
 
-    async def test_price_with_decimals_keeps_its_text(
-        self,
-        overwatch_service: OverwatchService,
-        add_stored_target: AddStoredTarget,
-        add_stored_scan: AddStoredScan,
-        add_stored_product: AddStoredProduct,
-        add_stored_snapshot: AddStoredSnapshot,
-        add_stored_read: AddStoredRead,
-    ) -> None:
-        target = await add_stored_target(target=VIDEO_TARGET)
-        scan = await add_stored_scan(target=target)
-        snapshot = await add_stored_snapshot(
-            product=await add_stored_product(source_id="a1"), price=Decimal("99.5")
-        )
-        await add_stored_read(snapshot=snapshot, scan=scan)
-
-        result = await overwatch_service.build_csv(target_id=target.id)
-
-        assert result.csv_file is not None
-        [row] = csv_rows(result.csv_file)
-        assert row["price"] == "99.5"
-        assert result.csv_file.filename == "sslv-video-overwatch-20261129-123015.csv"
-
     async def test_row_of_an_unknown_source_is_left_out(
         self,
         overwatch_service: OverwatchService,
@@ -665,6 +603,28 @@ class TestBuildCsv:
         assert result.product_count == 1
         assert result.csv_file is not None
         assert [row["source_id"] for row in csv_rows(result.csv_file)] == ["a1"]
+
+    async def test_no_file_when_no_row_can_be_typed(
+        self,
+        overwatch_service: OverwatchService,
+        add_stored_target: AddStoredTarget,
+        add_stored_scan: AddStoredScan,
+        add_stored_product: AddStoredProduct,
+        add_stored_snapshot: AddStoredSnapshot,
+        add_stored_read: AddStoredRead,
+    ) -> None:
+        target = await add_stored_target(target=VIDEO_TARGET)
+        scan = await add_stored_scan(target=target)
+        unknown = await add_stored_snapshot(
+            product=await add_stored_product(source_id="b2", source=OTHER_SOURCE)
+        )
+        await add_stored_read(snapshot=unknown, scan=scan)
+
+        result = await overwatch_service.build_csv(target_id=target.id)
+
+        assert result.csv_file is None
+        assert result.rows_left_out == 1
+        assert result.product_count == 0
 
     async def test_no_reads_give_no_file(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget

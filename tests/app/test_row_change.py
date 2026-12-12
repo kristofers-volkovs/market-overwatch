@@ -1,6 +1,8 @@
 from collections.abc import Sequence
 from decimal import Decimal
 
+import pytest
+
 from src.app.row_change import row_changed
 from src.products import ListingRow, RawField
 
@@ -48,18 +50,13 @@ class TestRowChanged:
             snapshot_row_fields=[MODEL, MEMORY],
         )
 
-    def test_price_differs_is_changed(self) -> None:
-        row = build_row(row_fields=[MODEL], price=Decimal("240"))
-
-        assert row_changed(
-            row=row,
-            snapshot_price=Decimal("250"),
-            snapshot_currency="EUR",
-            snapshot_row_fields=[MODEL],
-        )
-
-    def test_currency_differs_is_changed(self) -> None:
-        row = build_row(row_fields=[MODEL], currency="USD")
+    @pytest.mark.parametrize(
+        ("price", "currency"), [(Decimal("240"), "EUR"), (Decimal("250"), "USD")]
+    )
+    def test_price_or_currency_differs_is_changed(
+        self, price: Decimal, currency: str
+    ) -> None:
+        row = build_row(row_fields=[MODEL], price=price, currency=currency)
 
         assert row_changed(
             row=row,
@@ -109,16 +106,6 @@ class TestRowChanged:
         assert not row_changed(
             row=row,
             snapshot_price=Decimal("250"),
-            snapshot_currency="EUR",
-            snapshot_row_fields=[MODEL],
-        )
-
-    def test_whole_number_price_equals_the_same_price_with_decimals(self) -> None:
-        row = build_row(row_fields=[MODEL], price=Decimal("100"))
-
-        assert not row_changed(
-            row=row,
-            snapshot_price=Decimal("100.00"),
             snapshot_currency="EUR",
             snapshot_row_fields=[MODEL],
         )

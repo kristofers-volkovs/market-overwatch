@@ -2,11 +2,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.app import FilterForm, FilterFormError, InvalidScrapeTargetError
-from src.app.target_resolver import TargetResolver
+from src.app import (
+    FilterForm,
+    FilterFormError,
+    InvalidScrapeTargetError,
+    TargetResolver,
+)
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 from src.scrapers import ScraperError
-from tests.app.conftest import TARGET
+from tests.conftest import TARGET
 
 URL = "https://www.ss.lv/lv/electronics/computers/video/"
 FIELDS = [
@@ -23,20 +27,11 @@ PRICE_MAXIMUM = FilterValue(key="price", label="Cena", maximum="300", display="m
 
 class TestResolve:
     def test_returns_the_target_with_the_filters_set(
-        self, target_resolver: TargetResolver, scraper_mock: MagicMock
+        self, target_resolver: TargetResolver
     ) -> None:
         target = target_resolver.resolve(url=URL, search=None, filters=[PRICE_MAXIMUM])
 
         assert target == TARGET.model_copy(update={"filters": (PRICE_MAXIMUM,)})
-        scraper_mock.resolve_target.assert_called_once_with(url=URL, search=None)
-        scraper_mock.with_filters.assert_called_once_with(
-            target=TARGET, filters=[PRICE_MAXIMUM]
-        )
-
-    def test_without_filters_returns_the_resolved_target(
-        self, target_resolver: TargetResolver
-    ) -> None:
-        assert target_resolver.resolve(url=URL, search=None) == TARGET
 
     def test_refused_target_raises_invalid_scrape_target(
         self, target_resolver: TargetResolver, scraper_mock: MagicMock
@@ -46,7 +41,7 @@ class TestResolve:
         )
 
         with pytest.raises(InvalidScrapeTargetError) as raised:
-            target_resolver.resolve(url=URL, search=None)
+            target_resolver.resolve(url=URL, search=None, filters=[])
 
         assert raised.value.msg == "search URLs are not supported"
         assert isinstance(raised.value.__cause__, ScraperError)

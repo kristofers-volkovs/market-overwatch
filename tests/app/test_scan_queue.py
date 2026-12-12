@@ -182,18 +182,28 @@ class TestScanQueue:
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
 
-    async def test_a_job_after_the_queue_went_idle_starts_a_new_task(
+    async def test_a_job_after_the_queue_went_idle_runs_with_none_ahead(
         self, scan_queue: ScanQueue
     ) -> None:
         events: list[str] = []
 
         scan_queue.submit(job=recording_job(name="first", events=events))
-        [first_task] = queue_tasks()
-        await asyncio.wait_for(first_task, timeout=TIMEOUT_SECONDS)
+        await wait_for_queue_to_end()
         scans_ahead = scan_queue.submit(job=recording_job(name="second", events=events))
-        [second_task] = queue_tasks()
-        await asyncio.wait_for(second_task, timeout=TIMEOUT_SECONDS)
+        await wait_for_queue_to_end()
 
         assert scans_ahead == 0
-        assert second_task is not first_task
         assert events == ["first", "second"]
+
+    async def test_close_right_after_submit_runs_nothing(
+        self, scan_queue: ScanQueue
+    ) -> None:
+        events: list[str] = []
+
+        scan_queue.submit(job=recording_job(name="first", events=events), target_id=1)
+        await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
+        await asyncio.sleep(0)
+
+        assert events == []
+        assert not scan_queue.has_target(target_id=1)
+        assert queue_tasks() == []

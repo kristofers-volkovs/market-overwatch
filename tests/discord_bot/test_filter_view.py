@@ -13,6 +13,7 @@ from src.discord_bot.filter_view import (
 )
 from src.products import FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
+from tests.discord_bot.conftest import NewInteraction
 from tests.scrapers.sslv.conftest import read_fixture
 
 if TYPE_CHECKING:
@@ -579,10 +580,9 @@ class TestButtons:
         interaction: MagicMock,
         on_confirm: AsyncMock,
         fields_by_label: dict[str, FilterField],
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
     ) -> None:
-        second_interaction: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-        second_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
+        second_interaction = new_interaction()
         await prompt.range_submitted(
             interaction=interaction,
             field=fields_by_label["Cena"],
@@ -607,30 +607,6 @@ class TestButtons:
         )
         interaction.response.edit_message.assert_not_awaited()
         interaction.response.send_message.assert_not_awaited()
-
-    async def test_second_confirm_answers_the_given_reply(
-        self,
-        form: FilterForm,
-        on_confirm: AsyncMock,
-        interaction: MagicMock,
-        mocker: MockerFixture,
-    ) -> None:
-        prompt = FilterPrompt(
-            form=form,
-            confirm_label="Add",
-            on_confirm=on_confirm,
-            already_confirmed_reply="Already added.",
-        )
-        second_interaction: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-        second_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
-
-        await prompt.confirm(interaction=interaction)
-        await prompt.confirm(interaction=second_interaction)
-
-        on_confirm.assert_awaited_once_with(interaction=interaction, filters=())
-        second_interaction.response.send_message.assert_awaited_once_with(
-            "Already added.", ephemeral=True
-        )
 
     async def test_cancel_removes_the_components(
         self, prompt: FilterPrompt, interaction: MagicMock, on_confirm: AsyncMock

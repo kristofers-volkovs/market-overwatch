@@ -3,10 +3,10 @@
 import discord
 
 
-def missing_posting_permissions(
+def missing_posting_permissions_reply(
     *, interaction: discord.Interaction[discord.Client]
-) -> list[str]:
-    """Names of the permissions the bot lacks to post a file in this channel."""
+) -> str | None:
+    """The refusal naming the permissions the bot lacks to post a file here; None when it has them."""
     permissions = interaction.app_permissions
     in_thread = isinstance(interaction.channel, discord.Thread)
     missing: list[str] = []
@@ -16,11 +16,6 @@ def missing_posting_permissions(
         missing.append("Send Messages in Threads")
     if not permissions.attach_files:
         missing.append("Attach Files")
-    return missing
-
-
-def missing_permissions_reply(*, missing_permissions: list[str]) -> str:
-    return (
-        "I cannot post the CSV here: missing permission"
-        f" {', '.join(missing_permissions)}."
-    )
+    if not missing:
+        return None
+    return f"I cannot post the CSV here: missing permission {', '.join(missing)}."

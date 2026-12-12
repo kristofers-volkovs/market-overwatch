@@ -1,11 +1,12 @@
 """Text helpers shared by the messages the bot sends."""
 
-from src.app import FilterFormError, InvalidScrapeTargetError
+from src.app import DuplicateTargetError, FilterFormError, InvalidScrapeTargetError
 from src.configs import handle_error
 
 FILTERS_NOT_READ_MESSAGE = "Could not read the filters for that category. See the log."
 FILTERS_NOT_APPLIED_MESSAGE = "Could not apply those filters. See the log."
 UNEXPECTED_ERROR_MESSAGE = "Something went wrong. See the log."
+DUPLICATE_TARGET_MESSAGE = "That target is already watched."
 
 # Keeps a message naming the target URL under Discord's 2000-character limit.
 MAX_TARGET_URL_LENGTH = 300
@@ -20,9 +21,9 @@ def shorten(*, text: str, limit: int) -> str:
     return text[: limit - 1] + "…"
 
 
-def link_without_preview(*, url: str) -> str:
-    """The URL cut to MAX_TARGET_URL_LENGTH and wrapped in <>, which Discord shows without a preview."""
-    return f"<{shorten(text=url, limit=MAX_TARGET_URL_LENGTH)}>"
+def link_without_preview(*, url: str, limit: int = MAX_TARGET_URL_LENGTH) -> str:
+    """The URL cut to `limit` and wrapped in <>, which Discord shows without a preview."""
+    return f"<{shorten(text=url, limit=limit)}>"
 
 
 def search_and_filter_parts(*, search: str, filter_lines: tuple[str, ...]) -> list[str]:
@@ -51,14 +52,15 @@ def target_parts(*, url: str, search: str, filter_lines: tuple[str, ...]) -> str
     )
 
 
-def scrape_error_reply(
+def target_error_reply(
     *, error: Exception, url: str | None, filter_error_reply: str
 ) -> str:
-    """The owner's reply for an error from the scrape service; filter and unknown errors are logged.
+    """The owner's reply for an error from /scrape or /overwatch add; filter and unknown errors are logged.
 
-    `filter_error_reply` is the reply for a `FilterFormError`, which depends on
-    the step that failed: reading the form or applying the picked filters.
+    `filter_error_reply` answers a `FilterFormError`: reading the form or applying the filters.
     """
+    if isinstance(error, DuplicateTargetError):
+        return DUPLICATE_TARGET_MESSAGE
     if isinstance(error, InvalidScrapeTargetError):
         # With no URL given the reason is about the options, not a URL.
         subject = "that URL" if url is not None else "that"

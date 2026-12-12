@@ -5,17 +5,14 @@ from discord import app_commands
 from discord.ext import commands
 
 from src.app import MAX_PAGES, ScrapeService, ScrapeStarted
-from src.discord_bot.filter_view import FilterPrompt
+from src.discord_bot.filter_view import confirm_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
-    scrape_error_reply,
+    target_error_reply,
     target_parts,
 )
-from src.discord_bot.permissions import (
-    missing_permissions_reply,
-    missing_posting_permissions,
-)
+from src.discord_bot.permissions import missing_posting_permissions_reply
 from src.products import FilterValue
 
 START_LABEL = "Start"
@@ -57,12 +54,9 @@ class ScrapeCog(commands.Cog):
         pages: app_commands.Range[int, 1, MAX_PAGES] = 1,
     ) -> None:
         # The interaction reply needs no permission; the later channel post does.
-        missing_permissions = missing_posting_permissions(interaction=interaction)
-        if missing_permissions:
-            await interaction.response.send_message(
-                missing_permissions_reply(missing_permissions=missing_permissions),
-                ephemeral=True,
-            )
+        refusal = missing_posting_permissions_reply(interaction=interaction)
+        if refusal is not None:
+            await interaction.response.send_message(refusal, ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
@@ -72,7 +66,7 @@ class ScrapeCog(commands.Cog):
             form = await self.__scrape_service.describe_filters(url=url, search=search)
         except Exception as exc:
             await interaction.edit_original_response(
-                content=scrape_error_reply(
+                content=target_error_reply(
                     error=exc,
                     url=url,
                     filter_error_reply=FILTERS_NOT_READ_MESSAGE,
@@ -91,33 +85,17 @@ class ScrapeCog(commands.Cog):
                     filters=filters,
                 )
             except Exception as exc:
-                return scrape_error_reply(
+                return target_error_reply(
                     error=exc,
                     url=url,
                     filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE,
                 )
             return format_scrape_started(started=started)
 
-        if not form.fields:
-            await interaction.edit_original_response(
-                content=await start_reply(filters=())
-            )
-            return
-
-        async def start_with_filters(
-            *,
-            interaction: discord.Interaction[discord.Client],
-            filters: tuple[FilterValue, ...],
-        ) -> None:
-            reply = await start_reply(filters=filters)
-            await interaction.response.edit_message(
-                content=reply, view=None, suppress_embeds=True
-            )
-
-        prompt = FilterPrompt(
+        await confirm_or_prompt_for_filters(
+            interaction=interaction,
             form=form,
-            pages=pages,
             confirm_label=START_LABEL,
-            on_confirm=start_with_filters,
+            confirm_reply=start_reply,
+            pages=pages,
         )
-        await interaction.edit_original_response(content=prompt.render(), view=prompt)

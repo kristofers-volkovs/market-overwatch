@@ -3,15 +3,16 @@
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.app.clock import utc_now
 from src.app.dto import TargetScanStats
-from src.app.listing import ListingRead, error_line, read_listing
+from src.app.filter_input import filters_log_text, search_log_text
+from src.app.listing import ListingResult, error_line, read_listing
 from src.app.row_change import row_changed
-from src.app.scan_common import filters_log_text, utc_now
 from src.app.stored_rows import scan_target_from_row
 from src.configs import error_context, handle_error
 from src.db import (
@@ -37,7 +38,7 @@ from src.scrapers.protocols import ScraperProtocol
 logger = logging.getLogger(__name__)
 
 
-def scan_status(*, listing: ListingRead) -> ScanStatus:
+def scan_status(*, listing: ListingResult) -> ScanStatus:
     """Failed when no list page was read, partial when a later one failed."""
     if listing.error is None:
         return ScanStatus.FINISHED
@@ -60,17 +61,7 @@ class ScanCounts:
     errors: list[str] = field(default_factory=list)
 
     def to_stats(self, *, elapsed_seconds: float) -> TargetScanStats:
-        return TargetScanStats(
-            pages_read=self.pages_read,
-            rows_seen=self.rows_seen,
-            new_products=self.new_products,
-            seen_products=self.seen_products,
-            snapshots_written=self.snapshots_written,
-            details_fetched=self.details_fetched,
-            skipped_rows=self.skipped_rows,
-            errors=tuple(self.errors),
-            elapsed_seconds=elapsed_seconds,
-        )
+        return TargetScanStats(**asdict(self), elapsed_seconds=elapsed_seconds)
 
 
 class TargetScanService:
@@ -119,20 +110,41 @@ class TargetScanService:
         counts = ScanCounts()
         started_at = self.__monotonic()
         try:
-            await self.__run_scan(
-                target=target,
+            scan_target = scan_target_from_row(target=target)
+            logger.info(
+                "Target scan started: target_id=%d scan_id=%d kind=%s page_limit=%d"
+                " target=%s search=%s filters=%s",
+                target.id,
+                scan_id,
+                kind,
+                page_limit,
+                scan_target.display_url,
+                search_log_text(target=scan_target),
+                filters_log_text(target=scan_target),
+            )
+            listing = await read_listing(
+                scraper=self.__scraper, target=scan_target, page_limit=page_limit
+            )
+            counts.pages_read = listing.pages_read
+            counts.rows_seen = listing.rows_seen
+            counts.skipped_rows = listing.skipped_rows
+            if listing.error is not None:
+                counts.errors.append(listing.error)
+            for row in listing.rows:
+                await self.__store_row(row=row, scan_id=scan_id, counts=counts)
+            status = scan_status(listing=listing)
+        except Exception as exc:
+            handle_error(exc)
+            status = ScanStatus.FAILED
+        # Best effort, in a fresh session: the database itself may be what broke.
+        try:
+            await self.__complete_scan(
                 scan_id=scan_id,
-                kind=kind,
-                page_limit=page_limit,
-                counts=counts,
-                started_at=started_at,
+                status=status,
+                stats=counts.to_stats(elapsed_seconds=self.__monotonic() - started_at),
             )
         except Exception as exc:
             handle_error(exc)
-            await self.__complete_failed_scan(
-                scan_id=scan_id,
-                stats=counts.to_stats(elapsed_seconds=self.__monotonic() - started_at),
-            )
 
     async def __load_active_target(self, *, target_id: int) -> OverwatchTarget | None:
         async with self.__session_factory() as session:
@@ -159,46 +171,7 @@ class TargetScanService:
             await session.commit()
             return scan.id
 
-    async def __run_scan(
-        self,
-        *,
-        target: OverwatchTarget,
-        scan_id: int,
-        kind: ScanKind,
-        page_limit: int,
-        counts: ScanCounts,
-        started_at: float,
-    ) -> None:
-        scan_target = scan_target_from_row(target=target)
-        logger.info(
-            "Target scan started: target_id=%d scan_id=%d kind=%s page_limit=%d"
-            " target=%s search=%s filters=%s",
-            target.id,
-            scan_id,
-            kind,
-            page_limit,
-            scan_target.display_url,
-            repr(scan_target.search) if scan_target.search else "none",
-            filters_log_text(target=scan_target),
-        )
-        # All list pages first, so the list cannot shift while details are fetched.
-        listing = await read_listing(
-            scraper=self.__scraper, target=scan_target, page_limit=page_limit
-        )
-        counts.pages_read = listing.pages_read
-        counts.rows_seen = listing.rows_seen
-        counts.skipped_rows = dict(listing.skipped_rows)
-        if listing.error is not None:
-            counts.errors.append(listing.error)
-        for row in listing.rows:
-            await self.__handle_row(row=row, scan_id=scan_id, counts=counts)
-        await self.__complete_scan(
-            scan_id=scan_id,
-            status=scan_status(listing=listing),
-            stats=counts.to_stats(elapsed_seconds=self.__monotonic() - started_at),
-        )
-
-    async def __handle_row(
+    async def __store_row(
         self, *, row: ListingRow, scan_id: int, counts: ScanCounts
     ) -> None:
         """Look up, fetch with no session open, then write and commit this one ad."""
@@ -206,45 +179,40 @@ class TargetScanService:
             product = await self.__product_repository.get_by_source_id(
                 session=session, source=row.source, source_id=row.source_id
             )
-            latest = (
+            latest_snapshot = (
                 None
                 if product is None
                 else await self.__snapshot_repository.get_latest(
                     session=session, product_id=product.id
                 )
             )
-        if product is None:
-            scraped = await self.__fetch_detail(row=row, counts=counts)
-            if scraped is not None:
-                await self.__store_new_product(
-                    row=row, scraped=scraped, scan_id=scan_id
-                )
-                counts.new_products += 1
-                counts.snapshots_written += 1
-            return
-        counts.seen_products += 1
-        if latest is not None and not row_changed(
+        if product is not None:
+            counts.seen_products += 1
+        if latest_snapshot is not None and not row_changed(
             row=row,
-            snapshot_price=latest.price,
-            snapshot_currency=latest.currency,
+            snapshot_price=latest_snapshot.price,
+            snapshot_currency=latest_snapshot.currency,
             snapshot_row_fields=[
-                RawField.model_validate(row_field) for row_field in latest.row_fields
+                RawField.model_validate(row_field)
+                for row_field in latest_snapshot.row_fields
             ],
         ):
-            await self.__store_read(
-                product_id=product.id, snapshot_id=latest.id, scan_id=scan_id
-            )
+            await self.__store_read(snapshot=latest_snapshot, scan_id=scan_id)
             return
         scraped = await self.__fetch_detail(row=row, counts=counts)
-        if scraped is not None:
-            await self.__store_snapshot_and_read(
-                product_id=product.id, row=row, scraped=scraped, scan_id=scan_id
-            )
-            counts.snapshots_written += 1
-        elif latest is not None:
-            await self.__store_read(
-                product_id=product.id, snapshot_id=latest.id, scan_id=scan_id
-            )
+        if scraped is None:
+            if latest_snapshot is not None:
+                await self.__store_read(snapshot=latest_snapshot, scan_id=scan_id)
+            return
+        await self.__store_snapshot(
+            product_id=None if product is None else product.id,
+            row=row,
+            scraped=scraped,
+            scan_id=scan_id,
+        )
+        counts.snapshots_written += 1
+        if product is None:
+            counts.new_products += 1
 
     async def __fetch_detail(
         self, *, row: ListingRow, counts: ScanCounts
@@ -262,93 +230,67 @@ class TargetScanService:
         counts.details_fetched += 1
         return scraped
 
-    async def __store_new_product(
-        self, *, row: ListingRow, scraped: ScrapedProduct, scan_id: int
-    ) -> None:
-        written_at = self.__now()
-        async with self.__session_factory() as session:
-            product = await self.__product_repository.add(
-                session=session,
-                instance=StoredProduct(
-                    source=scraped.source,
-                    source_id=scraped.source_id,
-                    url=scraped.url,
-                    category_path=scraped.category_path,
-                    first_seen_at=written_at,
-                ),
-            )
-            await self.__add_snapshot_and_read(
-                session=session,
-                product_id=product.id,
-                row=row,
-                scraped=scraped,
-                scan_id=scan_id,
-                written_at=written_at,
-            )
-            await session.commit()
-
-    async def __store_snapshot_and_read(
-        self, *, product_id: int, row: ListingRow, scraped: ScrapedProduct, scan_id: int
-    ) -> None:
-        async with self.__session_factory() as session:
-            await self.__add_snapshot_and_read(
-                session=session,
-                product_id=product_id,
-                row=row,
-                scraped=scraped,
-                scan_id=scan_id,
-                written_at=self.__now(),
-            )
-            await session.commit()
-
-    async def __store_read(
-        self, *, product_id: int, snapshot_id: int, scan_id: int
-    ) -> None:
+    async def __store_read(self, *, snapshot: Snapshot, scan_id: int) -> None:
         async with self.__session_factory() as session:
             await self.__read_repository.add(
                 session=session,
                 instance=Read(
-                    product_id=product_id,
-                    snapshot_id=snapshot_id,
+                    product_id=snapshot.product_id,
+                    snapshot_id=snapshot.id,
                     scan_id=scan_id,
                     read_at=self.__now(),
                 ),
             )
             await session.commit()
 
-    async def __add_snapshot_and_read(
+    async def __store_snapshot(
         self,
         *,
-        session: AsyncSession,
-        product_id: int,
+        product_id: int | None,
         row: ListingRow,
         scraped: ScrapedProduct,
         scan_id: int,
-        written_at: datetime,
     ) -> None:
         """Title, price and row fields from the list row; description and raw fields from the detail page."""
-        snapshot = await self.__snapshot_repository.add(
-            session=session,
-            instance=Snapshot(
-                product_id=product_id,
-                title=row.title,
-                description=scraped.description,
-                price=row.price,
-                currency=row.currency,
-                raw_fields=[raw_field.model_dump() for raw_field in scraped.raw_fields],
-                row_fields=[row_field.model_dump() for row_field in row.row_fields],
-                created_at=written_at,
-            ),
-        )
-        await self.__read_repository.add(
-            session=session,
-            instance=Read(
-                product_id=product_id,
-                snapshot_id=snapshot.id,
-                scan_id=scan_id,
-                read_at=written_at,
-            ),
-        )
+        written_at = self.__now()
+        async with self.__session_factory() as session:
+            if product_id is None:
+                product = await self.__product_repository.add(
+                    session=session,
+                    instance=StoredProduct(
+                        source=scraped.source,
+                        source_id=scraped.source_id,
+                        url=scraped.url,
+                        category_path=scraped.category_path,
+                        first_seen_at=written_at,
+                    ),
+                )
+                product_id = product.id
+            snapshot = await self.__snapshot_repository.add(
+                session=session,
+                instance=Snapshot(
+                    product_id=product_id,
+                    title=row.title,
+                    description=scraped.description,
+                    price=row.price,
+                    currency=row.currency,
+                    raw_fields=[
+                        raw_field.model_dump() for raw_field in scraped.raw_fields
+                    ],
+                    row_fields=[row_field.model_dump() for row_field in row.row_fields],
+                    created_at=written_at,
+                ),
+            )
+            await self.__read_repository.add(
+                session=session,
+                instance=Read(
+                    product_id=product_id,
+                    snapshot_id=snapshot.id,
+                    scan_id=scan_id,
+                    read_at=written_at,
+                ),
+            )
+            await session.commit()
 
     async def __complete_scan(
         self, *, scan_id: int, status: ScanStatus, stats: TargetScanStats
@@ -383,14 +325,3 @@ class TargetScanService:
             len(stats.errors),
             stats.elapsed_seconds,
         )
-
-    async def __complete_failed_scan(
-        self, *, scan_id: int, stats: TargetScanStats
-    ) -> None:
-        """Best effort, in a fresh session: the database itself may be what broke."""
-        try:
-            await self.__complete_scan(
-                scan_id=scan_id, status=ScanStatus.FAILED, stats=stats
-            )
-        except Exception as exc:
-            handle_error(exc)

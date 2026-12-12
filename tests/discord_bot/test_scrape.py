@@ -18,7 +18,7 @@ from src.app import (
 from src.discord_bot.cogs import ScrapeCog
 from src.discord_bot.filter_view import FilterPrompt
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
-from tests.discord_bot.conftest import CHANNEL_ID
+from tests.discord_bot.conftest import CHANNEL_ID, NewInteraction
 
 type ScrapeCallback = Callable[
     [ScrapeCog, discord.Interaction[discord.Client], str | None, str | None, int],
@@ -58,11 +58,9 @@ def cog(scrape_service_mock: AsyncMock) -> ScrapeCog:
 
 
 @pytest.fixture
-def component_interaction(mocker: MockerFixture) -> MagicMock:
+def component_interaction(new_interaction: NewInteraction) -> MagicMock:
     """A second interaction: a press on the filter prompt."""
-    mock: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-    mock.response = mocker.AsyncMock(spec=discord.InteractionResponse)
-    return mock
+    return new_interaction()
 
 
 def with_fields(*, scrape_service_mock: AsyncMock) -> None:
@@ -372,7 +370,7 @@ class TestFilterPrompt:
 
     async def test_start_passes_the_chosen_filters(
         self,
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
         cog: ScrapeCog,
         scrape_service_mock: AsyncMock,
         interaction: MagicMock,
@@ -384,8 +382,7 @@ class TestFilterPrompt:
         )
         await invoke_scrape(cog=cog, interaction=interaction)
         prompt = shown_prompt(interaction=interaction)
-        edit_interaction = mocker.MagicMock(spec=discord.Interaction)
-        edit_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
+        edit_interaction = new_interaction()
         await prompt.range_submitted(
             interaction=edit_interaction, field=PRICE, minimum="", maximum="300"
         )

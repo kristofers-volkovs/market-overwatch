@@ -4,14 +4,14 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from src.app import DuplicateTargetError, OverwatchService, OverwatchTargetAdded
+from src.app import MAX_PAGES, OverwatchService, OverwatchTargetAdded
 from src.configs import handle_error
-from src.discord_bot.filter_view import FilterPrompt
+from src.discord_bot.filter_view import confirm_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
     UNEXPECTED_ERROR_MESSAGE,
-    scrape_error_reply,
+    target_error_reply,
     target_parts,
 )
 from src.discord_bot.overwatch_view import EMPTY_LIST_MESSAGE, OverwatchListView
@@ -19,7 +19,6 @@ from src.products import FilterValue
 
 ADD_LABEL = "Add"
 ALREADY_ADDED_MESSAGE = "Already added."
-DUPLICATE_TARGET_MESSAGE = "That target is already watched."
 
 
 def format_target_added(*, added: OverwatchTargetAdded) -> str:
@@ -27,18 +26,8 @@ def format_target_added(*, added: OverwatchTargetAdded) -> str:
         url=added.target_url, search=added.search, filter_lines=added.filter_lines
     )
     return (
-        f"Target added: {parts}. A deep scan of up to {added.pages} pages"
+        f"Target added: {parts}. A deep scan of up to {MAX_PAGES} pages"
         " is queued; its data will be under /overwatch list."
-    )
-
-
-def add_error_reply(
-    *, error: Exception, url: str | None, filter_error_reply: str
-) -> str:
-    if isinstance(error, DuplicateTargetError):
-        return DUPLICATE_TARGET_MESSAGE
-    return scrape_error_reply(
-        error=error, url=url, filter_error_reply=filter_error_reply
     )
 
 
@@ -68,7 +57,7 @@ class OverwatchCog(commands.Cog):
             )
         except Exception as exc:
             await interaction.edit_original_response(
-                content=add_error_reply(
+                content=target_error_reply(
                     error=exc, url=url, filter_error_reply=FILTERS_NOT_READ_MESSAGE
                 )
             )
@@ -81,34 +70,18 @@ class OverwatchCog(commands.Cog):
                     url=url, search=search, filters=filters
                 )
             except Exception as exc:
-                return add_error_reply(
+                return target_error_reply(
                     error=exc, url=url, filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE
                 )
             return format_target_added(added=added)
 
-        if not form.fields:
-            await interaction.edit_original_response(
-                content=await add_reply(filters=())
-            )
-            return
-
-        async def add_with_filters(
-            *,
-            interaction: discord.Interaction[discord.Client],
-            filters: tuple[FilterValue, ...],
-        ) -> None:
-            reply = await add_reply(filters=filters)
-            await interaction.response.edit_message(
-                content=reply, view=None, suppress_embeds=True
-            )
-
-        prompt = FilterPrompt(
+        await confirm_or_prompt_for_filters(
+            interaction=interaction,
             form=form,
             confirm_label=ADD_LABEL,
-            on_confirm=add_with_filters,
+            confirm_reply=add_reply,
             already_confirmed_reply=ALREADY_ADDED_MESSAGE,
         )
-        await interaction.edit_original_response(content=prompt.render(), view=prompt)
 
     @overwatch.command(
         name="list",

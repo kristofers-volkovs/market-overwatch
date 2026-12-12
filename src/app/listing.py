@@ -8,6 +8,7 @@ from src.configs import describe_exception, handle_error
 from src.products import ListingRow
 from src.scrapers.protocols import ScanTarget, ScraperProtocol
 
+MAX_PAGES = 20
 # A row already seen in this scan: newer ads pushed it onto a later page.
 SKIP_DUPLICATE = "duplicate"
 
@@ -17,7 +18,7 @@ def error_line(exc: Exception) -> str:
     return " ".join(describe_exception(exc).split())
 
 
-class ListingRead(BaseModel):
+class ListingResult(BaseModel):
     """The rows of one listing read, each ad once."""
 
     model_config = ConfigDict(frozen=True)
@@ -33,7 +34,7 @@ class ListingRead(BaseModel):
 
 async def read_listing(
     *, scraper: ScraperProtocol, target: ScanTarget, page_limit: int
-) -> ListingRead:
+) -> ListingResult:
     """Read up to `page_limit` pages; a failure is logged and ends the read, never raised."""
     rows: list[ListingRow] = []
     skipped_rows: dict[str, int] = {}
@@ -61,7 +62,7 @@ async def read_listing(
     except Exception as exc:
         handle_error(exc)
         error = error_line(exc)
-    return ListingRead(
+    return ListingResult(
         rows=tuple(rows),
         pages_read=pages_read,
         rows_seen=rows_seen,

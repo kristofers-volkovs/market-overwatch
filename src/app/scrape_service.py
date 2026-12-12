@@ -6,11 +6,12 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from functools import partial
 
+from src.app.clock import utc_now
 from src.app.csv_export import build_csv_file, csv_filename_stem, products_to_csv
 from src.app.dto import CsvFile, FilterForm, ScanStats, ScrapeStarted
-from src.app.listing import error_line, read_listing
+from src.app.filter_input import filter_lines, filters_log_text, search_log_text
+from src.app.listing import MAX_PAGES, error_line, read_listing
 from src.app.protocols import ScrapeNotifierProtocol
-from src.app.scan_common import MAX_PAGES, filter_lines, filters_log_text, utc_now
 from src.app.scan_queue import ScanQueue
 from src.app.scraper_registry import ScraperRegistry
 from src.app.target_resolver import TargetResolver
@@ -140,13 +141,11 @@ class ScrapeService:
             "Scrape started: target=%s page_limit=%d search=%s filters=%s",
             target.display_url,
             page_limit,
-            repr(target.search) if target.search else "none",
+            search_log_text(target=target),
             filters_log_text(target=target),
         )
         started_at = self.__monotonic()
         products: list[Product] = []
-        # All list pages first, so the list cannot shift between pages while
-        # details are fetched.
         listing = await read_listing(
             scraper=self.__scraper, target=target, page_limit=page_limit
         )
@@ -194,7 +193,7 @@ class ScrapeService:
         filename_stem = csv_filename_stem(
             source=target.source,
             category_path=target.category_path,
-            label=None,
+            csv_kind=None,
             now=self.__now(),
         )
         csv_file = build_csv_file(

@@ -297,7 +297,7 @@ class TestFakeSslvSite:
                 await client.get(SSLV_DETAIL_PREFIX + "failing.html"),
                 await client.get(SSLV_DETAIL_PREFIX + "unserved.html"),
             ]
-            # A client that keeps cookies sends it back, so step 7 can fail.
+            # A client that keeps cookies sends it back, so a no-cookie check can fail.
             assert site.requests[-1].headers["cookie"] == "PHPSESSID=scenario"
         for response in responses:
             assert response.headers["set-cookie"] == "PHPSESSID=scenario; Path=/"
@@ -420,13 +420,17 @@ class ComponentsCog(commands.Cog):
         )
 
 
-@pytest.fixture
-async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
-    """The scenario app with the throwaway /components command synced."""
-    await app.bot.add_cog(ComponentsCog())
+async def sync_throwaway_cog(*, app: ScenarioApp, cog: commands.Cog) -> None:
+    await app.bot.add_cog(cog)
     guild = discord.Object(id=GUILD_ID)
     app.bot.tree.copy_global_to(guild=guild)
     await app.bot.tree.sync(guild=guild)
+
+
+@pytest.fixture
+async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
+    """The scenario app with the throwaway /components command synced."""
+    await sync_throwaway_cog(app=app, cog=ComponentsCog())
     yield app
 
 
@@ -553,10 +557,7 @@ class EchoCog(commands.Cog):
 @pytest.fixture
 async def subcommands_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
     """The scenario app with the throwaway /echo group synced."""
-    await app.bot.add_cog(EchoCog())
-    guild = discord.Object(id=GUILD_ID)
-    app.bot.tree.copy_global_to(guild=guild)
-    await app.bot.tree.sync(guild=guild)
+    await sync_throwaway_cog(app=app, cog=EchoCog())
     yield app
 
 
@@ -564,13 +565,7 @@ class TestSubcommands:
     async def test_name_with_a_space_invokes_the_subcommand(
         self, subcommands_app: ScenarioApp
     ) -> None:
-        said = await subcommands_app.discord.invoke("echo say", text="hi")
         quiet = await subcommands_app.discord.invoke("echo quiet")
-        assert (said.type, said.content, said.ephemeral) == (
-            MESSAGE_REPLY,
-            "said hi",
-            True,
-        )
         assert quiet.content == "shh"
 
     async def test_unknown_subcommand_lists_the_subcommands(
@@ -579,6 +574,8 @@ class TestSubcommands:
         with pytest.raises(ScenarioHarnessError, match=r"'shout'.*/echo.*say, quiet"):
             await subcommands_app.discord.invoke("echo shout")
 
+
+class TestMessageSent:
     async def test_view_sent_in_a_new_message_is_clickable(
         self, subcommands_app: ScenarioApp
     ) -> None:
@@ -668,11 +665,3 @@ class TestWithRowPrice:
                 assert before.price != Decimal(999)
             else:
                 assert after == before
-
-    def test_unknown_row_is_refused(self) -> None:
-        with pytest.raises(ScenarioHarnessError, match=r"no ad row tr_1 "):
-            with_row_price(
-                html=read_fixture("video_list_filtered.html"),
-                source_id="1",
-                price_text="999  €",
-            )

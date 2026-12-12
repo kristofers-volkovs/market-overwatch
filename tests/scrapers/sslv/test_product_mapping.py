@@ -318,7 +318,9 @@ class TestFindProductClass:
             ("", GenericProduct),
         ],
     )
-    def test_finds(self, category_path: str, expected: type[Product]) -> None:
+    def test_class_of_the_longest_matching_prefix_else_generic(
+        self, category_path: str, expected: type[Product]
+    ) -> None:
         assert find_product_class(category_path=category_path) is expected
 
 

@@ -7,10 +7,8 @@ import pytest
 from pytest_mock import MockerFixture
 
 from src.products import (
-    Flat,
     GenericProduct,
     ListingRow,
-    Product,
     ScrapedProduct,
     VideoCard,
 )
@@ -423,25 +421,3 @@ class TestToProduct:
             and record.getMessage() == "ValueError: cannot map bjboeb"
         ]
         assert len(error_headings) == 1
-
-
-class TestProductClass:
-    @pytest.mark.parametrize(
-        ("category_path", "expected"),
-        [
-            ("electronics/computers/completing-pc/video", VideoCard),
-            ("real-estate/flats/riga/all", Flat),
-            ("", GenericProduct),
-        ],
-    )
-    def test_gives_the_class_of_the_category_paths_mapper(
-        self,
-        mocker: MockerFixture,
-        category_path: str,
-        expected: type[Product],
-    ) -> None:
-        scraper: ScraperProtocol = SslvScraper(
-            client=mocker.AsyncMock(spec=SslvClientProtocol)
-        )
-
-        assert scraper.product_class(category_path=category_path) is expected

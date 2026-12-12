@@ -19,7 +19,7 @@ class TargetResolver:
         *,
         url: str | None,
         search: str | None,
-        filters: Sequence[FilterValue] = (),
+        filters: Sequence[FilterValue],
     ) -> ScanTarget:
         """The target with `filters` set."""
         target = self.__resolve_target(url=url, search=search)

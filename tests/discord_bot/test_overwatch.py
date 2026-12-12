@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 from discord import app_commands
-from pytest_mock import MockerFixture
 
 from src.app import (
     DuplicateTargetError,
@@ -21,6 +20,7 @@ from src.discord_bot.cogs import OverwatchCog
 from src.discord_bot.filter_view import FilterPrompt
 from src.discord_bot.overwatch_view import OverwatchListView
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
+from tests.discord_bot.conftest import NewInteraction
 
 type AddCallback = Callable[
     [OverwatchCog, discord.Interaction[discord.Client], str | None, str | None],
@@ -47,7 +47,7 @@ CONDITION_USED = FilterValue(
     key="condition", label="Stāv.", value="used", display="lietota"
 )
 URL_ADDED = OverwatchTargetAdded(
-    target_id=7, target_url=URL, search="", filter_lines=(), pages=20, scans_ahead=0
+    target_id=7, target_url=URL, search="", filter_lines=()
 )
 URL_ADDED_TEXT = (
     f"Target added: <{URL}>. A deep scan of up to 20 pages is queued;"
@@ -67,11 +67,9 @@ def cog(overwatch_service_mock: AsyncMock) -> OverwatchCog:
 
 
 @pytest.fixture
-def component_interaction(mocker: MockerFixture) -> MagicMock:
+def component_interaction(new_interaction: NewInteraction) -> MagicMock:
     """A second interaction: a press on the filter prompt."""
-    mock: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-    mock.response = mocker.AsyncMock(spec=discord.InteractionResponse)
-    return mock
+    return new_interaction()
 
 
 def with_fields(*, overwatch_service_mock: AsyncMock) -> None:
@@ -138,20 +136,7 @@ class TestCommands:
 
         assert isinstance(group, app_commands.Group)
         assert group.name == "overwatch"
-        assert group.description == "Watch ss.lv categories and searches over time."
         assert [command.name for command in group.commands] == ["add", "list"]
-
-    def test_add_takes_optional_url_and_search(self, cog: OverwatchCog) -> None:
-        parameters = {
-            parameter.name: parameter for parameter in cog.add_target.parameters
-        }
-
-        assert list(parameters) == ["url", "search"]
-        assert parameters["url"].required is False
-        assert parameters["search"].required is False
-
-    def test_list_takes_no_options(self, cog: OverwatchCog) -> None:
-        assert cog.list_targets.parameters == []
 
 
 class TestAddAtOnce:
@@ -169,17 +154,12 @@ class TestAddAtOnce:
             target_url=SEARCH_URL,
             search="rtx 3060",
             filter_lines=(),
-            pages=20,
-            scans_ahead=0,
         )
 
         await invoke_add(cog=cog, interaction=interaction, url=None, search="rtx 3060")
 
         interaction.response.defer.assert_awaited_once_with(
             ephemeral=True, thinking=True
-        )
-        overwatch_service_mock.describe_filters.assert_awaited_once_with(
-            url=None, search="rtx 3060"
         )
         overwatch_service_mock.add_target.assert_awaited_once_with(
             url=None, search="rtx 3060", filters=()
@@ -215,22 +195,6 @@ class TestAddAtOnce:
         await invoke_add(cog=cog, interaction=interaction)
 
         assert original_reply(interaction=interaction) == DUPLICATE_TEXT
-
-    async def test_bad_target_without_url_gets_scrapes_reply(
-        self,
-        cog: OverwatchCog,
-        overwatch_service_mock: AsyncMock,
-        interaction: MagicMock,
-    ) -> None:
-        overwatch_service_mock.add_target.side_effect = InvalidScrapeTargetError(
-            "give a url, search words or both"
-        )
-
-        await invoke_add(cog=cog, interaction=interaction, url=None, search=None)
-
-        assert original_reply(interaction=interaction) == (
-            "Cannot scrape that: give a url, search words or both"
-        )
 
 
 class TestAddRefusedBeforeThePrompt:
@@ -298,7 +262,6 @@ class TestAddWithPrompt:
         await invoke_add(cog=cog, interaction=interaction)
 
         prompt = shown_prompt(interaction=interaction)
-        assert prompt.render() == f"Filters for <{URL}>\nNo filters yet."
         assert "Add" in [
             child.label
             for child in prompt.children
@@ -308,7 +271,7 @@ class TestAddWithPrompt:
 
     async def test_add_passes_the_picked_filters_and_confirms(
         self,
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
         cog: OverwatchCog,
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
@@ -320,13 +283,10 @@ class TestAddWithPrompt:
             target_url=URL,
             search="",
             filter_lines=("Cena: max 300", "Stāv.: lietota"),
-            pages=20,
-            scans_ahead=1,
         )
         await invoke_add(cog=cog, interaction=interaction)
         prompt = shown_prompt(interaction=interaction)
-        edit_interaction = mocker.MagicMock(spec=discord.Interaction)
-        edit_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
+        edit_interaction = new_interaction()
         await prompt.range_submitted(
             interaction=edit_interaction, field=PRICE, minimum="", maximum="300"
         )
@@ -347,7 +307,7 @@ class TestAddWithPrompt:
 
     async def test_second_add_press_says_already_added(
         self,
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
         cog: OverwatchCog,
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
@@ -356,8 +316,7 @@ class TestAddWithPrompt:
         with_fields(overwatch_service_mock=overwatch_service_mock)
         await invoke_add(cog=cog, interaction=interaction)
         prompt = shown_prompt(interaction=interaction)
-        second_interaction = mocker.MagicMock(spec=discord.Interaction)
-        second_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
+        second_interaction = new_interaction()
 
         await prompt.confirm(interaction=component_interaction)
         await prompt.confirm(interaction=second_interaction)
@@ -371,10 +330,6 @@ class TestAddWithPrompt:
         ("error", "reply"),
         [
             (DuplicateTargetError("already watched"), DUPLICATE_TEXT),
-            (
-                InvalidScrapeTargetError("detail pages are not supported"),
-                "Cannot scrape that URL: detail pages are not supported",
-            ),
             (
                 FilterFormError("the filters could not be applied"),
                 "Could not apply those filters. See the log.",

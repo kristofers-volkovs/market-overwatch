@@ -106,9 +106,9 @@ def build_csv_file(*, content: bytes, filename_stem: str) -> CsvFile:
 
 
 def csv_filename_stem(
-    *, source: str, category_path: str, label: str | None, now: datetime
+    *, source: str, category_path: str, csv_kind: str | None, now: datetime
 ) -> str:
-    """`source-category[-label]-YYYYmmdd-HHMMSS`; `search` stands in for no category."""
+    """`source-category[-csv_kind]-YYYYmmdd-HHMMSS`; `search` stands in for no category."""
     category_name = category_path.rsplit("/", maxsplit=1)[-1] or NO_CATEGORY_CSV_NAME
-    label_part = f"{label}-" if label else ""
-    return f"{source}-{category_name}-{label_part}{now:%Y%m%d-%H%M%S}"
+    kind_part = f"{csv_kind}-" if csv_kind else ""
+    return f"{source}-{category_name}-{kind_part}{now:%Y%m%d-%H%M%S}"

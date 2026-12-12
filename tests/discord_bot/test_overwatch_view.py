@@ -1,10 +1,10 @@
+import logging
 import re
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
-from pytest_mock import MockerFixture
 
 from src.app import (
     CsvFile,
@@ -15,7 +15,7 @@ from src.app import (
     TargetNotFoundError,
 )
 from src.discord_bot.overwatch_view import OverwatchListView
-from tests.discord_bot.conftest import CHANNEL_ID, POSTING_PERMISSIONS
+from tests.discord_bot.conftest import CHANNEL_ID, NewInteraction
 
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
@@ -76,22 +76,9 @@ async def view(overwatch_service_mock: AsyncMock) -> OverwatchListView:
 
 
 @pytest.fixture
-def press(mocker: MockerFixture) -> MagicMock:
+def press(new_interaction: NewInteraction) -> MagicMock:
     """A button press in channel CHANNEL_ID, where the bot may post."""
-    return new_press(mocker=mocker)
-
-
-def new_press(*, mocker: MockerFixture) -> MagicMock:
-    mock: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-    mock.response = mocker.AsyncMock(spec=discord.InteractionResponse)
-    mock.followup = mocker.AsyncMock(spec=discord.Webhook)
-    mock.channel_id = CHANNEL_ID
-    mock.channel = mocker.MagicMock(spec=discord.TextChannel)
-    mock.app_permissions = POSTING_PERMISSIONS
-    mock.client.get_partial_messageable.return_value = mocker.AsyncMock(
-        spec=discord.PartialMessageable
-    )
-    return mock
+    return new_interaction()
 
 
 def buttons(*, view: discord.ui.View) -> list[discord.ui.Button[discord.ui.View]]:
@@ -238,7 +225,7 @@ class TestPaging:
         overwatch_service_mock.list_targets.assert_awaited_once_with(page=1)
         assert edited_content(interaction=press) == PAGE_ONE_TEXT
 
-    async def test_failed_redraw_has_no_internals(
+    async def test_failed_redraw_raises_and_answers_nothing(
         self,
         view: OverwatchListView,
         overwatch_service_mock: AsyncMock,
@@ -246,10 +233,30 @@ class TestPaging:
     ) -> None:
         overwatch_service_mock.list_targets.side_effect = RuntimeError("secret")
 
-        await click(view=view, label="Next ▶", interaction=press)
+        with pytest.raises(RuntimeError):
+            await click(view=view, label="Next ▶", interaction=press)
 
-        assert ephemeral_reply(interaction=press) == UNEXPECTED_TEXT
         press.response.edit_message.assert_not_awaited()
+        press.response.send_message.assert_not_awaited()
+
+    async def test_scan_after_next_acts_on_the_new_pages_target(
+        self,
+        new_interaction: NewInteraction,
+        view: OverwatchListView,
+        overwatch_service_mock: AsyncMock,
+        press: MagicMock,
+    ) -> None:
+        overwatch_service_mock.list_targets.return_value = PAGE_TWO
+        overwatch_service_mock.request_scan.return_value = 0
+        await click(view=view, label="Next ▶", interaction=press)
+        scan_press = new_interaction()
+
+        await click(view=view, label="Scan 6", interaction=scan_press)
+
+        overwatch_service_mock.request_scan.assert_awaited_once_with(target_id=21)
+        assert (
+            ephemeral_reply(interaction=scan_press) == "Deep scan of target 6 queued."
+        )
 
 
 class TestScan:
@@ -291,17 +298,18 @@ class TestScan:
             "Target 1 already has a scan queued or running."
         )
 
-    async def test_unexpected_error_has_no_internals(
+    async def test_removed_target_raises_and_answers_nothing(
         self,
         view: OverwatchListView,
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
-        overwatch_service_mock.request_scan.side_effect = RuntimeError("secret")
+        overwatch_service_mock.request_scan.side_effect = TargetNotFoundError("gone")
 
-        await click(view=view, label="Scan 1", interaction=press)
+        with pytest.raises(TargetNotFoundError):
+            await click(view=view, label="Scan 1", interaction=press)
 
-        assert ephemeral_reply(interaction=press) == UNEXPECTED_TEXT
+        press.response.send_message.assert_not_awaited()
 
 
 class TestRemove:
@@ -326,13 +334,13 @@ class TestRemove:
 
     async def test_back_restores_the_list(
         self,
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
         view: OverwatchListView,
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
         await click(view=view, label="Remove 2", interaction=press)
-        back_press = new_press(mocker=mocker)
+        back_press = new_interaction()
 
         await click(view=view, label="Back", interaction=back_press)
 
@@ -343,7 +351,7 @@ class TestRemove:
 
     async def test_remove_removes_the_held_target_and_redraws(
         self,
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
         view: OverwatchListView,
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
@@ -351,7 +359,7 @@ class TestRemove:
         await click(view=view, label="Remove 2", interaction=press)
         remaining = OverwatchTargetPage(targets=(VIDEO_TARGET,), page=1, page_count=1)
         overwatch_service_mock.list_targets.return_value = remaining
-        confirm_press = new_press(mocker=mocker)
+        confirm_press = new_interaction()
 
         await click(view=view, label="Remove", interaction=confirm_press)
 
@@ -364,7 +372,7 @@ class TestRemove:
 
     async def test_removing_the_last_target_shows_the_empty_text(
         self,
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
@@ -374,7 +382,7 @@ class TestRemove:
         )
         await click(view=view, label="Remove 1", interaction=press)
         overwatch_service_mock.list_targets.return_value = EMPTY_PAGE
-        confirm_press = new_press(mocker=mocker)
+        confirm_press = new_interaction()
 
         await click(view=view, label="Remove", interaction=confirm_press)
 
@@ -382,6 +390,53 @@ class TestRemove:
             content=EMPTY_TEXT, view=None
         )
         assert view.is_finished()
+
+    async def test_remove_on_page_two_shows_the_page_the_service_returns(
+        self,
+        new_interaction: NewInteraction,
+        overwatch_service_mock: AsyncMock,
+        press: MagicMock,
+    ) -> None:
+        view = OverwatchListView(
+            overwatch_service=overwatch_service_mock, page=PAGE_TWO
+        )
+        await click(view=view, label="Remove 6", interaction=press)
+        overwatch_service_mock.list_targets.return_value = OverwatchTargetPage(
+            targets=(VIDEO_TARGET,), page=1, page_count=1
+        )
+        confirm_press = new_interaction()
+
+        await click(view=view, label="Remove", interaction=confirm_press)
+
+        overwatch_service_mock.remove_target.assert_awaited_once_with(target_id=21)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page=2)
+        assert edited_content(interaction=confirm_press).startswith(
+            "Overwatch targets, page 1/1\n1. "
+        )
+        assert [button.label for button in buttons(view=view)] == [
+            "CSV 1",
+            "Scan 1",
+            "Remove 1",
+            "◀ Prev",
+            "Next ▶",
+        ]
+
+    async def test_removed_target_raises_and_redraws_nothing(
+        self,
+        new_interaction: NewInteraction,
+        view: OverwatchListView,
+        overwatch_service_mock: AsyncMock,
+        press: MagicMock,
+    ) -> None:
+        await click(view=view, label="Remove 1", interaction=press)
+        overwatch_service_mock.remove_target.side_effect = TargetNotFoundError("gone")
+        confirm_press = new_interaction()
+
+        with pytest.raises(TargetNotFoundError):
+            await click(view=view, label="Remove", interaction=confirm_press)
+
+        confirm_press.response.edit_message.assert_not_awaited()
+        overwatch_service_mock.list_targets.assert_not_awaited()
 
 
 class TestCsv:
@@ -424,14 +479,14 @@ class TestCsv:
         press: MagicMock,
     ) -> None:
         overwatch_service_mock.build_csv.return_value = TargetCsv(
-            csv_file=CSV, product_count=0, rows_left_out=3
+            csv_file=CSV, product_count=34, rows_left_out=3
         )
 
         await click(view=view, label="CSV 2", interaction=press)
 
         args, _ = channel_of(interaction=press).send.await_args
         assert args[0] == (
-            f"Overwatch CSV, target 2: <{SEARCH_URL}>, search rtx 3060 | products 0"
+            f"Overwatch CSV, target 2: <{SEARCH_URL}>, search rtx 3060 | products 34"
             "\n3 row(s) could not be built. See the log."
         )
 
@@ -467,36 +522,7 @@ class TestCsv:
         press.response.edit_message.assert_not_awaited()
         overwatch_service_mock.build_csv.assert_not_awaited()
 
-    async def test_unexpected_error_has_no_internals(
-        self,
-        view: OverwatchListView,
-        overwatch_service_mock: AsyncMock,
-        press: MagicMock,
-    ) -> None:
-        overwatch_service_mock.build_csv.side_effect = RuntimeError("secret")
-
-        await click(view=view, label="CSV 1", interaction=press)
-
-        assert ephemeral_reply(interaction=press) == UNEXPECTED_TEXT
-        channel_of(interaction=press).send.assert_not_awaited()
-
-
-class TestRemovedTarget:
-    """Review Focus 1: a button on a stale list for a target removed since."""
-
-    async def test_scan(
-        self,
-        view: OverwatchListView,
-        overwatch_service_mock: AsyncMock,
-        press: MagicMock,
-    ) -> None:
-        overwatch_service_mock.request_scan.side_effect = TargetNotFoundError("gone")
-
-        await click(view=view, label="Scan 1", interaction=press)
-
-        assert ephemeral_reply(interaction=press) == REMOVED_TEXT
-
-    async def test_csv(
+    async def test_failed_build_raises_after_the_redraw_and_posts_nothing(
         self,
         view: OverwatchListView,
         overwatch_service_mock: AsyncMock,
@@ -504,23 +530,54 @@ class TestRemovedTarget:
     ) -> None:
         overwatch_service_mock.build_csv.side_effect = TargetNotFoundError("gone")
 
-        await click(view=view, label="CSV 1", interaction=press)
+        with pytest.raises(TargetNotFoundError):
+            await click(view=view, label="CSV 1", interaction=press)
 
-        assert ephemeral_reply(interaction=press) == REMOVED_TEXT
+        press.response.edit_message.assert_awaited_once()
         channel_of(interaction=press).send.assert_not_awaited()
 
-    async def test_remove(
+    async def test_failed_redraw_builds_no_csv(
         self,
-        mocker: MockerFixture,
         view: OverwatchListView,
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
-        await click(view=view, label="Remove 1", interaction=press)
-        overwatch_service_mock.remove_target.side_effect = TargetNotFoundError("gone")
-        confirm_press = new_press(mocker=mocker)
+        overwatch_service_mock.list_targets.side_effect = RuntimeError("secret")
 
-        await click(view=view, label="Remove", interaction=confirm_press)
+        with pytest.raises(RuntimeError):
+            await click(view=view, label="CSV 1", interaction=press)
 
-        assert ephemeral_reply(interaction=confirm_press) == REMOVED_TEXT
-        confirm_press.response.edit_message.assert_not_awaited()
+        overwatch_service_mock.build_csv.assert_not_awaited()
+        channel_of(interaction=press).send.assert_not_awaited()
+
+
+class TestOnError:
+    @pytest.mark.parametrize("already_answered", [False, True])
+    async def test_removed_target(
+        self, view: OverwatchListView, press: MagicMock, already_answered: bool
+    ) -> None:
+        press.response.is_done.return_value = already_answered
+
+        await view.on_error(press, TargetNotFoundError("gone"), view.children[0])
+
+        assert ephemeral_reply(interaction=press) == REMOVED_TEXT
+        assert press.followup.send.await_count == int(already_answered)
+
+    @pytest.mark.parametrize("already_answered", [False, True])
+    async def test_unexpected_error_has_no_internals(
+        self,
+        view: OverwatchListView,
+        press: MagicMock,
+        already_answered: bool,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        press.response.is_done.return_value = already_answered
+
+        with caplog.at_level(logging.ERROR):
+            await view.on_error(press, RuntimeError("secret"), view.children[0])
+
+        assert ephemeral_reply(interaction=press) == UNEXPECTED_TEXT
+        assert press.followup.send.await_count == int(already_answered)
+        assert "RuntimeError: secret" in [
+            record.getMessage() for record in caplog.records
+        ]

@@ -42,6 +42,10 @@ class ConfirmFilters(Protocol):
     ) -> Awaitable[None]: ...
 
 
+class ConfirmReply(Protocol):
+    def __call__(self, *, filters: tuple[FilterValue, ...]) -> Awaitable[str]: ...
+
+
 class OnClick(Protocol):
     def __call__(
         self, *, interaction: discord.Interaction[discord.Client]
@@ -223,6 +227,42 @@ class FilterPrompt(discord.ui.View):
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
         await interaction.response.edit_message(content=self.render(), view=self)
+
+
+async def confirm_or_prompt_for_filters(
+    *,
+    interaction: discord.Interaction[discord.Client],
+    form: FilterForm,
+    confirm_label: str,
+    confirm_reply: ConfirmReply,
+    pages: int | None = None,
+    already_confirmed_reply: str = "Already started.",
+) -> None:
+    """Edit the deferred reply into `confirm_reply`'s text when the form has no fields, else into the filter message."""
+    if not form.fields:
+        await interaction.edit_original_response(
+            content=await confirm_reply(filters=())
+        )
+        return
+
+    async def confirm_with_filters(
+        *,
+        interaction: discord.Interaction[discord.Client],
+        filters: tuple[FilterValue, ...],
+    ) -> None:
+        reply = await confirm_reply(filters=filters)
+        await interaction.response.edit_message(
+            content=reply, view=None, suppress_embeds=True
+        )
+
+    prompt = FilterPrompt(
+        form=form,
+        pages=pages,
+        confirm_label=confirm_label,
+        on_confirm=confirm_with_filters,
+        already_confirmed_reply=already_confirmed_reply,
+    )
+    await interaction.edit_original_response(content=prompt.render(), view=prompt)
 
 
 def typed_filter_value(*, field: FilterField, text: str) -> FilterValue | str:

@@ -38,5 +38,4 @@ class SnapshotRepository(BaseRepository[Snapshot]):
             .ext(distinct_on(StoredProduct.id))
             .order_by(StoredProduct.id, Snapshot.id.desc())
         )
-        rows = (await session.execute(statement)).all()
-        return [(product, snapshot) for product, snapshot in rows]
+        return list((await session.execute(statement)).all())

@@ -115,10 +115,6 @@ class OverwatchTargetAdded(BaseModel):
     search: str
     # One "Label: display" line per filter.
     filter_lines: tuple[str, ...]
-    # Page cap of the queued scan.
-    pages: int
-    # Scans to run before this one, the running one included.
-    scans_ahead: int
 
 
 class OverwatchTargetSummary(BaseModel):

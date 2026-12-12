@@ -29,9 +29,8 @@ from src.app.filter_input import (
     filter_line,
     match_choice,
 )
-from src.app.listing import SKIP_DUPLICATE, error_line
-from src.app.overwatch_service import TARGETS_PER_PAGE, OverwatchService
-from src.app.scan_common import MAX_PAGES, filter_lines
+from src.app.listing import MAX_PAGES, SKIP_DUPLICATE
+from src.app.overwatch_service import OverwatchService
 from src.app.scan_queue import SCAN_QUEUE_TASK_NAME, ScanQueue
 from src.app.scrape_service import ScrapeService
 from src.app.scraper_registry import ScraperRegistry
@@ -44,7 +43,6 @@ __all__ = [
     "MAX_PAGES",
     "SCAN_QUEUE_TASK_NAME",
     "SKIP_DUPLICATE",
-    "TARGETS_PER_PAGE",
     "ChoiceMatch",
     "CsvFile",
     "DuplicateTargetError",
@@ -73,9 +71,7 @@ __all__ = [
     "build_choice_value",
     "build_range_value",
     "build_text_value",
-    "error_line",
     "filter_line",
-    "filter_lines",
     "match_choice",
     "scan_target_from_row",
 ]
