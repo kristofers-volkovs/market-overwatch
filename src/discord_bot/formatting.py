@@ -1,5 +1,12 @@
 """Text helpers shared by the messages the bot sends."""
 
+from src.app import FilterFormError, InvalidScrapeTargetError
+from src.configs import handle_error
+
+FILTERS_NOT_READ_MESSAGE = "Could not read the filters for that category. See the log."
+FILTERS_NOT_APPLIED_MESSAGE = "Could not apply those filters. See the log."
+UNEXPECTED_ERROR_MESSAGE = "Something went wrong. See the log."
+
 # Keeps a message naming the target URL under Discord's 2000-character limit.
 MAX_TARGET_URL_LENGTH = 300
 # Caps the search words, and separately the joined filter lines, for the same limit.
@@ -32,3 +39,22 @@ def search_and_filter_parts(*, search: str, filter_lines: tuple[str, ...]) -> li
             + shorten(text=joined_filters, limit=MAX_SEARCH_OR_FILTERS_LENGTH)
         )
     return parts
+
+
+def scrape_error_reply(
+    *, error: Exception, url: str | None, filter_error_reply: str
+) -> str:
+    """The owner's reply for an error from the scrape service; filter and unknown errors are logged.
+
+    `filter_error_reply` is the reply for a `FilterFormError`, which depends on
+    the step that failed: reading the form or applying the picked filters.
+    """
+    if isinstance(error, InvalidScrapeTargetError):
+        # With no URL given the reason is about the options, not a URL.
+        subject = "that URL" if url is not None else "that"
+        return f"Cannot scrape {subject}: {error.msg}"
+    if isinstance(error, FilterFormError):
+        handle_error(error)
+        return filter_error_reply
+    handle_error(error)
+    return UNEXPECTED_ERROR_MESSAGE

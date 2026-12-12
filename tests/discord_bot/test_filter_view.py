@@ -131,6 +131,26 @@ def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:
 
 
 class TestLayout:
+    def test_heading_names_the_pages_when_given(
+        self, form: FilterForm, on_confirm: AsyncMock
+    ) -> None:
+        prompt = FilterPrompt(
+            form=form, pages=3, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+        )
+
+        assert prompt.render() == (
+            f"Filters for <{TARGET_URL}>, 3 page(s)\nNo filters yet."
+        )
+
+    def test_heading_without_pages_names_only_the_target(
+        self, form: FilterForm, on_confirm: AsyncMock
+    ) -> None:
+        prompt = FilterPrompt(
+            form=form, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+        )
+
+        assert prompt.render() == f"Filters for <{TARGET_URL}>\nNo filters yet."
+
     async def test_render_lists_chosen_filters(
         self,
         prompt: FilterPrompt,
@@ -587,6 +607,30 @@ class TestButtons:
         )
         interaction.response.edit_message.assert_not_awaited()
         interaction.response.send_message.assert_not_awaited()
+
+    async def test_second_confirm_answers_the_given_reply(
+        self,
+        form: FilterForm,
+        on_confirm: AsyncMock,
+        interaction: MagicMock,
+        mocker: MockerFixture,
+    ) -> None:
+        prompt = FilterPrompt(
+            form=form,
+            confirm_label="Add",
+            on_confirm=on_confirm,
+            already_confirmed_reply="Already added.",
+        )
+        second_interaction: MagicMock = mocker.MagicMock(spec=discord.Interaction)
+        second_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
+
+        await prompt.confirm(interaction=interaction)
+        await prompt.confirm(interaction=second_interaction)
+
+        on_confirm.assert_awaited_once_with(interaction=interaction, filters=())
+        second_interaction.response.send_message.assert_awaited_once_with(
+            "Already added.", ephemeral=True
+        )
 
     async def test_cancel_removes_the_components(
         self, prompt: FilterPrompt, interaction: MagicMock, on_confirm: AsyncMock

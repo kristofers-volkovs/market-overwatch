@@ -1,10 +1,12 @@
 """Shared Discord fixtures: a mocked Interaction in one channel."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
 from pytest_mock import MockerFixture
+
+from src.app import OverwatchService
 
 CHANNEL_ID = 3003
 # Everything /scrape needs to post its result, in a channel or a thread.
@@ -24,4 +26,11 @@ def interaction(mocker: MockerFixture) -> MagicMock:
     mock.channel_id = CHANNEL_ID
     mock.channel = mocker.MagicMock(spec=discord.TextChannel)
     mock.app_permissions = POSTING_PERMISSIONS
+    return mock
+
+
+@pytest.fixture
+def overwatch_service_mock(mocker: MockerFixture) -> AsyncMock:
+    """OverwatchService stand-in; each test sets the answers it needs."""
+    mock: AsyncMock = mocker.AsyncMock(spec=OverwatchService)
     return mock

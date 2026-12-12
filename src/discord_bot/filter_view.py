@@ -55,14 +55,16 @@ class FilterPrompt(discord.ui.View):
         self,
         *,
         form: FilterForm,
-        pages: int,
         confirm_label: str,
         on_confirm: ConfirmFilters,
+        pages: int | None = None,
+        already_confirmed_reply: str = "Already started.",
     ) -> None:
         super().__init__(timeout=FILTER_PROMPT_TIMEOUT_SECONDS)
         self.__target_url = form.target_url
         self.__pages = pages
         self.__on_confirm = on_confirm
+        self.__already_confirmed_reply = already_confirmed_reply
         # Insertion order; setting a field again keeps its place.
         self.__chosen: dict[str, FilterValue] = {}
         self.__confirmed = False
@@ -93,7 +95,9 @@ class FilterPrompt(discord.ui.View):
 
     def render(self) -> str:
         target_url = link_without_preview(url=self.__target_url)
-        heading = f"Filters for {target_url}, {self.__pages} page(s)"
+        heading = f"Filters for {target_url}"
+        if self.__pages is not None:
+            heading = f"{heading}, {self.__pages} page(s)"
         if not self.__chosen:
             return f"{heading}\nNo filters yet."
         lines = [
@@ -183,7 +187,9 @@ class FilterPrompt(discord.ui.View):
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
         if self.__confirmed:
-            await interaction.response.send_message("Already started.", ephemeral=True)
+            await interaction.response.send_message(
+                self.__already_confirmed_reply, ephemeral=True
+            )
             return
         self.__confirmed = True
         for child in self.children:
@@ -246,8 +252,9 @@ class CallbackButton(discord.ui.Button[discord.ui.View]):
         label: str,
         on_click: OnClick,
         style: discord.ButtonStyle = discord.ButtonStyle.secondary,
+        row: int | None = None,
     ) -> None:
-        super().__init__(label=label, style=style)
+        super().__init__(label=label, style=style, row=row)
         self.__on_click = on_click
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:

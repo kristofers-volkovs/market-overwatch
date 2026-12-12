@@ -73,7 +73,7 @@ async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
 
 async def test_scrape_to_csv(app: ScenarioApp) -> None:
     """
-    1. Boot: /ping and /scrape are registered with their options.
+    1. Boot: /ping, /scrape and /overwatch are registered with their options.
     2. A detail URL, a search URL and a foreign URL are refused at once, without
        touching ss.lv.
     3. A pasted URL in another shape (period, buy, page 2) opens the filter
@@ -102,12 +102,12 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
     app.sslv.fail(url=FAILING_DETAIL_URL, status_code=404)
 
     with step(
-        "1. boot: /ping and /scrape registered, /scrape takes url, search, pages"
+        "1. boot: /ping, /scrape and /overwatch registered, /scrape takes url, search, pages"
     ):
         commands = {
             command["name"]: command for command in app.discord.registered_commands
         }
-        assert list(commands) == ["ping", "scrape"]
+        assert list(commands) == ["ping", "scrape", "overwatch"]
         assert [
             (
                 option["name"],

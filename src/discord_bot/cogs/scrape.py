@@ -4,21 +4,21 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from src.app import (
-    MAX_PAGES,
-    FilterFormError,
-    InvalidScrapeTargetError,
-    ScrapeService,
-    ScrapeStarted,
-)
-from src.configs import handle_error
+from src.app import MAX_PAGES, ScrapeService, ScrapeStarted
 from src.discord_bot.filter_view import FilterPrompt
-from src.discord_bot.formatting import link_without_preview, search_and_filter_parts
+from src.discord_bot.formatting import (
+    FILTERS_NOT_APPLIED_MESSAGE,
+    FILTERS_NOT_READ_MESSAGE,
+    link_without_preview,
+    scrape_error_reply,
+    search_and_filter_parts,
+)
+from src.discord_bot.permissions import (
+    missing_permissions_reply,
+    missing_posting_permissions,
+)
 from src.products import FilterValue
 
-FILTERS_NOT_READ_MESSAGE = "Could not read the filters for that category. See the log."
-FILTERS_NOT_APPLIED_MESSAGE = "Could not apply those filters. See the log."
-UNEXPECTED_ERROR_MESSAGE = "Something went wrong. See the log."
 START_LABEL = "Start"
 
 
@@ -43,41 +43,6 @@ def format_scrape_started(*, started: ScrapeStarted) -> str:
     )
 
 
-def scrape_error_reply(
-    *, error: Exception, url: str | None, filter_error_reply: str
-) -> str:
-    """The owner's reply for an error from the scrape service; filter and unknown errors are logged.
-
-    `filter_error_reply` is the reply for a `FilterFormError`, which depends on
-    the step that failed: reading the form or applying the picked filters.
-    """
-    if isinstance(error, InvalidScrapeTargetError):
-        # With no URL given the reason is about the options, not a URL.
-        subject = "that URL" if url is not None else "that"
-        return f"Cannot scrape {subject}: {error.msg}"
-    if isinstance(error, FilterFormError):
-        handle_error(error)
-        return filter_error_reply
-    handle_error(error)
-    return UNEXPECTED_ERROR_MESSAGE
-
-
-def missing_posting_permissions(
-    *, interaction: discord.Interaction[discord.Client]
-) -> list[str]:
-    """Names of the permissions the notifier lacks to post the result in this channel."""
-    permissions = interaction.app_permissions
-    in_thread = isinstance(interaction.channel, discord.Thread)
-    missing: list[str] = []
-    if not in_thread and not permissions.send_messages:
-        missing.append("Send Messages")
-    if in_thread and not permissions.send_messages_in_threads:
-        missing.append("Send Messages in Threads")
-    if not permissions.attach_files:
-        missing.append("Attach Files")
-    return missing
-
-
 class ScrapeCog(commands.Cog):
     def __init__(self, *, scrape_service: ScrapeService) -> None:
         self.__scrape_service = scrape_service
@@ -97,8 +62,7 @@ class ScrapeCog(commands.Cog):
         missing_permissions = missing_posting_permissions(interaction=interaction)
         if missing_permissions:
             await interaction.response.send_message(
-                "I cannot post the CSV here: missing permission"
-                f" {', '.join(missing_permissions)}.",
+                missing_permissions_reply(missing_permissions=missing_permissions),
                 ephemeral=True,
             )
             return
