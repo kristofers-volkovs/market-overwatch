@@ -11,6 +11,12 @@ from scenarios.harness.fake_sslv import (
     SESSION_COOKIE_NAME,
     request_cookies,
 )
+from scenarios.harness.filter_prompt import (
+    ADD_FILTER,
+    FILTER_LINES,
+    PRICE,
+    add_price_and_condition,
+)
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
@@ -40,12 +46,7 @@ CATEGORY_SEARCH_URL = (
     "https://www.ss.lv/lv/electronics/computers/completing-pc/video"
     "/search-result/sell/?q=3060"
 )
-ADD_FILTER = "Add filter"
-PRICE = "Cena"
-CONDITION = "Stāv."
-USED = "lietota"
 FIELD_LABELS = ["Cena", "Marka", "Modelis", "Apjoms, Mb", "Slots", "Stāv."]
-FILTER_LINES = "Cena: max 300, Stāv.: lietota"
 FILTERED_PROMPT = (
     f"Filters for <{LIST_URL}>, 1 page(s)\n  Cena: max 300\n  Stāv.: lietota"
 )
@@ -72,32 +73,6 @@ def select_options(*, message: BotMessage, placeholder: str) -> list[str]:
         if select.get("placeholder") == placeholder
     ]
     return [option["label"] for option in select["options"]]
-
-
-async def set_price_maximum(
-    *, app: ScenarioApp, prompt: BotMessage, maximum: str
-) -> BotMessage:
-    """Pick Cena and submit only a maximum; the prompt as the reply redrew it."""
-    modal = await app.discord.choose(
-        message=prompt, placeholder=ADD_FILTER, value=PRICE
-    )
-    reply = await app.discord.submit_modal(
-        message=prompt, modal=modal, values=["", maximum]
-    )
-    return app.discord.message_from(reply=reply, previous=prompt)
-
-
-async def add_price_and_condition(
-    *, app: ScenarioApp, prompt: BotMessage
-) -> BotMessage:
-    """Cena max 300 and Stāv. lietota; the prompt as last redrawn."""
-    prompt = await set_price_maximum(app=app, prompt=prompt, maximum="300")
-    picker_reply = await app.discord.choose(
-        message=prompt, placeholder=ADD_FILTER, value=CONDITION
-    )
-    picker = app.discord.message_from(reply=picker_reply, previous=prompt)
-    chosen = await app.discord.choose(message=picker, placeholder=CONDITION, value=USED)
-    return app.discord.message_from(reply=chosen, previous=picker)
 
 
 async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:

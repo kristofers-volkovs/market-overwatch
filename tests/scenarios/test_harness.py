@@ -1,6 +1,7 @@
 import asyncio
 import io
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from typing import Any
 
 import aiohttp
@@ -37,9 +38,16 @@ from scenarios.harness.ids import (
     GUILD_ID,
     SCENARIO_DATABASE_NAME,
 )
+from scenarios.harness.sslv_pages import (
+    LIST_URL,
+    fixture_list_rows,
+    read_fixture,
+    with_row_price,
+)
 from src.app import StatusReport, StatusService
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
+from src.scrapers.sslv.list_parser import parse_listing_rows
 
 REAL_DISCORD_BASE = "https://discord.com/api/v10"
 # Fixed, not the patched driver constant: the late reply needs real I/O.
@@ -526,6 +534,69 @@ class TestComponents:
             )
 
 
+class EchoCog(commands.Cog):
+    echo = app_commands.Group(name="echo", description="Throwaway: subcommands.")
+
+    @echo.command(name="say", description="Throwaway: repeat the text.")
+    async def say(
+        self, interaction: discord.Interaction[discord.Client], text: str
+    ) -> None:
+        await interaction.response.send_message(
+            f"said {text}", view=SecondView(), ephemeral=True
+        )
+
+    @echo.command(name="quiet", description="Throwaway: say nothing much.")
+    async def quiet(self, interaction: discord.Interaction[discord.Client]) -> None:
+        await interaction.response.send_message("shh", ephemeral=True)
+
+
+@pytest.fixture
+async def subcommands_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
+    """The scenario app with the throwaway /echo group synced."""
+    await app.bot.add_cog(EchoCog())
+    guild = discord.Object(id=GUILD_ID)
+    app.bot.tree.copy_global_to(guild=guild)
+    await app.bot.tree.sync(guild=guild)
+    yield app
+
+
+class TestSubcommands:
+    async def test_name_with_a_space_invokes_the_subcommand(
+        self, subcommands_app: ScenarioApp
+    ) -> None:
+        said = await subcommands_app.discord.invoke("echo say", text="hi")
+        quiet = await subcommands_app.discord.invoke("echo quiet")
+        assert (said.type, said.content, said.ephemeral) == (
+            MESSAGE_REPLY,
+            "said hi",
+            True,
+        )
+        assert quiet.content == "shh"
+
+    async def test_unknown_subcommand_lists_the_subcommands(
+        self, subcommands_app: ScenarioApp
+    ) -> None:
+        with pytest.raises(ScenarioHarnessError, match=r"'shout'.*/echo.*say, quiet"):
+            await subcommands_app.discord.invoke("echo shout")
+
+    async def test_view_sent_in_a_new_message_is_clickable(
+        self, subcommands_app: ScenarioApp
+    ) -> None:
+        said = await subcommands_app.discord.invoke("echo say", text="hi")
+        message = subcommands_app.discord.message_sent(reply=said)
+        assert message.content == "said hi"
+        assert component_labels(components=message.components) == ["Again"]
+        reply = await subcommands_app.discord.click(message=message, label="Again")
+        assert reply.content == "second view clicked"
+
+    async def test_message_sent_refuses_a_reply_of_another_type(
+        self, components_app: ScenarioApp
+    ) -> None:
+        deferred = await components_app.discord.invoke("components")
+        with pytest.raises(ScenarioHarnessError, match=r"type 5 .*\(type 4\)"):
+            components_app.discord.message_sent(reply=deferred)
+
+
 async def get_post_get_filter_page(
     *, client: httpx.AsyncClient
 ) -> tuple[httpx.Response, httpx.Response, httpx.Response]:
@@ -578,3 +649,30 @@ class TestFakeSslvFilter:
             302,
             SSLV_LIST_PATH,
         )
+
+
+class TestWithRowPrice:
+    def test_list_parser_reads_the_new_price_for_that_row_only(self) -> None:
+        html = read_fixture("video_list_filtered.html")
+        ads, _ = fixture_list_rows(html=html)
+        changed_id = ads[1].source_id
+        original = parse_listing_rows(html=html, page_url=LIST_URL).rows
+        changed = parse_listing_rows(
+            html=with_row_price(html=html, source_id=changed_id, price_text="999  €"),
+            page_url=LIST_URL,
+        ).rows
+        assert [row.source_id for row in changed] == [row.source_id for row in original]
+        for before, after in zip(original, changed, strict=True):
+            if before.source_id == changed_id:
+                assert (after.price, after.currency) == (Decimal(999), "EUR")
+                assert before.price != Decimal(999)
+            else:
+                assert after == before
+
+    def test_unknown_row_is_refused(self) -> None:
+        with pytest.raises(ScenarioHarnessError, match=r"no ad row tr_1 "):
+            with_row_price(
+                html=read_fixture("video_list_filtered.html"),
+                source_id="1",
+                price_text="999  €",
+            )

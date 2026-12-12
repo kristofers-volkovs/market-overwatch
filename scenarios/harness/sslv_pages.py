@@ -6,6 +6,8 @@ from pathlib import Path
 
 from selectolax.lexbor import LexborHTMLParser
 
+from scenarios.harness.errors import ScenarioHarnessError
+
 FIXTURES_DIRECTORY = (
     Path(__file__).resolve().parents[2] / "tests/scrapers/sslv/fixtures"
 )
@@ -14,6 +16,13 @@ LIST_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/
 DETAIL_URL_PREFIX = "https://www.ss.lv/msg/lv/"
 VIDEO_CATEGORY_PATH = "electronics/computers/completing-pc/video"
 AD_ROW_ID = re.compile(r"tr_(\d+)")
+DATA_CELL_START = '<td class="msga2-o'
+# The synthetic description in video_detail.html, its `<br>` breaks as newlines.
+DETAIL_DESCRIPTION = (
+    "Pārdodu video karti, strādā bez problēmām.\n"
+    "Spēlēm vairs nelietoju, kastītes nav.\n"
+    "Apskate pēc vienošanās."
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -47,6 +56,21 @@ def fixture_list_rows(*, html: str) -> tuple[list[FixtureAd], int]:
             )
         )
     return ads, other_rows
+
+
+def with_row_price(*, html: str, source_id: str, price_text: str) -> str:
+    """The saved list page with ad row `tr_<source_id>`'s price cell (its last data
+    cell, `Cena` on a video card list) holding `price_text` instead."""
+    row_start = html.find(f'<tr id="tr_{source_id}"')
+    if row_start == -1:
+        raise ScenarioHarnessError(f"no ad row tr_{source_id} in the page")
+    row_end = html.index("</tr>", row_start)
+    price_cell = html.rfind(DATA_CELL_START, row_start, row_end)
+    if price_cell == -1:
+        raise ScenarioHarnessError(f"ad row tr_{source_id} has no data cells")
+    content_start = html.index(">", price_cell) + 1
+    content_end = html.index("</td>", content_start)
+    return html[:content_start] + price_text + html[content_end:]
 
 
 LIST_HTML = read_fixture("video_list.html")

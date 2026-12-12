@@ -16,6 +16,7 @@ from scenarios.harness.scrape_command import (
     invoke_scrape,
 )
 from scenarios.harness.sslv_pages import (
+    DETAIL_DESCRIPTION,
     DETAIL_HTML,
     DETAIL_URL_PREFIX,
     LIST_HTML,
@@ -33,12 +34,6 @@ SEARCH_CSV_FILENAME = re.compile(r"sslv-search-\d{8}-\d{6}\.csv")
 FOREIGN_URL = "https://example.com/lv/x/"
 STORAGE_TABLES = ("overwatch_targets", "products", "snapshots", "reads", "scans")
 UNSERVED_LIST_URL = "https://www.ss.lv/lv/transport/cars/sell/"
-# The synthetic description in video_detail.html, its `<br>` breaks as newlines.
-FIXTURE_DESCRIPTION = (
-    "Pārdodu video karti, strādā bez problēmām.\n"
-    "Spēlēm vairs nelietoju, kastītes nav.\n"
-    "Apskate pēc vienošanās."
-)
 FIXTURE_ADS, BANNER_ROW_COUNT = fixture_list_rows(html=LIST_HTML)
 ROW_COUNT = len(FIXTURE_ADS)
 FAILING_DETAIL_URL = FIXTURE_ADS[1].url
@@ -169,7 +164,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert row["category_path"] == VIDEO_CATEGORY_PATH
             assert Decimal(row["price"]) > 0, row["price"]
             assert row["currency"] == "EUR"
-            assert row["description"] == FIXTURE_DESCRIPTION
+            assert row["description"] == DETAIL_DESCRIPTION
             assert row["brand"] == "Gigabyte"
             assert row["memory_mb"] == "3072"
         assert [row["source_id"] for row in rows] == [
@@ -199,8 +194,8 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT
 
     with step("7. the description as written, nothing stored"):
-        assert FIXTURE_DESCRIPTION.replace("\n", "<br>") in DETAIL_HTML
-        assert FIXTURE_DESCRIPTION.encode("utf-8") in csv_bytes
+        assert DETAIL_DESCRIPTION.replace("\n", "<br>") in DETAIL_HTML
+        assert DETAIL_DESCRIPTION.encode("utf-8") in csv_bytes
         async with app.session_factory() as session:
             tables = await session.scalars(
                 text(
