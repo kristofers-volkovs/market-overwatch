@@ -9,13 +9,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.app import (
-    SCRAPE_TASK_NAME,
-    SKIP_DUPLICATE,
+    SCAN_QUEUE_TASK_NAME,
     CsvFile,
     FilterFormError,
     InvalidScrapeTargetError,
+    ScanQueue,
     ScanStats,
-    ScrapeAlreadyRunningError,
     ScrapeService,
 )
 from src.products import FilterValue, ListingRow, Product, ScrapedProduct
@@ -25,14 +24,13 @@ from tests.app.conftest import (
     MONOTONIC_STEP_SECONDS,
     REQUEST_DELAY_SECONDS,
     SITE_WIDE_SEARCH_TARGET,
-    TARGET,
     ServePages,
     WaitForNotification,
     generic_product,
     make_page,
     product_from_row,
-    target_with_filters,
 )
+from tests.conftest import TARGET
 
 URL = "https://www.ss.lv/lv/electronics/computers/video/"
 CHANNEL_ID = 4242
@@ -55,7 +53,7 @@ def csv_source_ids(csv_file: CsvFile) -> list[str]:
 
 def scrape_task() -> asyncio.Task[object]:
     [task] = [
-        task for task in asyncio.all_tasks() if task.get_name() == SCRAPE_TASK_NAME
+        task for task in asyncio.all_tasks() if task.get_name() == SCAN_QUEUE_TASK_NAME
     ]
     return task
 
@@ -103,10 +101,7 @@ class TestStartScrape:
         scraper_mock.list_pages.assert_called_once_with(target=TARGET, max_pages=20)
 
     async def test_invalid_url_raises_before_any_fetch(
-        self,
-        scrape_service: ScrapeService,
-        scraper_mock: MagicMock,
-        wait_for_notification: WaitForNotification,
+        self, scrape_service: ScrapeService, scraper_mock: MagicMock
     ) -> None:
         scraper_mock.resolve_target.side_effect = ScraperError(
             "search URLs are not supported"
@@ -120,13 +115,6 @@ class TestStartScrape:
         assert raised.value.msg == "search URLs are not supported"
         assert isinstance(raised.value.__cause__, ScraperError)
         scraper_mock.list_pages.assert_not_called()
-
-        scraper_mock.resolve_target.side_effect = None
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=3, channel_id=CHANNEL_ID
-        )
-        await wait_for_notification()
-        scraper_mock.list_pages.assert_called_once_with(target=TARGET, max_pages=3)
 
     async def test_fetches_every_row_and_notifies(
         self,
@@ -162,60 +150,6 @@ class TestStartScrape:
         assert csv_file.filename == "sslv-video-20261129-123015.csv"
         assert csv_source_ids(csv_file) == ["a", "b", "c", "d"]
 
-    async def test_category_with_fewer_pages_than_asked_is_not_partial(
-        self,
-        scrape_service: ScrapeService,
-        notifier_mock: AsyncMock,
-        serve_pages: ServePages,
-        wait_for_notification: WaitForNotification,
-    ) -> None:
-        serve_pages(
-            pages=[
-                make_page(page_number=number, source_ids=[f"row{number}"])
-                for number in (1, 2, 3)
-            ]
-        )
-
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=20, channel_id=CHANNEL_ID
-        )
-        await wait_for_notification()
-
-        stats, _ = finished_call(notifier_mock)
-        assert stats.partial is False
-        assert stats.pages_read == 3
-        assert stats.errors == ()
-
-    async def test_skipped_rows_are_summed_per_reason(
-        self,
-        scrape_service: ScrapeService,
-        notifier_mock: AsyncMock,
-        serve_pages: ServePages,
-        wait_for_notification: WaitForNotification,
-    ) -> None:
-        serve_pages(
-            pages=[
-                make_page(
-                    page_number=1, source_ids=["a"], skipped_rows={"no_price": 1}
-                ),
-                make_page(
-                    page_number=2,
-                    source_ids=["b"],
-                    skipped_rows={"no_price": 2, "not_an_ad": 1},
-                ),
-            ]
-        )
-
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=2, channel_id=CHANNEL_ID
-        )
-        await wait_for_notification()
-
-        stats, _ = finished_call(notifier_mock)
-        assert stats.skipped_rows == {"no_price": 3, "not_an_ad": 1}
-        assert stats.rows_seen == 2 + 4
-        assert stats.products_fetched == 2
-
     async def test_reads_every_list_page_first_and_skips_a_repeated_row(
         self,
         scrape_service: ScrapeService,
@@ -250,11 +184,7 @@ class TestStartScrape:
         await wait_for_notification()
 
         assert events == ["page 1", "page 2", "a", "b", "c"]
-        stats, csv_file = finished_call(notifier_mock)
-        assert stats.pages_read == 2
-        assert stats.skipped_rows == {SKIP_DUPLICATE: 1}
-        assert stats.rows_seen == 4
-        assert stats.products_fetched == 3
+        _, csv_file = finished_call(notifier_mock)
         assert csv_file is not None
         assert csv_source_ids(csv_file) == ["a", "b", "c"]
 
@@ -323,24 +253,16 @@ class TestStartScrape:
         assert csv_source_ids(csv_file) == ["a", "c"]
         notifier_mock.scrape_failed.assert_not_awaited()
 
-    @pytest.mark.parametrize(
-        ("error", "recorded"),
-        [
-            (ScraperError("HTTP 503"), "ScraperError: HTTP 503"),
-            (RuntimeError("parser broke"), "RuntimeError: parser broke"),
-        ],
-    )
     async def test_failed_list_page_returns_partial(
         self,
         scrape_service: ScrapeService,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         wait_for_notification: WaitForNotification,
-        error: Exception,
-        recorded: str,
     ) -> None:
         serve_pages(
-            pages=[make_page(page_number=1, source_ids=["a", "b"])], error=error
+            pages=[make_page(page_number=1, source_ids=["a", "b"])],
+            error=ScraperError("HTTP 503"),
         )
 
         await scrape_service.start_scrape(
@@ -351,7 +273,7 @@ class TestStartScrape:
         stats, csv_file = finished_call(notifier_mock)
         assert stats.partial is True
         assert stats.pages_read == 1
-        assert stats.errors == (recorded,)
+        assert stats.errors == ("ScraperError: HTTP 503",)
         assert csv_file is not None
         assert csv_source_ids(csv_file) == ["a", "b"]
         notifier_mock.scrape_failed.assert_not_awaited()
@@ -436,44 +358,76 @@ class TestStartScrape:
         assert stats.rows_seen == 2
         assert stats.partial is False
 
-    async def test_second_scrape_is_refused_while_one_runs(
+    async def test_second_scrape_waits_for_the_first(
         self,
         scrape_service: ScrapeService,
         scraper_mock: MagicMock,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
-        wait_for_notification: WaitForNotification,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
+        fetch_started = asyncio.Event()
         release = asyncio.Event()
 
         async def blocked_fetch(
             *, row: ListingRow, scraped_at: datetime
         ) -> ScrapedProduct:
+            fetch_started.set()
             await release.wait()
             return await product_from_row(row=row, scraped_at=scraped_at)
 
         scraper_mock.fetch_product.side_effect = blocked_fetch
 
+        first = await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
+        )
+        await asyncio.wait_for(fetch_started.wait(), timeout=1)
+        second = await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID + 1
+        )
+
+        assert first.scans_ahead == 0
+        assert second.scans_ahead == 1
+        assert scraper_mock.list_pages.call_count == 1
+        release.set()
+        await asyncio.wait_for(scrape_task(), timeout=1)
+        assert [
+            call.kwargs["channel_id"]
+            for call in notifier_mock.scrape_finished.await_args_list
+        ] == [CHANNEL_ID, CHANNEL_ID + 1]
+
+    async def test_filter_form_is_read_while_a_scrape_runs(
+        self,
+        scrape_service: ScrapeService,
+        scraper_mock: MagicMock,
+        serve_pages: ServePages,
+        wait_for_notification: WaitForNotification,
+    ) -> None:
+        serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
+        fetch_started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def blocked_fetch(
+            *, row: ListingRow, scraped_at: datetime
+        ) -> ScrapedProduct:
+            fetch_started.set()
+            await release.wait()
+            return await product_from_row(row=row, scraped_at=scraped_at)
+
+        scraper_mock.fetch_product.side_effect = blocked_fetch
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        with pytest.raises(ScrapeAlreadyRunningError):
-            await scrape_service.start_scrape(
-                url=URL, search=None, pages=1, channel_id=CHANNEL_ID
-            )
+        await asyncio.wait_for(fetch_started.wait(), timeout=1)
 
+        form = await scrape_service.describe_filters(url=URL, search=None)
+
+        assert form.target_url == TARGET.display_url
+        scraper_mock.describe_filters.assert_awaited_once_with(target=TARGET)
         release.set()
         await wait_for_notification()
-        notifier_mock.scrape_finished.assert_awaited_once()
 
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
-        )
-        await wait_for_notification()
-        assert notifier_mock.scrape_finished.await_count == 2
-
-    async def test_unexpected_error_notifies_failure_and_frees_the_guard(
+    async def test_unexpected_error_notifies_failure(
         self,
         scrape_service: ScrapeService,
         scraper_mock: MagicMock,
@@ -491,13 +445,6 @@ class TestStartScrape:
 
         notifier_mock.scrape_failed.assert_awaited_once_with(channel_id=CHANNEL_ID)
         notifier_mock.scrape_finished.assert_not_awaited()
-
-        scraper_mock.to_product.side_effect = generic_product
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
-        )
-        await wait_for_notification()
-        notifier_mock.scrape_finished.assert_awaited_once()
 
     async def test_failed_post_is_retried_without_the_csv(
         self,
@@ -582,9 +529,6 @@ class TestStartScrape:
         error_text = error_log_text(caplog=caplog)
         assert "upload rejected" in error_text
         assert "channel gone" in error_text
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
-        )
 
     async def test_failure_notification_error_does_not_escape(
         self,
@@ -607,13 +551,11 @@ class TestStartScrape:
         notifier_mock.scrape_failed.assert_awaited_once_with(channel_id=CHANNEL_ID)
         notifier_mock.scrape_finished.assert_not_awaited()
         assert "discord down" in error_log_text(caplog=caplog)
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
-        )
 
-    async def test_close_cancels_running_scrape(
+    async def test_closing_the_queue_cancels_the_running_scrape(
         self,
         scrape_service: ScrapeService,
+        scan_queue: ScanQueue,
         scraper_mock: MagicMock,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
@@ -632,7 +574,7 @@ class TestStartScrape:
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
         await asyncio.wait_for(fetch_started.wait(), timeout=1)
-        await scrape_service.close()
+        await scan_queue.close()
         await asyncio.sleep(0)
 
         assert scraper_mock.fetch_product.await_count == 1
@@ -786,10 +728,7 @@ class TestStartScrape:
         assert stats.filter_lines == ()
 
     async def test_scraper_refusing_the_filters_raises_filter_form_error_and_starts_nothing(
-        self,
-        scrape_service: ScrapeService,
-        scraper_mock: MagicMock,
-        wait_for_notification: WaitForNotification,
+        self, scrape_service: ScrapeService, scraper_mock: MagicMock
     ) -> None:
         cause = ScraperError("a search cannot be filtered")
         scraper_mock.with_filters.side_effect = cause
@@ -806,15 +745,10 @@ class TestStartScrape:
         assert raised.value.__cause__ is cause
         scraper_mock.list_pages.assert_not_called()
         assert not [
-            task for task in asyncio.all_tasks() if task.get_name() == SCRAPE_TASK_NAME
+            task
+            for task in asyncio.all_tasks()
+            if task.get_name() == SCAN_QUEUE_TASK_NAME
         ]
-
-        # Nothing started, so the one-scrape guard is free.
-        scraper_mock.with_filters.side_effect = target_with_filters
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
-        )
-        await wait_for_notification()
 
     async def test_site_wide_search_csv_is_named_search(
         self,

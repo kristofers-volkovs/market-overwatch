@@ -22,7 +22,11 @@ from src.scrapers.sslv.list_parser import (
     parse_listing_rows,
     parse_total_pages,
 )
-from src.scrapers.sslv.product_mapping import find_mapper, map_generic
+from src.scrapers.sslv.product_mapping import (
+    find_mapper,
+    find_product_class,
+    map_generic,
+)
 from src.scrapers.sslv.protocols import SslvClientProtocol
 from src.scrapers.sslv.urls import (
     category_path_from_detail_url,
@@ -261,6 +265,9 @@ class SslvScraper:
         except Exception as exc:
             handle_error(exc)
         return map_generic(scraped)
+
+    def product_class(self, *, category_path: str) -> type[Product]:
+        return find_product_class(category_path=category_path)
 
     def __listing_page(
         self, *, html: str, page_url: str, page_number: int, total_pages: int

@@ -13,6 +13,7 @@ from src.discord_bot.filter_view import (
 )
 from src.products import FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
+from tests.discord_bot.conftest import NewInteraction
 from tests.scrapers.sslv.conftest import read_fixture
 
 if TYPE_CHECKING:
@@ -131,6 +132,26 @@ def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:
 
 
 class TestLayout:
+    def test_heading_names_the_pages_when_given(
+        self, form: FilterForm, on_confirm: AsyncMock
+    ) -> None:
+        prompt = FilterPrompt(
+            form=form, pages=3, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+        )
+
+        assert prompt.render() == (
+            f"Filters for <{TARGET_URL}>, 3 page(s)\nNo filters yet."
+        )
+
+    def test_heading_without_pages_names_only_the_target(
+        self, form: FilterForm, on_confirm: AsyncMock
+    ) -> None:
+        prompt = FilterPrompt(
+            form=form, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+        )
+
+        assert prompt.render() == f"Filters for <{TARGET_URL}>\nNo filters yet."
+
     async def test_render_lists_chosen_filters(
         self,
         prompt: FilterPrompt,
@@ -559,10 +580,9 @@ class TestButtons:
         interaction: MagicMock,
         on_confirm: AsyncMock,
         fields_by_label: dict[str, FilterField],
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
     ) -> None:
-        second_interaction: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-        second_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
+        second_interaction = new_interaction()
         await prompt.range_submitted(
             interaction=interaction,
             field=fields_by_label["Cena"],

@@ -42,6 +42,10 @@ class ConfirmFilters(Protocol):
     ) -> Awaitable[None]: ...
 
 
+class ConfirmReply(Protocol):
+    def __call__(self, *, filters: tuple[FilterValue, ...]) -> Awaitable[str]: ...
+
+
 class OnClick(Protocol):
     def __call__(
         self, *, interaction: discord.Interaction[discord.Client]
@@ -55,14 +59,16 @@ class FilterPrompt(discord.ui.View):
         self,
         *,
         form: FilterForm,
-        pages: int,
         confirm_label: str,
         on_confirm: ConfirmFilters,
+        pages: int | None = None,
+        already_confirmed_reply: str = "Already started.",
     ) -> None:
         super().__init__(timeout=FILTER_PROMPT_TIMEOUT_SECONDS)
         self.__target_url = form.target_url
         self.__pages = pages
         self.__on_confirm = on_confirm
+        self.__already_confirmed_reply = already_confirmed_reply
         # Insertion order; setting a field again keeps its place.
         self.__chosen: dict[str, FilterValue] = {}
         self.__confirmed = False
@@ -93,7 +99,9 @@ class FilterPrompt(discord.ui.View):
 
     def render(self) -> str:
         target_url = link_without_preview(url=self.__target_url)
-        heading = f"Filters for {target_url}, {self.__pages} page(s)"
+        heading = f"Filters for {target_url}"
+        if self.__pages is not None:
+            heading = f"{heading}, {self.__pages} page(s)"
         if not self.__chosen:
             return f"{heading}\nNo filters yet."
         lines = [
@@ -183,7 +191,9 @@ class FilterPrompt(discord.ui.View):
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
         if self.__confirmed:
-            await interaction.response.send_message("Already started.", ephemeral=True)
+            await interaction.response.send_message(
+                self.__already_confirmed_reply, ephemeral=True
+            )
             return
         self.__confirmed = True
         for child in self.children:
@@ -219,6 +229,42 @@ class FilterPrompt(discord.ui.View):
         await interaction.response.edit_message(content=self.render(), view=self)
 
 
+async def confirm_or_prompt_for_filters(
+    *,
+    interaction: discord.Interaction[discord.Client],
+    form: FilterForm,
+    confirm_label: str,
+    confirm_reply: ConfirmReply,
+    pages: int | None = None,
+    already_confirmed_reply: str = "Already started.",
+) -> None:
+    """Edit the deferred reply into `confirm_reply`'s text when the form has no fields, else into the filter message."""
+    if not form.fields:
+        await interaction.edit_original_response(
+            content=await confirm_reply(filters=())
+        )
+        return
+
+    async def confirm_with_filters(
+        *,
+        interaction: discord.Interaction[discord.Client],
+        filters: tuple[FilterValue, ...],
+    ) -> None:
+        reply = await confirm_reply(filters=filters)
+        await interaction.response.edit_message(
+            content=reply, view=None, suppress_embeds=True
+        )
+
+    prompt = FilterPrompt(
+        form=form,
+        pages=pages,
+        confirm_label=confirm_label,
+        on_confirm=confirm_with_filters,
+        already_confirmed_reply=already_confirmed_reply,
+    )
+    await interaction.edit_original_response(content=prompt.render(), view=prompt)
+
+
 def typed_filter_value(*, field: FilterField, text: str) -> FilterValue | str:
     """A `text` field's value, or the long `choice` field's one option the text matches; else the reply why not."""
     if field.kind == FilterKind.TEXT:
@@ -246,8 +292,9 @@ class CallbackButton(discord.ui.Button[discord.ui.View]):
         label: str,
         on_click: OnClick,
         style: discord.ButtonStyle = discord.ButtonStyle.secondary,
+        row: int | None = None,
     ) -> None:
-        super().__init__(label=label, style=style)
+        super().__init__(label=label, style=style, row=row)
         self.__on_click = on_click
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:

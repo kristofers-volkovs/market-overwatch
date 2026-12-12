@@ -7,9 +7,22 @@ from dataclasses import dataclass
 
 import httpx
 
-from src.app import ScraperRegistry, ScrapeService, StatusService
+from src.app import (
+    OverwatchService,
+    ScanQueue,
+    ScraperRegistry,
+    ScrapeService,
+    StatusService,
+    TargetResolver,
+    TargetScanService,
+)
 from src.configs import Settings, error_context
 from src.db import (
+    OverwatchTargetRepository,
+    ProductRepository,
+    ReadRepository,
+    ScanRepository,
+    SnapshotRepository,
     build_engine,
     build_session_factory,
     run_migrations,
@@ -78,6 +91,38 @@ async def build_app(
                 scraper = SslvScraper(client=sslv_client)
             with error_context("building scraper registry"):
                 scraper_registry = ScraperRegistry(scrapers=[scraper])
+            with error_context("building target resolver"):
+                target_resolver = TargetResolver(scraper=scraper)
+            with error_context("building scan queue"):
+                scan_queue = ScanQueue()
+            with error_context("building repositories"):
+                target_repository = OverwatchTargetRepository()
+                product_repository = ProductRepository()
+                snapshot_repository = SnapshotRepository()
+                read_repository = ReadRepository()
+                scan_repository = ScanRepository()
+            with error_context("building target scan service"):
+                target_scan_service = TargetScanService(
+                    session_factory=session_factory,
+                    scraper=scraper,
+                    target_repository=target_repository,
+                    product_repository=product_repository,
+                    snapshot_repository=snapshot_repository,
+                    read_repository=read_repository,
+                    scan_repository=scan_repository,
+                )
+            with error_context("building overwatch service"):
+                overwatch_service = OverwatchService(
+                    session_factory=session_factory,
+                    target_resolver=target_resolver,
+                    scan_queue=scan_queue,
+                    target_scan_service=target_scan_service,
+                    scraper_registry=scraper_registry,
+                    target_repository=target_repository,
+                    product_repository=product_repository,
+                    snapshot_repository=snapshot_repository,
+                    scan_repository=scan_repository,
+                )
             with error_context("building scrape notifier"):
                 scrape_notifier = ChannelNotifier()
             with error_context("building services"):
@@ -85,6 +130,8 @@ async def build_app(
                 scrape_service = ScrapeService(
                     scraper=scraper,
                     scraper_registry=scraper_registry,
+                    target_resolver=target_resolver,
+                    scan_queue=scan_queue,
                     notifier=scrape_notifier,
                     request_delay_seconds=settings.SSLV_REQUEST_DELAY_SECONDS,
                 )
@@ -93,13 +140,14 @@ async def build_app(
                     bot = build_bot(
                         status_service=status_service,
                         scrape_service=scrape_service,
+                        overwatch_service=overwatch_service,
                         scrape_notifier=scrape_notifier,
                         guild_id=settings.DISCORD_GUILD_ID,
                     )
                 logger.info("Application wired")
                 yield App(bot=bot, settings=settings, sslv_client=sslv_client)
             finally:
-                # A running scrape still uses the HTTP client closed right after.
-                await scrape_service.close()
+                # A running scan still uses the HTTP client closed right after.
+                await scan_queue.close()
     finally:
         await engine.dispose()

@@ -1,19 +1,20 @@
-import re
-
 from scenarios.harness import BotMessage, ScenarioApp, step
 from scenarios.harness.driver import (
     MESSAGE_REPLY,
     STRING_SELECT,
     components_of_type,
 )
-from scenarios.harness.fake_sslv import (
-    FILTER_SEGMENT,
-    SESSION_COOKIE_NAME,
-    request_cookies,
+from scenarios.harness.fake_sslv import SESSION_COOKIE_NAME, request_cookies
+from scenarios.harness.filter_prompt import (
+    ADD_FILTER,
+    FILTER_LINES,
+    PRICE,
+    add_price_and_condition,
 )
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
+    SEARCH_CSV_FILENAME,
     START_LABEL,
     STARTED_TAIL,
     VIDEO_CARD_COLUMNS,
@@ -25,27 +26,20 @@ from scenarios.harness.scrape_command import (
 from scenarios.harness.sslv_pages import (
     DETAIL_HTML,
     DETAIL_URL_PREFIX,
+    FILTER_URL,
+    FILTERED_ADS,
+    FILTERED_HTML,
     LIST_HTML,
     LIST_URL,
-    fixture_list_rows,
-    read_fixture,
+    SEARCH_HTML,
+    SITE_WIDE_SEARCH_URL,
 )
 
-FILTER_URL = LIST_URL + FILTER_SEGMENT
-FILTERED_HTML = read_fixture("video_list_filtered.html")
-FILTERED_ADS, _ = fixture_list_rows(html=FILTERED_HTML)
-SEARCH_HTML = read_fixture("search_list.html")
-SITE_WIDE_SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 CATEGORY_SEARCH_URL = (
     "https://www.ss.lv/lv/electronics/computers/completing-pc/video"
     "/search-result/sell/?q=3060"
 )
-ADD_FILTER = "Add filter"
-PRICE = "Cena"
-CONDITION = "Stāv."
-USED = "lietota"
 FIELD_LABELS = ["Cena", "Marka", "Modelis", "Apjoms, Mb", "Slots", "Stāv."]
-FILTER_LINES = "Cena: max 300, Stāv.: lietota"
 FILTERED_PROMPT = (
     f"Filters for <{LIST_URL}>, 1 page(s)\n  Cena: max 300\n  Stāv.: lietota"
 )
@@ -60,7 +54,6 @@ FILTER_FIELD_NAMES = {
     "opt[352]",
 }
 FILTER_SID_COOKIE_NAME = "sid"
-SEARCH_CSV_FILENAME = re.compile(r"sslv-search-\d{8}-\d{6}\.csv")
 
 
 def select_options(*, message: BotMessage, placeholder: str) -> list[str]:
@@ -72,32 +65,6 @@ def select_options(*, message: BotMessage, placeholder: str) -> list[str]:
         if select.get("placeholder") == placeholder
     ]
     return [option["label"] for option in select["options"]]
-
-
-async def set_price_maximum(
-    *, app: ScenarioApp, prompt: BotMessage, maximum: str
-) -> BotMessage:
-    """Pick Cena and submit only a maximum; the prompt as the reply redrew it."""
-    modal = await app.discord.choose(
-        message=prompt, placeholder=ADD_FILTER, value=PRICE
-    )
-    reply = await app.discord.submit_modal(
-        message=prompt, modal=modal, values=["", maximum]
-    )
-    return app.discord.message_from(reply=reply, previous=prompt)
-
-
-async def add_price_and_condition(
-    *, app: ScenarioApp, prompt: BotMessage
-) -> BotMessage:
-    """Cena max 300 and Stāv. lietota; the prompt as last redrawn."""
-    prompt = await set_price_maximum(app=app, prompt=prompt, maximum="300")
-    picker_reply = await app.discord.choose(
-        message=prompt, placeholder=ADD_FILTER, value=CONDITION
-    )
-    picker = app.discord.message_from(reply=picker_reply, previous=prompt)
-    chosen = await app.discord.choose(message=picker, placeholder=CONDITION, value=USED)
-    return app.discord.message_from(reply=chosen, previous=picker)
 
 
 async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
@@ -165,7 +132,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         assert [row["source_id"] for row in csv_rows(message=message)] == [
             ad.source_id for ad in FILTERED_ADS
         ]
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
 
     with step("5. ss.lv saw the form, the filter session, then the detail pages"):
         assert [
@@ -207,7 +174,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
             error_lines
         )
         assert message.files == {}
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
 
     with step("7. a site-wide search starts at once, without filters or cookies"):
         requests_before = len(app.sslv.requests)
@@ -222,7 +189,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         assert csv_header(message=message) == COMMON_COLUMNS
         categories = {row["category_path"] for row in csv_rows(message=message)}
         assert len(categories) == 3, categories
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
         searched = app.sslv.requests[requests_before:]
         assert str(searched[0].url) == SITE_WIDE_SEARCH_URL
         for request in searched[1:]:
@@ -240,7 +207,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
         assert str(app.sslv.requests[requests_before].url) == CATEGORY_SEARCH_URL
 
     with step("9. neither url nor search is refused without touching ss.lv"):

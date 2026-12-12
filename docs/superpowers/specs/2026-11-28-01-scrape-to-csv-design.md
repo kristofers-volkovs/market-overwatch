@@ -66,7 +66,7 @@ class ScraperProtocol(Protocol):
 
 - `ScanTarget` is a generic frozen model in `src/scrapers/protocols.py`: `source`, `category_path`, `display_url`, and `payload` (a string-to-string mapping only the scraper that made it reads). The app stores and passes it, never looks inside `payload`. `ListingPage` lives in the same module.
 - `ListingPage` carries the page number, the total page count, the rows, and a count of skipped rows by reason.
-- Listing and detail fetching are separate calls on purpose: from chunk 4 the app skips `fetch_product` for products it has already seen.
+- Listing and detail fetching are separate calls on purpose: from chunk 4 the app skips `fetch_product` for products it has already seen. (As built in chunk 4: skipped when the product is known and its list row is unchanged against its latest snapshot.)
 
 `resolve_target` for ss.lv accepts only `https://www.ss.lv/lv/...` category list URLs. It strips `pageN.html`, `filter/` and any period segment (`today/`, `today-2/`, `today-5/`), and replaces or adds the action segment (`sell/`, `buy/`, `hand_over/`, `remove/`, `change/`, `-other/`) so it is always `sell/`. A category with no `sell/` listing shows up as a redirect on the first page and is reported as an error. It raises a non-retryable `SslvError` for anything else (detail URLs, search URLs, other hosts, robots-disallowed shapes).
 
@@ -94,7 +94,7 @@ The scrape itself:
 
 It logs one line at start (target, page limit) and one at finish (the stats).
 
-One scrape at a time in this chunk. A second `/scrape` while one runs is refused with a short message. The pool arrives in chunk 5.
+One scrape at a time in this chunk. A second `/scrape` while one runs is refused with a short message. The pool arrives in chunk 5. (Changed in chunk 4: the guard and `ScrapeAlreadyRunningError` are gone. A second `/scrape` waits on `ScanQueue` (`app/scan_queue.py`) behind the scans ahead of it and replies `Scrape queued behind N scan(s): ...` without the rough duration. The list-page loop of step 1 is `read_listing` and the cap `MAX_PAGES` (`app/listing.py`), shared with scans of a target. `/scrape` still writes nothing to the database.)
 
 ### CSV (`src/app`, pure function)
 
@@ -141,7 +141,7 @@ Where the build departed from this doc. Detail: `chunk-1-summary.md` (repository
 
 - All list pages are read before any detail page. A redirect on a page after the first ends the list (no error). A list page that fails stops listing, but the rows already read still get their detail pages; the result is partial.
 - Any exception on one ad is an error line and the scrape goes on; any exception while listing gives a partial result. "Failed unexpectedly" is only for the service's own code. A failed result post is retried once without the CSV (`csv_attach_failed`) and is never a failed scrape.
-- A second `/scrape` is refused by a guard on the one running task; there is no queue.
+- A second `/scrape` is refused by a guard on the one running task; there is no queue. (Since chunk 4 there is a queue and no guard; see the note under "Scrape service".)
 - URLs: query strings are refused; every category segment must match `[a-z0-9]+(?:-[a-z0-9]+)*`; dot segments are refused by `resolve_target` and again by `SslvClient`.
 - No owner check and no `DISCORD_OWNER_ID`. `/scrape` first checks that the bot may post and attach files in the channel.
 - The description is read and is a CSV column after `title`. `title` is the list row's link text, the description's first ~75 characters; `row_fields` hold the data cells only, not that text cell. `category_path` comes from the ad's detail URL.
