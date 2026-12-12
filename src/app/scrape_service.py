@@ -17,7 +17,7 @@ from src.app.exceptions import (
 from src.app.filter_input import filter_line
 from src.app.protocols import ScrapeNotifierProtocol
 from src.configs import describe_exception, error_context, handle_error
-from src.products import FilterValue, ListingRow, ScrapedProduct
+from src.products import FilterValue, GenericProduct, ListingRow, ScrapedProduct
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ScanTarget, ScraperProtocol
 
@@ -272,6 +272,12 @@ class ScrapeService:
         )
         filename_stem = f"{target.source}-{category_name}-{self.__now():%Y%m%d-%H%M%S}"
         csv_file = build_csv_file(
-            content=products_to_csv(products=products), filename_stem=filename_stem
+            content=products_to_csv(
+                products=[
+                    GenericProduct.model_validate(product.model_dump())
+                    for product in products
+                ]
+            ),
+            filename_stem=filename_stem,
         )
         return stats, csv_file

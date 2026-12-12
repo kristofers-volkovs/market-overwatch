@@ -1,14 +1,15 @@
-"""Scraped products as CSV bytes, and the attachment built from them."""
+"""Products as CSV bytes, and the attachment built from them."""
 
 import csv
 import gzip
 import io
 from collections.abc import Sequence
+from datetime import datetime
 
 from src.app.dto import CsvFile
-from src.products import ScrapedProduct
+from src.products import GenericProduct, Product
 
-FIXED_COLUMNS = (
+COMMON_COLUMNS = (
     "source",
     "source_id",
     "url",
@@ -18,6 +19,8 @@ FIXED_COLUMNS = (
     "price",
     "currency",
     "scraped_at",
+    "posted_at",
+    "location",
 )
 GZIP_THRESHOLD_BYTES = 8 * 1024 * 1024
 DUPLICATE_VALUE_SEPARATOR = "; "
@@ -27,38 +30,67 @@ def column_name(label: str) -> str:
     return label.removesuffix(":")
 
 
-def products_to_csv(*, products: Sequence[ScrapedProduct]) -> bytes:
-    """UTF-8 CSV: fixed columns, then one column per raw field label in first-seen order."""
-    label_columns: dict[str, None] = {}
+def cell_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def label_columns(*, products: Sequence[Product]) -> tuple[str, ...]:
+    """One column per raw field label, in first-seen order."""
+    columns: dict[str, None] = {}
     for product in products:
         for raw_field in product.raw_fields:
-            label_columns.setdefault(column_name(raw_field.label), None)
+            columns.setdefault(column_name(raw_field.label), None)
+    return tuple(columns)
+
+
+def typed_columns(*, products: Sequence[Product]) -> tuple[str, ...]:
+    """The typed fields every class present has, in the first product's class order."""
+    product_classes = {type(product) for product in products}
+    return tuple(
+        name
+        for name in type(products[0]).typed_field_names()
+        if all(name in product_class.model_fields for product_class in product_classes)
+    )
+
+
+def label_values(*, product: Product, columns: Sequence[str]) -> list[str]:
+    values_by_column: dict[str, list[str]] = {}
+    for raw_field in product.raw_fields:
+        values_by_column.setdefault(column_name(raw_field.label), []).append(
+            raw_field.value
+        )
+    return [
+        DUPLICATE_VALUE_SEPARATOR.join(values_by_column.get(column, []))
+        for column in columns
+    ]
+
+
+def products_to_csv(*, products: Sequence[Product]) -> bytes:
+    """UTF-8 CSV: common columns, then raw labels when all are generic, else the shared typed fields."""
+    all_generic = all(isinstance(product, GenericProduct) for product in products)
+    if all_generic:
+        extra_columns = label_columns(products=products)
+    else:
+        extra_columns = typed_columns(products=products)
 
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
-    writer.writerow([*FIXED_COLUMNS, *label_columns])
+    writer.writerow([*COMMON_COLUMNS, *extra_columns])
     for product in products:
-        values_by_column: dict[str, list[str]] = {}
-        for raw_field in product.raw_fields:
-            values_by_column.setdefault(column_name(raw_field.label), []).append(
-                raw_field.value
-            )
-        fixed_values = [
-            product.source,
-            product.source_id,
-            product.url,
-            product.category_path,
-            product.title,
-            product.description,
-            str(product.price),
-            product.currency,
-            product.scraped_at.isoformat(),
+        common_values = [
+            cell_text(getattr(product, column)) for column in COMMON_COLUMNS
         ]
-        label_values = [
-            DUPLICATE_VALUE_SEPARATOR.join(values_by_column.get(column, []))
-            for column in label_columns
-        ]
-        writer.writerow([*fixed_values, *label_values])
+        if all_generic:
+            extra_values = label_values(product=product, columns=extra_columns)
+        else:
+            extra_values = [
+                cell_text(getattr(product, column)) for column in extra_columns
+            ]
+        writer.writerow([*common_values, *extra_values])
     return buffer.getvalue().encode("utf-8")
 
 
