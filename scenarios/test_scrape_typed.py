@@ -1,5 +1,6 @@
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage
+from scenarios.harness.filter_prompt import ADD_FILTER
 from scenarios.harness.redraw import click_to_redraw
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
@@ -55,10 +56,12 @@ async def scrape_category(*, app: ScenarioApp, url: str) -> ShownMessage:
 
 async def test_scrape_typed_columns(app: ScenarioApp) -> None:
     """
-    1. /scrape url:<flats riga centre>, Start: the common columns, then the
-       flat columns; rooms, area and floors are the saved detail page's, as
-       plain numbers, and every row has a price per square metre.
-    2. /scrape url:<dogs> (the saved video pages moved there), Start: an
+    1. /scrape url:<flats riga centre>: a range filter, Istabas, is picked in two
+       selects that may be left empty, a minimum and a maximum. Not started.
+    2. The same command again, Start: the common columns, then the flat
+       columns; rooms, area and floors are the saved detail page's, as plain
+       numbers, and every row has a price per square metre.
+    3. /scrape url:<dogs> (the saved video pages moved there), Start: an
        unmapped category gives the common columns, then one column per raw
        label.
     """
@@ -72,7 +75,15 @@ async def test_scrape_typed_columns(app: ScenarioApp) -> None:
     )
     app.sslv.serve_prefix(url_prefix=DOGS_DETAIL_PREFIX, html=DETAIL_HTML)
 
-    async with app.step("1. flats: the common columns, then the flat columns"):
+    async with app.step("1. rooms from 2 to 4 are picked in two selects"):
+        prompt = await run_scrape(app=app, url=FLATS_LIST_URL)
+        await prompt.choose(placeholder=ADD_FILTER, option="Istabas")
+        await prompt.choose(placeholder="Istabas: minimum", option="2")
+        await prompt.choose(placeholder="Istabas: maximum", option="4")
+        await click_to_redraw(message=prompt, label="Set")
+        assert (await prompt.text()).endswith("\n  Istabas: 2 to 4")
+
+    async with app.step("2. flats: the common columns, then the flat columns"):
         message = await scrape_category(app=app, url=FLATS_LIST_URL)
         assert csv_header(message=message) == COMMON_COLUMNS + FLAT_COLUMNS
         rows = csv_rows(message=message)
@@ -81,7 +92,7 @@ async def test_scrape_typed_columns(app: ScenarioApp) -> None:
             assert {column: row[column] for column in FLAT_VALUES} == FLAT_VALUES
             assert row["price_per_m2"], row["url"]
 
-    async with app.step("2. an unmapped category: the common columns, then raw labels"):
+    async with app.step("3. an unmapped category: the common columns, then raw labels"):
         message = await scrape_category(app=app, url=DOGS_LIST_URL)
         assert csv_header(message=message) == COMMON_COLUMNS + RAW_LABEL_COLUMNS
         rows = csv_rows(message=message)

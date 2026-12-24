@@ -4,8 +4,8 @@ import json
 import logging
 import re
 import shutil
-from collections.abc import AsyncGenerator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Protocol
@@ -25,8 +25,20 @@ class TakeScreenshot(Protocol):
     async def __call__(self, *, path: Path) -> None: ...
 
 
+@contextmanager
+def named_step(title: str) -> Generator[None]:
+    """A step without a screenshot: a failure in it names it."""
+    logger.info("scenario step: %s", title)
+    try:
+        yield
+    # pytest's own failures (pytest.fail, pytest.raises) are no Exception.
+    except (Exception, pytest.fail.Exception) as exc:
+        exc.add_note(f"scenario step failed: {title}")
+        raise
+
+
 class ScenarioSteps:
-    """A failure names the step that broke; every step ends with a screenshot."""
+    """Named steps that each end with a screenshot, also when they fail."""
 
     def __init__(self, *, directory: Path, take_screenshot: TakeScreenshot) -> None:
         self.__directory = directory
@@ -35,14 +47,12 @@ class ScenarioSteps:
 
     @asynccontextmanager
     async def step(self, title: str) -> AsyncGenerator[None]:
-        logger.info("scenario step: %s", title)
         self.__count += 1
         path = self.__directory / screenshot_name(number=self.__count, title=title)
         try:
-            yield
-        # pytest's own failures (pytest.fail, pytest.raises) are no Exception.
+            with named_step(title):
+                yield
         except (Exception, pytest.fail.Exception) as exc:
-            exc.add_note(f"scenario step failed: {title}")
             try:
                 await self.__take_screenshot(path=path)
             except Exception as screenshot_error:

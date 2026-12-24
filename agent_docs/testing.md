@@ -135,7 +135,7 @@ An error a command raised is logged by the bot, kept in `app.command_errors` and
 
 ### Testing the harness
 
-Fixtures are in `scenarios/harness/fixtures.py`, a plugin the root `conftest.py` registers: `scenario_settings`, `browser` (one per run), `artifacts_directory`, `app`, and `booted_app` (`BootedApp`: everything but the page and steps) for tests without a browser, which talk to the bot with `app.server.interact(...)`. The context managers behind them, `run_booted_app` and `run_scenario_app` (`harness/app.py`), take a shorter deadline. Tests of the harness in `scenarios/` override `artifacts_directory`, so that their messages never reach `make discord-contract`. A test that needs the bot to do something it does not do gives it to an `/act` command: `sync_cog(bot=app.bot, cog=ActCog(act=...))` (`harness/throwaway_commands.py`).
+Fixtures are in `scenarios/harness/fixtures.py`, a plugin the root `conftest.py` registers: `scenario_settings`, `browser` (one per run), `artifacts_directory`, `app`, and `booted_app` (`BootedApp`: everything but the page and steps) for tests without a browser, which talk to the bot with `app.server.interact(...)`. The context managers behind them, `run_booted_app` and `run_scenario_app` (`harness/app.py`), take a shorter deadline. Tests of the harness in `scenarios/` name their steps with `named_step("1. ...")` (`harness/steps.py`), which takes no screenshot, and override `artifacts_directory`, so that their messages never reach `make discord-contract`. A test that needs the bot to do something it does not do gives it to an `/act` command: `sync_cog(bot=app.bot, cog=ActCog(act=...))` (`harness/throwaway_commands.py`).
 
 ## Layout
 

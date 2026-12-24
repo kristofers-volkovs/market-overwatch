@@ -77,7 +77,7 @@ Pictures in `test_overwatch_target/`: `02-add-a-filtered-target-confirmation-one
 
 ## 5. An optional select (open question)
 
-Nobody knows what Discord does here, and the look-alike refuses to guess. There are no pictures.
+Nobody knows what Discord does here, and the look-alike refuses to guess, so there are no pictures of it. `test_scrape_typed_columns/01-rooms-from-2-to-4-are-picked-in-two-selects.png` shows the prompt after two plain picks and **Set**.
 
 1. Send `/scrape url:https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/`
 2. In "Add filter" pick **Istabas**. Two selects take its place: `Istabas: minimum` and `Istabas: maximum`.

@@ -26,7 +26,7 @@ from scenarios.harness.discord.owner import (
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import CHANNEL_ID
 from scenarios.harness.redraw import require_edited_in_place
-from scenarios.harness.sslv_pages import read_fixture
+from scenarios.harness.steps import named_step
 from scenarios.harness.throwaway_commands import (
     Act,
     ActCog,
@@ -43,7 +43,6 @@ AT_ONCE_SECONDS = 1.0
 # Long enough for the bot to defer, short enough to wait out.
 SHORT_DEADLINE_SECONDS = 0.5
 TIMESTAMP = 1766583660  # 2025-12-24 15:41 in Riga
-FLATS_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 
 
 class EchoModal(discord.ui.Modal, title="Echo"):
@@ -81,48 +80,48 @@ class ComponentsView(discord.ui.View):
         options=[
             discord.SelectOption(label="Alpha", value="a"),
             discord.SelectOption(label="Beta", value="b"),
-            discord.SelectOption(label="Form", value="form"),
-            discord.SelectOption(label="Silent form", value="silent form"),
-            discord.SelectOption(label="Only acknowledged", value="quiet"),
-            discord.SelectOption(label="New select", value="new"),
+            discord.SelectOption(label="Open a modal", value="modal"),
+            discord.SelectOption(label="Open a silent modal", value="silent modal"),
+            discord.SelectOption(label="Only acknowledge", value="acknowledge"),
+            discord.SelectOption(label="Draw a new select", value="new select"),
         ],
     )
     async def letter(
         self, interaction: BotInteraction, select: discord.ui.Select[discord.ui.View]
     ) -> None:
         match select.values[0]:
-            case "form":
+            case "modal":
                 await interaction.response.send_modal(EchoModal())
-            case "silent form":
+            case "silent modal":
                 await interaction.response.send_modal(SilentModal())
-            case "quiet":
+            case "acknowledge":
                 await interaction.response.defer()
-            case "new":
+            case "new select":
                 # A new view, so its select has a new custom_id.
                 await interaction.response.edit_message(view=ComponentsView())
             case letter:
                 await interaction.response.edit_message(content=f"chose {letter}")
 
-    @discord.ui.button(label="Press", style=discord.ButtonStyle.primary)
-    async def press(
+    @discord.ui.button(label="Edit", style=discord.ButtonStyle.primary)
+    async def edit(
         self, interaction: BotInteraction, _button: discord.ui.Button[discord.ui.View]
     ) -> None:
-        await interaction.response.edit_message(content="clicked")
+        await interaction.response.edit_message(content="edited")
 
-    @discord.ui.button(label="Open form")
-    async def open_form(
+    @discord.ui.button(label="Open a modal")
+    async def open_modal(
         self, interaction: BotInteraction, _button: discord.ui.Button[discord.ui.View]
     ) -> None:
         await interaction.response.send_modal(EchoModal())
 
-    @discord.ui.button(label="Refuse", style=discord.ButtonStyle.danger)
-    async def refuse(
+    @discord.ui.button(label="Send another", style=discord.ButtonStyle.danger)
+    async def send_another(
         self, interaction: BotInteraction, _button: discord.ui.Button[discord.ui.View]
     ) -> None:
-        await interaction.response.send_message("refused", ephemeral=True)
+        await interaction.response.send_message("another", ephemeral=True)
 
-    @discord.ui.button(label="Swap")
-    async def swap(
+    @discord.ui.button(label="Replace the view")
+    async def replace_view(
         self, interaction: BotInteraction, _button: discord.ui.Button[discord.ui.View]
     ) -> None:
         await interaction.response.edit_message(view=SecondView())
@@ -133,8 +132,8 @@ class ComponentsView(discord.ui.View):
     ) -> None:
         raise AssertionError("a disabled button was pressed")
 
-    @discord.ui.button(label="Silent", row=2)
-    async def silent(
+    @discord.ui.button(label="Never answer", row=2)
+    async def never_answer(
         self, _interaction: BotInteraction, _button: discord.ui.Button[discord.ui.View]
     ) -> None:
         """Never answers."""
@@ -242,91 +241,86 @@ async def impatient_app(
 
 
 async def test_commands_of_the_bot(app: ScenarioApp) -> None:
-    """
-    1. The menu lists the synced commands, narrowed by what is typed.
-    2. The reply to a command is the returned message.
-    3. An unknown option is refused, listing the command's own; the command left
-       half typed is not in the way of the next one.
-    """
-    menu = await app.discord.command_menu(typed="/")
-    assert list(menu) == ["/ping", "/scrape", "/overwatch add", "/overwatch list"]
-    assert menu["/ping"] == "Check the bot, database and migration state."
-    assert list(await app.discord.command_menu(typed="/over")) == [
-        "/overwatch add",
-        "/overwatch list",
-    ]
+    """The bot's own commands, in the menu and typed."""
+    owner = app.discord
+    with named_step("1. the menu lists the synced commands, narrowed by the text"):
+        menu = await owner.command_menu(typed="/")
+        assert list(menu) == ["/ping", "/scrape", "/overwatch add", "/overwatch list"]
+        assert menu["/ping"] == "Check the bot, database and migration state."
+        narrowed = await owner.command_menu(typed="/over")
+        assert list(narrowed) == ["/overwatch add", "/overwatch list"]
 
-    pong = await app.discord.command("ping")
-    assert pong.ephemeral
-    assert pong.content.startswith("Pong!")
-    assert await pong.text() == pong.content
+    with named_step("2. the reply to a command is the returned message"):
+        pong = await owner.command("ping")
+        assert pong.ephemeral
+        assert pong.content.startswith("Pong!")
+        assert await pong.text() == pong.content
 
-    with pytest.raises(
-        ScenarioHarnessError, match=r"'nope' in /scrape's.*url, search, pages"
-    ):
-        await app.discord.command("scrape", nope="x")
-    assert (await app.discord.command("ping")).ephemeral
+    with named_step("3. an unknown option is refused, listing the command's own"):
+        with pytest.raises(
+            ScenarioHarnessError, match=r"'nope' in /scrape's.*url, search, pages"
+        ):
+            await owner.command("scrape", nope="x")
+        # The command left half typed is not in the way.
+        assert (await owner.command("ping")).ephemeral
 
 
 async def test_typing_a_command(components_app: ScenarioApp) -> None:
-    """
-    1. An unknown command or subcommand is refused, listing the synced ones.
-    2. A subcommand runs, with its option.
-    3. A number is held to its range.
-    4. A missing required option is not sent.
-    5. An edit Discord refused, as expected, is made up for by a second one.
-    """
-    owner = components_app.discord
-    with pytest.raises(ScenarioHarnessError, match=r"'/nope'.*/ping, /scrape"):
-        await owner.command("nope")
-    with pytest.raises(
-        ScenarioHarnessError, match=r"'/echo shout'.*/echo say, /echo quiet"
+    """Names, options and their values; what cannot be sent is refused."""
+    app = components_app
+    owner = app.discord
+    with named_step("1. an unknown command is refused, listing the synced ones"):
+        with pytest.raises(ScenarioHarnessError, match=r"'/nope'.*/ping, /scrape"):
+            await owner.command("nope")
+        with pytest.raises(
+            ScenarioHarnessError, match=r"'/echo shout'.*/echo say, /echo quiet"
+        ):
+            await owner.command("echo shout")
+
+    with named_step("2. a subcommand runs, with its option"):
+        quiet = await owner.command("echo quiet")
+        assert await quiet.text() == "shh"
+        assert not await quiet.has_components()
+        said = await owner.command("echo say", text="hi")
+        assert await said.text() == "said hi"
+        assert await said.has_components()
+        clicked = await said.click(label="Again")
+        assert await clicked.text() == "second view clicked"
+
+    with named_step("3. a number is held to its range"):
+        counted = await owner.command("count", number=20)
+        assert await counted.text() == "counted 20"
+        for wrong in (21, "many"):
+            with pytest.raises(ScenarioHarnessError, match=r"number: .* from 1 to 20"):
+                await owner.command("count", number=wrong)
+
+    with (
+        named_step("4. a missing required option is not sent"),
+        pytest.raises(ScenarioHarnessError, match=r"text: .* needs a value"),
     ):
-        await owner.command("echo shout")
-
-    quiet = await owner.command("echo quiet")
-    assert await quiet.text() == "shh"
-    assert not await quiet.has_components()
-    said = await owner.command("echo say", text="hi")
-    assert await said.text() == "said hi"
-    assert await said.has_components()
-    clicked = await said.click(label="Again")
-    assert await clicked.text() == "second view clicked"
-
-    counted = await owner.command("count", number=20)
-    assert await counted.text() == "counted 20"
-    for wrong in (21, "many"):
-        with pytest.raises(ScenarioHarnessError, match=r"number: .* from 1 to 20"):
-            await owner.command("count", number=wrong)
-
-    with pytest.raises(ScenarioHarnessError, match=r"text: .* needs a value"):
         await owner.command("echo say")
 
-    async def recover(interaction: BotInteraction) -> None:
+    async def edit_again(interaction: BotInteraction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         with pytest.raises(discord.HTTPException):
             await interaction.edit_original_response(content=TOO_LONG)
         await interaction.edit_original_response(content="shorter")
 
-    with components_app.server.expecting_problem(match="2000 or fewer"):
-        reply = await run_act(app=components_app, act=recover)
-    assert await reply.text() == "shorter"
+    with named_step("5. an edit after an expected refusal is waited for"):
+        with app.server.expecting_problem(match="2000 or fewer"):
+            reply = await run_act(app=app, act=edit_again)
+        assert await reply.text() == "shorter"
 
 
 async def test_missed_deadlines(
     impatient_app: ScenarioApp, mocker: MockerFixture
 ) -> None:
-    """
-    What the owner is told when the bot does not answer in time.
-
-    1. A command.
-    2. A command that raised: its error too.
-    3. A button.
-    4. A modal whose submit raised: its error too. It stays open.
-    """
-    owner = impatient_app.discord
-    server = impatient_app.server
+    """What the owner is told when the bot does not answer in time."""
+    app = impatient_app
+    owner = app.discord
+    server = app.server
     with (
+        named_step("1. a command"),
         server.expecting_problem(match="/silent was not answered"),
         pytest.raises(
             ScenarioHarnessError, match="/silent: The application did not respond"
@@ -334,36 +328,43 @@ async def test_missed_deadlines(
     ):
         await owner.command("silent")
 
-    mocker.patch.object(StatusService, "get_status", side_effect=RuntimeError("boom"))
-    with (
-        server.expecting_problem(match="/ping was not answered"),
-        pytest.raises(
-            ScenarioHarnessError,
-            match=r"(?s)application did not respond.*RuntimeError: boom",
-        ),
-    ):
-        await owner.command("ping")
+    with named_step("2. a command that raised: its error too"):
+        mocker.patch.object(
+            StatusService, "get_status", side_effect=RuntimeError("boom")
+        )
+        with (
+            server.expecting_problem(match="/ping was not answered"),
+            pytest.raises(
+                ScenarioHarnessError,
+                match=r"(?s)application did not respond.*RuntimeError: boom",
+            ),
+        ):
+            await owner.command("ping")
 
-    prompt = await owner.command("components")
-    with (
-        server.expecting_problem(match="was not answered"),
-        pytest.raises(ScenarioHarnessError, match="'Silent': This interaction failed"),
-    ):
-        await prompt.click(label="Silent")
+    with named_step("3. a button"):
+        prompt = await owner.command("components")
+        with (
+            server.expecting_problem(match="was not answered"),
+            pytest.raises(
+                ScenarioHarnessError, match="'Never answer': This interaction failed"
+            ),
+        ):
+            await prompt.click(label="Never answer")
 
-    await prompt.choose(placeholder="Pick a letter", option="Silent form")
-    mocker.patch.object(SilentModal, "on_submit", side_effect=RuntimeError("boom"))
-    with (
-        server.expecting_problem(match="callback of SilentModal"),
-        server.expecting_problem(match="was not answered"),
-        pytest.raises(
-            ScenarioHarnessError,
-            match=r"(?s)'Silent': Something went wrong. Try again"
-            r".*callback of SilentModal: RuntimeError: boom",
-        ),
-    ):
-        await owner.submit_modal(values={"Word": "x"})
-    assert await owner.modal_title() == "Silent"
+    with named_step("4. a modal whose submit raised: its error too; it stays open"):
+        await prompt.choose(placeholder="Pick a letter", option="Open a silent modal")
+        mocker.patch.object(SilentModal, "on_submit", side_effect=RuntimeError("boom"))
+        with (
+            server.expecting_problem(match="callback of SilentModal"),
+            server.expecting_problem(match="was not answered"),
+            pytest.raises(
+                ScenarioHarnessError,
+                match=r"(?s)'Silent': Something went wrong. Try again"
+                r".*callback of SilentModal: RuntimeError: boom",
+            ),
+        ):
+            await owner.submit_modal(values={"Word": "x"})
+        assert await owner.modal_title() == "Silent"
 
 
 async def test_refused_edit_is_named(
@@ -390,51 +391,50 @@ async def test_refused_edit_is_named(
 
 
 async def test_text(app: ScenarioApp, browser: Browser) -> None:
-    """
-    1. Markup is shown as typed, and does nothing.
-    2. Only a bare link would get a preview, unless embeds are suppressed.
-    3. Markdown is drawn, timestamps in the reader's zone.
-    4. Markup in a button, a select and its option is shown as typed too.
-    """
+    """How the page draws what the bot wrote."""
     page = open_page(browser)
     title = await page.title()
-    assert "look-alike" in title
-    shown = await send_text(app=app, text=MARKUP, suppress_embeds=False)
-    assert shown == MARKUP
-    assert await page.title() == title
-    assert await page.locator("#log b, #log script").count() == 0
+    with named_step("1. markup is shown as typed, and does nothing"):
+        assert "look-alike" in title
+        shown = await send_text(app=app, text=MARKUP, suppress_embeds=False)
+        assert shown == MARKUP
+        assert await page.title() == title
+        assert await page.locator("#log b, #log script").count() == 0
 
-    link = "https://a.lv/"
-    for text, suppress_embeds, expected in (
-        (f"<{link}>", False, link),
-        (link, False, f"{link}\nLink preview: {link}"),
-        (link, True, link),
-    ):
-        assert expected == await send_text(
-            app=app, text=text, suppress_embeds=suppress_embeds
+    with named_step("2. only a bare link gets a preview, unless suppressed"):
+        link = "https://a.lv/"
+        for text, suppress_embeds, expected in (
+            (f"<{link}>", False, link),
+            (link, False, f"{link}\nLink preview: {link}"),
+            (link, True, link),
+        ):
+            assert expected == await send_text(
+                app=app, text=text, suppress_embeds=suppress_embeds
+            )
+
+    with named_step("3. Markdown is drawn, timestamps in the reader's zone"):
+        shown = await send_text(
+            app=app,
+            text="**bold *both*** *it* __under__ ~~gone~~ `**code**`"
+            f" <t:{TIMESTAMP}:f>\n"
+            "  2 * 3 * 4, snake_case_name, 5 < 6",
+            suppress_embeds=False,
         )
+        assert shown == (
+            "bold both it under gone **code** December 24, 2025 at 3:41 PM\n"
+            "  2 * 3 * 4, snake_case_name, 5 < 6"
+        )
+        for tag, texts in {
+            "strong": ["bold both"],
+            "em": ["both", "it"],
+            "u": ["under"],
+            "s": ["gone"],
+            "code": ["**code**"],
+        }.items():
+            drawn = page.locator(".content").last.locator(tag)
+            assert await drawn.all_inner_texts() == texts
 
-    shown = await send_text(
-        app=app,
-        text=f"**bold *both*** *it* __under__ ~~gone~~ `**code**` <t:{TIMESTAMP}:f>\n"
-        "  2 * 3 * 4, snake_case_name, 5 < 6",
-        suppress_embeds=False,
-    )
-    assert shown == (
-        "bold both it under gone **code** December 24, 2025 at 3:41 PM\n"
-        "  2 * 3 * 4, snake_case_name, 5 < 6"
-    )
-    for tag, texts in {
-        "strong": ["bold both"],
-        "em": ["both", "it"],
-        "u": ["under"],
-        "s": ["gone"],
-        "code": ["**code**"],
-    }.items():
-        drawn = page.locator(".content").last.locator(tag)
-        assert await drawn.all_inner_texts() == texts
-
-    async def reply(interaction: BotInteraction) -> None:
+    async def reply_with_markup(interaction: BotInteraction) -> None:
         view = discord.ui.View()
         view.add_item(discord.ui.Button(label=MARKUP))
         view.add_item(
@@ -445,148 +445,144 @@ async def test_text(app: ScenarioApp, browser: Browser) -> None:
         )
         await interaction.response.send_message(f"**{MARKUP}**", view=view)
 
-    message = await run_act(app=app, act=reply)
-    assert await message.text() == MARKUP
-    assert await message.buttons() == [ShownButton(label=MARKUP, disabled=False)]
-    assert await message.options(placeholder=MARKUP) == [MARKUP]
-    assert await page.title() == title
+    with named_step("4. markup in a button and a select is shown as typed too"):
+        message = await run_act(app=app, act=reply_with_markup)
+        assert await message.text() == MARKUP
+        assert await message.buttons() == [ShownButton(label=MARKUP, disabled=False)]
+        assert await message.options(placeholder=MARKUP) == [MARKUP]
+        assert await page.title() == title
 
 
 async def test_buttons(components_app: ScenarioApp) -> None:
-    """
-    1. A deferred reply becomes the prompt with its buttons and select.
-    2. A disabled button, and a button, select or option that is not there, fail at
-       once, listing what is.
-    3. A click answered with a new message returns that one.
-    4. A click answered with an edit changes the message in place.
-    5. The buttons of a view that replaced the first one can be clicked.
-    """
-    prompt = await components_app.discord.command("components")
-    assert prompt.ephemeral
-    assert await prompt.text() == PROMPT_CONTENT
-    assert [button.label for button in await prompt.buttons()] == [
-        "Press",
-        "Open form",
-        "Refuse",
-        "Swap",
-        "Off",
-        "Silent",
-    ]
-    assert (await prompt.options(placeholder="Pick a letter"))[:2] == ["Alpha", "Beta"]
+    """What a click returns, and what cannot be clicked."""
+    app = components_app
+    with named_step("1. a deferred reply becomes the prompt with its components"):
+        prompt = await app.discord.command("components")
+        assert prompt.ephemeral
+        assert await prompt.text() == PROMPT_CONTENT
+        assert [button.label for button in await prompt.buttons()] == [
+            "Edit",
+            "Open a modal",
+            "Send another",
+            "Replace the view",
+            "Off",
+            "Never answer",
+        ]
+        options = await prompt.options(placeholder="Pick a letter")
+        assert options[:2] == ["Alpha", "Beta"]
 
-    started = time.monotonic()
-    with pytest.raises(
-        ScenarioHarnessError, match=r"'Off' is disabled.*Press, .*Off \(disabled\)"
-    ):
-        await prompt.click(label="Off")
-    assert time.monotonic() - started < AT_ONCE_SECONDS
-    started = time.monotonic()
-    with pytest.raises(ScenarioHarnessError, match=r"'Nope'.*Press, Open form"):
-        await prompt.click(label="Nope")
-    with pytest.raises(ScenarioHarnessError, match=r"'Nope'.*Pick a letter"):
-        await prompt.choose(placeholder="Nope", option="Alpha")
-    with pytest.raises(ScenarioHarnessError, match=r"'Gamma'.*Alpha, Beta"):
-        await prompt.choose(placeholder="Pick a letter", option="Gamma")
-    assert time.monotonic() - started < AT_ONCE_SECONDS
+    with named_step("2. what is disabled or not there fails at once, naming it"):
+        started = time.monotonic()
+        with pytest.raises(
+            ScenarioHarnessError, match=r"'Off' is disabled.*Edit, .*Off \(disabled\)"
+        ):
+            await prompt.click(label="Off")
+        assert time.monotonic() - started < AT_ONCE_SECONDS
+        started = time.monotonic()
+        with pytest.raises(ScenarioHarnessError, match=r"'Nope'.*Edit, Open a modal"):
+            await prompt.click(label="Nope")
+        with pytest.raises(ScenarioHarnessError, match=r"'Nope'.*Pick a letter"):
+            await prompt.choose(placeholder="Nope", option="Alpha")
+        with pytest.raises(ScenarioHarnessError, match=r"'Gamma'.*Alpha, Beta"):
+            await prompt.choose(placeholder="Pick a letter", option="Gamma")
+        assert time.monotonic() - started < AT_ONCE_SECONDS
 
-    refused = await prompt.click(label="Refuse")
-    assert (await refused.text(), refused.ephemeral) == ("refused", True)
-    with pytest.raises(
-        ScenarioHarnessError, match="sent another message, 'refused', instead"
-    ):
-        require_edited_in_place(message=prompt, answer=refused)
-    assert await prompt.text() == PROMPT_CONTENT
+    with named_step("3. a click answered with a new message returns that one"):
+        another = await prompt.click(label="Send another")
+        assert (await another.text(), another.ephemeral) == ("another", True)
+        with pytest.raises(
+            ScenarioHarnessError, match="sent another message, 'another', instead"
+        ):
+            require_edited_in_place(message=prompt, answer=another)
+        assert await prompt.text() == PROMPT_CONTENT
 
-    clicked = await prompt.click(label="Press")
-    require_edited_in_place(message=prompt, answer=clicked)
-    assert await clicked.text() == "clicked"
-    assert await prompt.text() == "clicked"
+    with named_step("4. a click answered with an edit changes the message in place"):
+        edited = await prompt.click(label="Edit")
+        require_edited_in_place(message=prompt, answer=edited)
+        assert await edited.text() == "edited"
+        assert await prompt.text() == "edited"
 
-    swapped = await prompt.click(label="Swap")
-    assert await swapped.buttons() == [ShownButton(label="Again", disabled=False)]
-    again = await swapped.click(label="Again")
-    assert await again.text() == "second view clicked"
+    with named_step("5. the buttons of a view that replaced the first one work"):
+        replaced = await prompt.click(label="Replace the view")
+        assert await replaced.buttons() == [ShownButton(label="Again", disabled=False)]
+        again = await replaced.click(label="Again")
+        assert await again.text() == "second view clicked"
 
 
 async def test_selects(components_app: ScenarioApp) -> None:
-    """
-    1. A pick that is only acknowledged changes nothing.
-    2. A select with a new custom_id starts empty: the same option can be picked.
-    3. A pick sends the option's value.
-    4. An optional select sends each pick; picking the shown one again is refused.
-    5. The two optional selects of /scrape's range picker, on the saved flats page.
-    """
-    owner = components_app.discord
-    prompt = await owner.command("components")
-    same = await prompt.choose(placeholder="Pick a letter", option="Only acknowledged")
-    assert await same.text() == PROMPT_CONTENT
+    """What a pick sends, and when it sends nothing."""
+    app = components_app
+    with named_step("1. a pick that is only acknowledged changes nothing"):
+        prompt = await app.discord.command("components")
+        same = await prompt.choose(
+            placeholder="Pick a letter", option="Only acknowledge"
+        )
+        assert await same.text() == PROMPT_CONTENT
 
-    for _ in range(2):
-        redrawn = await prompt.choose(placeholder="Pick a letter", option="New select")
-        assert await redrawn.text() == PROMPT_CONTENT
+    with named_step("2. a select with a new custom_id starts empty"):
+        # So the same option can be picked in it.
+        for _ in range(2):
+            redrawn = await prompt.choose(
+                placeholder="Pick a letter", option="Draw a new select"
+            )
+            assert await redrawn.text() == PROMPT_CONTENT
 
-    for option, text in (("Alpha", "chose a"), ("Beta", "chose b")):
-        chosen = await prompt.choose(placeholder="Pick a letter", option=option)
-        assert await chosen.text() == text
+    with named_step("3. a pick sends the option's value"):
+        for option, text in (("Alpha", "chose a"), ("Beta", "chose b")):
+            chosen = await prompt.choose(placeholder="Pick a letter", option=option)
+            assert await chosen.text() == text
 
     select = OptionalSelect()
 
-    async def reply(interaction: BotInteraction) -> None:
+    async def reply_with_select(interaction: BotInteraction) -> None:
         view = discord.ui.View()
         view.add_item(select)
         await interaction.response.send_message(PROMPT_CONTENT, view=view)
 
-    prompt = await run_act(app=components_app, act=reply)
-    for option in ("Alpha", "Beta"):
-        same = await prompt.choose(placeholder="Maybe a letter", option=option)
-        assert await same.text() == PROMPT_CONTENT
-    with pytest.raises(ScenarioHarnessError, match=OPTIONAL_OPTION_PICKED_AGAIN):
-        await prompt.choose(placeholder="Maybe a letter", option="Beta")
-    assert select.picks == [["Alpha"], ["Beta"]]
-
-    components_app.sslv.serve(url=FLATS_URL, html=read_fixture("flats_list.html"))
-    prompt = await owner.command("scrape", url=FLATS_URL)
-    await prompt.choose(placeholder="Add filter", option="Istabas")
-    await prompt.choose(placeholder="Istabas: minimum", option="2")
-    await prompt.choose(placeholder="Istabas: maximum", option="4")
-    ranged = await prompt.click(label="Set")
-    assert (await ranged.text()).endswith("\n  Istabas: 2 to 4")
+    with named_step("4. an optional select sends each pick, no shown one again"):
+        prompt = await run_act(app=app, act=reply_with_select)
+        for option in ("Alpha", "Beta"):
+            same = await prompt.choose(placeholder="Maybe a letter", option=option)
+            assert await same.text() == PROMPT_CONTENT
+        with pytest.raises(ScenarioHarnessError, match=OPTIONAL_OPTION_PICKED_AGAIN):
+            await prompt.choose(placeholder="Maybe a letter", option="Beta")
+        assert select.picks == [["Alpha"], ["Beta"]]
 
 
 async def test_modals(components_app: ScenarioApp) -> None:
-    """
-    1. With no modal open there is nothing to submit.
-    2. A button opens one; its answer edits the message.
-    3. A select opens one; picking that option again sends nothing. Assumed:
-       agent_docs/discord_client.md.
-    4. What is typed is checked before it is sent, and an open modal covers the page.
-    """
-    owner = components_app.discord
-    prompt = await owner.command("components")
-    with pytest.raises(ScenarioHarnessError, match="no modal is open"):
-        await owner.submit_modal(values={})
-
+    """Opening a modal, and submitting it."""
+    app = components_app
+    owner = app.discord
     typed = {"First": "one", "Second": "two"}
-    opened = await prompt.click(label="Open form")
-    assert await opened.text() == PROMPT_CONTENT
-    assert await owner.modal_title() == "Echo"
-    answered = await owner.submit_modal(values=typed)
-    assert await answered.text() == "typed one and two"
-    assert await owner.modal_title() is None
+    with named_step("1. with no modal open there is nothing to submit"):
+        prompt = await owner.command("components")
+        with pytest.raises(ScenarioHarnessError, match="no modal is open"):
+            await owner.submit_modal(values={})
 
-    await prompt.choose(placeholder="Pick a letter", option="Form")
-    await owner.submit_modal(values=typed)
-    with pytest.raises(ScenarioHarnessError, match=SAME_OPTION_PICKED):
-        await prompt.choose(placeholder="Pick a letter", option="Form")
-    assert await owner.modal_title() is None
+    with named_step("2. a button opens one, whose answer edits the message"):
+        opened = await prompt.click(label="Open a modal")
+        assert await opened.text() == PROMPT_CONTENT
+        assert await owner.modal_title() == "Echo"
+        answered = await owner.submit_modal(values=typed)
+        assert await answered.text() == "typed one and two"
+        assert await owner.modal_title() is None
 
-    await prompt.click(label="Open form")
-    with pytest.raises(ScenarioHarnessError, match=r"'Third'.*First, Second"):
-        await owner.submit_modal(values={"Third": "x"})
-    with pytest.raises(ScenarioHarnessError, match=r"Second: .* is required"):
-        await owner.submit_modal(values={"First": "one"})
-    with pytest.raises(ScenarioHarnessError, match="'Echo' is open"):
-        await prompt.click(label="Press")
+    with named_step("3. a select opens one; that option again sends nothing"):
+        # Assumed: agent_docs/discord_client.md "Selects".
+        await prompt.choose(placeholder="Pick a letter", option="Open a modal")
+        await owner.submit_modal(values=typed)
+        with pytest.raises(ScenarioHarnessError, match=SAME_OPTION_PICKED):
+            await prompt.choose(placeholder="Pick a letter", option="Open a modal")
+        assert await owner.modal_title() is None
+
+    with named_step("4. what is typed is checked; an open modal covers the page"):
+        await prompt.click(label="Open a modal")
+        with pytest.raises(ScenarioHarnessError, match=r"'Third'.*First, Second"):
+            await owner.submit_modal(values={"Third": "x"})
+        with pytest.raises(ScenarioHarnessError, match=r"Second: .* is required"):
+            await owner.submit_modal(values={"First": "one"})
+        with pytest.raises(ScenarioHarnessError, match="'Echo' is open"):
+            await prompt.click(label="Edit")
 
 
 async def test_acting_after_a_failed_action(components_app: ScenarioApp) -> None:
@@ -614,7 +610,7 @@ async def test_acting_after_a_failed_action(components_app: ScenarioApp) -> None
         await owner.command_menu(typed="/")
 
     async def click() -> None:
-        await prompt.click(label="Press")
+        await prompt.click(label="Edit")
 
     async def options() -> None:
         offered = await prompt.options(placeholder="Pick a letter")
@@ -622,7 +618,7 @@ async def test_acting_after_a_failed_action(components_app: ScenarioApp) -> None
 
     async def choose() -> None:
         # Its answer brings a new select, so it can be picked each time.
-        await prompt.choose(placeholder="Pick a letter", option="New select")
+        await prompt.choose(placeholder="Pick a letter", option="Draw a new select")
 
     async def command() -> None:
         await owner.command("echo quiet")
@@ -644,32 +640,31 @@ async def test_acting_after_a_failed_action(components_app: ScenarioApp) -> None
 
 
 async def test_messages_besides_the_reply(app: ScenarioApp, browser: Browser) -> None:
-    """
-    1. Waiting for a channel message ends when none is posted.
-    2. A channel message with a file.
-    3. Channel messages are returned in order, once each.
-    4. Follow-ups after a reply, each as private as it was sent.
-    5. Waiting for a follow-up ends when there is only a reply.
-    """
-    with pytest.raises(
-        ScenarioHarnessError, match=r"channel message: none .* within 0\.05 seconds"
+    """Channel messages and follow-ups, each returned once and in order."""
+    channel = app.bot.get_partial_messageable(CHANNEL_ID)
+    with (
+        named_step("1. waiting for a channel message ends when none is posted"),
+        pytest.raises(
+            ScenarioHarnessError, match=r"channel message: none .* within 0\.05 seconds"
+        ),
     ):
         await app.discord.next_channel_message(timeout_seconds=0.05)
 
-    channel = app.bot.get_partial_messageable(CHANNEL_ID)
-    await channel.send(
-        "hello", file=discord.File(io.BytesIO(b"a,b\n"), filename="x.csv")
-    )
-    message = await app.discord.next_channel_message()
-    assert message.content == "hello"
-    assert message.files == {"x.csv": b"a,b\n"}
-    assert not message.ephemeral
-    assert await message.text() == "hello\nx.csv\n4 bytes"
+    with named_step("2. a channel message with a file"):
+        await channel.send(
+            "hello", file=discord.File(io.BytesIO(b"a,b\n"), filename="x.csv")
+        )
+        message = await app.discord.next_channel_message()
+        assert message.content == "hello"
+        assert message.files == {"x.csv": b"a,b\n"}
+        assert not message.ephemeral
+        assert await message.text() == "hello\nx.csv\n4 bytes"
 
-    await channel.send("first")
-    await channel.send("second")
-    for text in ("first", "second"):
-        assert await (await app.discord.next_channel_message()).text() == text
+    with named_step("3. channel messages are returned in order, once each"):
+        await channel.send("first")
+        await channel.send("second")
+        for text in ("first", "second"):
+            assert await (await app.discord.next_channel_message()).text() == text
 
     async def reply_and_follow_up(interaction: BotInteraction) -> None:
         await interaction.response.send_message("reply")
@@ -679,20 +674,22 @@ async def test_messages_besides_the_reply(app: ScenarioApp, browser: Browser) ->
     async def shown(message: ShownMessage) -> tuple[str, bool]:
         return await message.text(), message.ephemeral
 
-    reply = await run_act(app=app, act=reply_and_follow_up)
-    private = await app.discord.next_follow_up()
-    public = await app.discord.next_follow_up()
-    assert await shown(reply) == ("reply", False)
-    assert await shown(private) == ("only for you", True)
-    assert await shown(public) == ("for all", False)
-    marked = open_page(browser).locator("article", has_text="Only you can see this")
-    assert await marked.locator(".body").all_inner_texts() == ["only for you"]
+    with named_step("4. follow-ups after a reply, each as private as it was sent"):
+        reply = await run_act(app=app, act=reply_and_follow_up)
+        private = await app.discord.next_follow_up()
+        public = await app.discord.next_follow_up()
+        assert await shown(reply) == ("reply", False)
+        assert await shown(private) == ("only for you", True)
+        assert await shown(public) == ("for all", False)
+        marked = open_page(browser).locator("article", has_text="Only you can see this")
+        assert await marked.locator(".body").all_inner_texts() == ["only for you"]
 
-    await app.discord.command("ping")
-    with pytest.raises(
-        ScenarioHarnessError, match=r"follow-up: none .* within 0\.05 seconds"
-    ):
-        await app.discord.next_follow_up(timeout_seconds=0.05)
+    with named_step("5. waiting for a follow-up ends when there is only a reply"):
+        await app.discord.command("ping")
+        with pytest.raises(
+            ScenarioHarnessError, match=r"follow-up: none .* within 0\.05 seconds"
+        ):
+            await app.discord.next_follow_up(timeout_seconds=0.05)
 
 
 async def test_broken_page(
