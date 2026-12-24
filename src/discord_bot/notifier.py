@@ -4,7 +4,7 @@ import io
 
 import discord
 
-from src.app import CsvFile, ScanStats
+from src.app import CsvFile, ScrapeStats
 from src.discord_bot.formatting import (
     MAX_TARGET_URL_LENGTH,
     search_and_filter_parts,
@@ -17,7 +17,7 @@ SCRAPE_FAILED_MESSAGE = "The scrape failed unexpectedly. See the log."
 CSV_NOT_ATTACHED_LINE = "The CSV could not be attached. See the log."
 
 
-def format_scan_summary(*, stats: ScanStats) -> str:
+def format_scrape_summary(*, stats: ScrapeStats) -> str:
     """One stats line plus a few capped error lines, well under 2000 characters."""
     opening = (
         "Scrape stopped early (a list page failed):"
@@ -64,12 +64,12 @@ class ChannelNotifier:
         self,
         *,
         channel_id: int,
-        stats: ScanStats,
+        stats: ScrapeStats,
         csv_file: CsvFile | None,
         csv_attach_failed: bool = False,
     ) -> None:
         channel = self.__channel(channel_id=channel_id)
-        summary = format_scan_summary(stats=stats)
+        summary = format_scrape_summary(stats=stats)
         if csv_attach_failed:
             summary = f"{summary}\n{CSV_NOT_ATTACHED_LINE}"
         if csv_file is None:

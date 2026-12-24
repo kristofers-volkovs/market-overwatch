@@ -8,14 +8,13 @@ from typing import Protocol, assert_never
 import discord
 
 from src.app import (
-    ChoiceMatch,
     FilterForm,
     FilterInputError,
     build_choice_value,
+    build_matched_choice_value,
     build_range_value,
     build_text_value,
     filter_line,
-    match_choice,
 )
 from src.discord_bot.formatting import link_without_preview, shorten
 from src.products import FilterField, FilterKind, FilterValue
@@ -33,16 +32,9 @@ MAX_PLACEHOLDER_LENGTH = 150
 MAX_FILTER_LINE_LENGTH = 70
 
 
-class ConfirmFilters(Protocol):
-    def __call__(
-        self,
-        *,
-        interaction: discord.Interaction[discord.Client],
-        filters: tuple[FilterValue, ...],
-    ) -> Awaitable[None]: ...
+class SubmitFilters(Protocol):
+    """Runs the command with the chosen filters; returns the reply text, also when it fails."""
 
-
-class ConfirmReply(Protocol):
     def __call__(self, *, filters: tuple[FilterValue, ...]) -> Awaitable[str]: ...
 
 
@@ -53,21 +45,21 @@ class OnClick(Protocol):
 
 
 class FilterPrompt(discord.ui.View):
-    """Ephemeral filter message; `on_confirm` gets the chosen filters and answers the interaction."""
+    """Ephemeral filter message; confirming edits it into the reply of `submit_filters`."""
 
     def __init__(
         self,
         *,
         form: FilterForm,
         confirm_label: str,
-        on_confirm: ConfirmFilters,
+        submit_filters: SubmitFilters,
         pages: int | None = None,
         already_confirmed_reply: str = "Already started.",
     ) -> None:
         super().__init__(timeout=FILTER_PROMPT_TIMEOUT_SECONDS)
         self.__target_url = form.target_url
         self.__pages = pages
-        self.__on_confirm = on_confirm
+        self.__submit_filters = submit_filters
         self.__already_confirmed_reply = already_confirmed_reply
         # Insertion order; setting a field again keeps its place.
         self.__chosen: dict[str, FilterValue] = {}
@@ -114,7 +106,7 @@ class FilterPrompt(discord.ui.View):
         ]
         return "\n".join([heading, *lines])
 
-    async def field_picked(
+    async def open_field_input(
         self, *, interaction: discord.Interaction[discord.Client], field: FilterField
     ) -> None:
         match field.kind:
@@ -163,9 +155,14 @@ class FilterPrompt(discord.ui.View):
         field: FilterField,
         text: str,
     ) -> None:
+        """A `text` field's value, or text naming an option of a long `choice` field."""
+        build_value = (
+            build_text_value
+            if field.kind == FilterKind.TEXT
+            else build_matched_choice_value
+        )
         await self.__store_or_reject(
-            interaction=interaction,
-            build=partial(typed_filter_value, field=field, text=text),
+            interaction=interaction, build=partial(build_value, field=field, text=text)
         )
 
     async def choice_picked(
@@ -180,7 +177,9 @@ class FilterPrompt(discord.ui.View):
             build=partial(build_choice_value, field=field, choice_value=choice_value),
         )
 
-    async def back(self, *, interaction: discord.Interaction[discord.Client]) -> None:
+    async def show_filters(
+        self, *, interaction: discord.Interaction[discord.Client]
+    ) -> None:
         await self.__redraw(interaction=interaction)
 
     async def clear(self, *, interaction: discord.Interaction[discord.Client]) -> None:
@@ -200,7 +199,10 @@ class FilterPrompt(discord.ui.View):
             if isinstance(child, discord.ui.Select | discord.ui.Button):
                 child.disabled = True
         self.stop()
-        await self.__on_confirm(interaction=interaction, filters=self.chosen)
+        reply = await self.__submit_filters(filters=self.chosen)
+        await interaction.response.edit_message(
+            content=reply, view=None, suppress_embeds=True
+        )
 
     async def cancel(self, *, interaction: discord.Interaction[discord.Client]) -> None:
         self.stop()
@@ -210,17 +212,15 @@ class FilterPrompt(discord.ui.View):
         self,
         *,
         interaction: discord.Interaction[discord.Client],
-        build: Callable[[], FilterValue | str],
+        build: Callable[[], FilterValue],
     ) -> None:
-        """Store the built filter and redraw; a FilterInputError or returned text is an ephemeral reply instead."""
+        """Store the built filter and redraw; a FilterInputError is an ephemeral reply instead."""
         try:
-            built = build()
+            filter_value = build()
         except FilterInputError as error:
-            built = error.msg
-        if isinstance(built, str):
-            await interaction.response.send_message(built, ephemeral=True)
+            await interaction.response.send_message(error.msg, ephemeral=True)
             return
-        self.__chosen[built.key] = built
+        self.__chosen[filter_value.key] = filter_value
         await self.__redraw(interaction=interaction)
 
     async def __redraw(
@@ -229,60 +229,29 @@ class FilterPrompt(discord.ui.View):
         await interaction.response.edit_message(content=self.render(), view=self)
 
 
-async def confirm_or_prompt_for_filters(
+async def submit_or_prompt_for_filters(
     *,
     interaction: discord.Interaction[discord.Client],
     form: FilterForm,
     confirm_label: str,
-    confirm_reply: ConfirmReply,
+    submit_filters: SubmitFilters,
     pages: int | None = None,
     already_confirmed_reply: str = "Already started.",
 ) -> None:
-    """Edit the deferred reply into `confirm_reply`'s text when the form has no fields, else into the filter message."""
+    """Submit at once when the form has no fields, else edit the deferred reply into the filter message."""
     if not form.fields:
         await interaction.edit_original_response(
-            content=await confirm_reply(filters=())
+            content=await submit_filters(filters=())
         )
         return
-
-    async def confirm_with_filters(
-        *,
-        interaction: discord.Interaction[discord.Client],
-        filters: tuple[FilterValue, ...],
-    ) -> None:
-        reply = await confirm_reply(filters=filters)
-        await interaction.response.edit_message(
-            content=reply, view=None, suppress_embeds=True
-        )
-
     prompt = FilterPrompt(
         form=form,
         pages=pages,
         confirm_label=confirm_label,
-        on_confirm=confirm_with_filters,
+        submit_filters=submit_filters,
         already_confirmed_reply=already_confirmed_reply,
     )
     await interaction.edit_original_response(content=prompt.render(), view=prompt)
-
-
-def typed_filter_value(*, field: FilterField, text: str) -> FilterValue | str:
-    """A `text` field's value, or the long `choice` field's one option the text matches; else the reply why not."""
-    if field.kind == FilterKind.TEXT:
-        return build_text_value(field=field, text=text)
-    match = match_choice(field=field, text=text)
-    if match.filter_value is None:
-        return no_single_match_reply(field=field, text=text, match=match)
-    return match.filter_value
-
-
-def no_single_match_reply(*, field: FilterField, text: str, match: ChoiceMatch) -> str:
-    no_match = f"{field.label}: no option matches {text.strip()!r}"
-    if not match.suggestions:
-        return no_match
-    suggestions = ", ".join(match.suggestions)
-    if match.suggestions_are_near_misses:
-        return f"{no_match}; did you mean: {suggestions}"
-    return f"{field.label}: several options match: {suggestions}"
 
 
 class CallbackButton(discord.ui.Button[discord.ui.View]):
@@ -319,7 +288,7 @@ class AddFilterSelect(discord.ui.Select[discord.ui.View]):
         self.__fields_by_key = {field.key: field for field in fields}
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:
-        await self.__prompt.field_picked(
+        await self.__prompt.open_field_input(
             interaction=interaction, field=self.__fields_by_key[self.values[0]]
         )
 
@@ -381,7 +350,7 @@ class ChoicePicker(discord.ui.View):
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(timeout=prompt.timeout)
         self.add_item(ChoiceSelect(prompt=prompt, field=field))
-        self.add_item(CallbackButton(label="Back", on_click=prompt.back))
+        self.add_item(CallbackButton(label="Back", on_click=prompt.show_filters))
 
 
 class ChoiceSelect(discord.ui.Select[discord.ui.View]):
@@ -428,7 +397,7 @@ class RangeChoicePicker(discord.ui.View):
                 style=discord.ButtonStyle.primary,
             )
         )
-        self.add_item(CallbackButton(label="Back", on_click=prompt.back))
+        self.add_item(CallbackButton(label="Back", on_click=prompt.show_filters))
 
     async def __submit_picked_range(
         self, *, interaction: discord.Interaction[discord.Client]

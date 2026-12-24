@@ -1,11 +1,12 @@
-"""/overwatch as the owner sees it: invoking add and list, their texts, the tables."""
+"""/overwatch as the owner sees it: its texts, its replies, the tables it writes."""
 
 import re
 
 from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
-from scenarios.harness.driver import DEFERRED_REPLY, MESSAGE_REPLY, BotMessage
+from scenarios.harness.discord.owner import ShownMessage
+from scenarios.harness.discord.rules import DEFER_MESSAGE, SEND_MESSAGE
 
 ADD_LABEL = "Add"
 DUPLICATE_TARGET_MESSAGE = "That target is already watched."
@@ -14,18 +15,18 @@ OVERWATCH_VIDEO_CSV_FILENAME = re.compile(r"sslv-video-overwatch-\d{8}-\d{6}\.cs
 OVERWATCH_TABLES = ("overwatch_targets", "products", "snapshots", "reads", "scans")
 
 
-async def invoke_overwatch_add(*, app: ScenarioApp, **options: str) -> BotMessage:
-    """Invoke /overwatch add and read the message its deferred reply became."""
-    reply = await app.discord.invoke("overwatch add", **options)
-    assert (reply.type, reply.ephemeral) == (DEFERRED_REPLY, True), options
-    return await app.discord.wait_for_original_response(reply=reply)
+async def run_overwatch_add(*, app: ScenarioApp, **options: str) -> ShownMessage:
+    """Type /overwatch add; the ephemeral message its deferred reply became."""
+    reply = await app.owner.command("overwatch add", **options)
+    assert (reply.callback_type, reply.ephemeral) == (DEFER_MESSAGE, True)
+    return reply
 
 
-async def invoke_overwatch_list(*, app: ScenarioApp) -> BotMessage:
-    """Invoke /overwatch list; the ephemeral message it sent."""
-    reply = await app.discord.invoke("overwatch list")
-    assert (reply.type, reply.ephemeral) == (MESSAGE_REPLY, True)
-    return app.discord.message_sent(reply=reply)
+async def run_overwatch_list(*, app: ScenarioApp) -> ShownMessage:
+    """Type /overwatch list; the ephemeral message it sent."""
+    reply = await app.owner.command("overwatch list")
+    assert (reply.callback_type, reply.ephemeral) == (SEND_MESSAGE, True)
+    return reply
 
 
 async def table_counts(*, app: ScenarioApp) -> dict[str, int]:

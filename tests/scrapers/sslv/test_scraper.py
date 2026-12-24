@@ -260,7 +260,7 @@ class TestSearchListing:
         ]
 
 
-class TestDescribeFilters:
+class TestReadFilterFields:
     async def test_category_target_reads_the_first_page_form(
         self, mocker: MockerFixture
     ) -> None:
@@ -271,7 +271,7 @@ class TestDescribeFilters:
         )
         scraper: ScraperProtocol = SslvScraper(client=client)
 
-        fields = await scraper.describe_filters(target=target)
+        fields = await scraper.read_filter_fields(target=target)
 
         assert fetched_urls(client=client) == [first_url]
         assert [field.key for field in fields] == [
@@ -288,7 +288,7 @@ class TestDescribeFilters:
         scraper = SslvScraper(client=client)
         target = resolve_target(url=VIDEO_LIST_URL, search="rtx 3060")
 
-        fields = await scraper.describe_filters(target=target)
+        fields = await scraper.read_filter_fields(target=target)
 
         assert fields == []
         client.fetch.assert_not_awaited()

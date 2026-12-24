@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -18,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from scenarios.harness.database import drop_database, recreate_database
 from src.configs import Settings
 from src.db import (
     OverwatchTarget,
@@ -32,7 +32,6 @@ from src.db import (
 from src.products import RawField
 from src.scrapers.protocols import ScanTarget
 
-MAINTENANCE_DATABASE_NAME = "postgres"
 FIXED_NOW = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
 TARGET = ScanTarget(
     source="sslv",
@@ -51,30 +50,7 @@ type AddStoredRead = Callable[..., Awaitable[Read]]
 @pytest.fixture(scope="session")
 async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     """Create, migrate and finally drop `market_overwatch_test`; yield an engine bound to it."""
-    test_database_name = settings.POSTGRES_DB
-    drop_test_database = f'DROP DATABASE IF EXISTS "{test_database_name}" WITH (FORCE)'
-    create_test_database = f'CREATE DATABASE "{test_database_name}"'
-    maintenance_engine = create_async_engine(
-        settings.database_url(database=MAINTENANCE_DATABASE_NAME),
-        # CREATE/DROP DATABASE cannot run inside a transaction.
-        isolation_level="AUTOCOMMIT",
-        poolclass=NullPool,
-    )
-    try:
-        async with maintenance_engine.connect() as maintenance:
-            await maintenance.execute(text(drop_test_database))
-            await maintenance.execute(text(create_test_database))
-    except Exception as exc:
-        await maintenance_engine.dispose()
-        pytest.fail(
-            f"Cannot prepare test database {test_database_name!r} on "
-            f"{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}: "
-            f"{type(exc).__name__}: {exc}\n"
-            "Is PostgreSQL running? Start it with `make run-db` "
-            "(`make test` does this for you). Check POSTGRES_* in .env.",
-            pytrace=False,
-        )
-
+    await recreate_database(settings=settings)
     # NullPool: no pooled connection outlives its test or blocks the final DROP.
     test_engine = create_async_engine(settings.database_url(), poolclass=NullPool)
     try:
@@ -82,9 +58,7 @@ async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
         yield test_engine
     finally:
         await test_engine.dispose()
-        async with maintenance_engine.connect() as maintenance:
-            await maintenance.execute(text(drop_test_database))
-        await maintenance_engine.dispose()
+        await drop_database(settings=settings)
 
 
 @pytest.fixture

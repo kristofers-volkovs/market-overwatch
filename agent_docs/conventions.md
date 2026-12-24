@@ -25,7 +25,7 @@ No blanket `# type: ignore`. When unavoidable (untyped third party): scoped `[[t
 
 ## Parsing and Mapping
 
-Parsers (ss.lv HTML → Pydantic, selectolax `LexborHTMLParser`) and mappers (`ScrapedProduct` → typed `Product` in `scrapers/sslv/product_mapping.py`; stored rows → `ScanTarget` and `ScrapedProduct`: `scan_target_from_row`, `scraped_from_rows` in `app/stored_rows.py`) are pure functions:
+Parsers (ss.lv HTML → Pydantic, selectolax `LexborHTMLParser`) and mappers (`ScrapedProduct` → typed `Product` in `scrapers/sslv/product_mapping.py`; stored rows → `ScanTarget` and `ScrapedProduct`: `scan_target_from_stored`, `scraped_from_stored` in `app/stored_rows.py`) are pure functions:
 
 - No I/O, no logging, no global state.
 - All inputs explicit args. Wall-clock time passed in, never read inside.
@@ -70,7 +70,7 @@ All in `src.configs.exceptions` unless noted.
 - `describe_exception(exc)` — one line: `compose_message()` for a `BaseAppError`, else `"{ClassName}: {text}"`. Scan error lines use it with whitespace collapsed (`error_line`, `app/listing.py`).
 - `handle_error(exc)` — single renderer for any exception. Per chain link one ERROR line (head, then `  caused by [n] ...`), each followed by its notes outermost first as `while ...`; every line reports the link's raise site as `(file:line)`. Then `Trace:` with full traceback: DEBUG when head is `BaseAppError`, ERROR otherwise (likely bug).
 - Package errors subclass `BaseAppError` in that package's `exceptions.py`: `db` → `StorageError`, `MigrationError`; `scrapers` → `ScraperError`, with each source's error under it (`scrapers/sslv` → `SslvError`); `app` → `InvalidScrapeTargetError`, `FilterFormError` (the form could not be read: owner told `Could not read the filters for that category. See the log.`; or the scraper refused the filters at Start or Add: `Could not apply those filters. See the log.`), `FilterInputError` (owner's filter input unusable; `msg` is shown to the owner as is, starting with the field label), `DuplicateTargetError` (an equal target is already watched), `TargetNotFoundError` (no such target, or it was removed), `ScanAlreadyQueuedError` (the target has a scan waiting or running) — what `discord_bot` catches; and `UnknownSourceError` (`ScraperRegistry` has no scraper for a product's source, a wiring mistake), which `ScrapeService` reports as an error line and a target's CSV as a left-out row; `discord_bot` never catches it by name.
-- Layers above a scraper catch `ScraperError`, never a source's subclass. `TargetResolver` (shared by `ScrapeService` and `OverwatchService`) re-raises a rejected URL as `InvalidScrapeTargetError(exc.msg)` and a failed `describe_filters` or `with_filters` as `FilterFormError` from the cause.
+- Layers above a scraper catch `ScraperError`, never a source's subclass. `TargetResolver` (shared by `ScrapeService` and `OverwatchService`) re-raises a rejected URL as `InvalidScrapeTargetError(exc.msg)` and a failed `read_filter_fields` or `with_filters` as `FilterFormError` from the cause.
 - Raise with cause: `raise StorageError("...") from exc`. Do not repeat the cause's text in the message; it is logged as the next `caused by` link.
 
 `SslvError` adds keyword-only `url`, `status_code`, `retryable`; `compose_message()` pipe-joined. Property `redirected` is true for status 301, 302, 303, 307, 308; `SslvScraper.list_pages` ends the list on one after page 1 (`sslv_site.md` "Pagination").
@@ -80,9 +80,9 @@ All in `src.configs.exceptions` unless noted.
 | HTTP 429, 5xx, `httpx.TransportError` | `True` |
 | Other non-200, redirect, non-HTML 200, non-ss.lv URL | `False` |
 
-`SslvClient.fetch` retries a retryable failure after each wait in `RETRY_WAITS_SECONDS = (5.0, 15.0, 45.0)` (four attempts), logging a WARNING per retry, then raises the last `SslvError`. Waits run outside the gate lock; every attempt still keeps the request spacing. Non-retryable errors raise at once.
+`SpacedRequestSender` (`scrapers/sslv/request_sender.py`), which `SslvClient` and its sessions send through, retries a retryable failure after each wait in `RETRY_WAITS_SECONDS = (5.0, 15.0, 45.0)` (four attempts), logging a WARNING per retry, then raises the last `SslvError`. Waits run outside the gate lock; every attempt still keeps the request spacing. Non-retryable errors raise at once.
 
-`SslvClient.session()` is an async context manager yielding an `SslvSession` for one filtered scan's listing: `fetch` and `redirect_location` (GET, or POST a form; returns the `Location`, `SslvError` when the answer is no redirect or has no `Location`). Session requests go through the same gate and retries. Its cookies live in the session object, are read from each response's `Set-Cookie` and sent as an explicit `Cookie` header on its own requests only; the shared client's jar is cleared after every request, session or not. Closing the block drops the cookies, and a closed session refuses requests. `SslvScraper` closes it before any detail page; detail pages stay cookieless through `fetch`.
+`SslvClient.session()` is an async context manager yielding an `SslvSession` for one filtered scan's listing: `fetch` and `redirect_location` (GET, or POST a form; returns the `Location`, `SslvError` when the answer is no redirect or has no `Location`). Its cookies live in the session object, are read from each response's `Set-Cookie`, a failed attempt's included, and sent as an explicit `Cookie` header on its own requests only; the shared client's jar is cleared after every request, session or not. Closing the block drops the cookies, and a closed session refuses requests. `SslvScraper` closes it before any detail page; detail pages stay cookieless through `fetch`.
 
 ## Logging
 

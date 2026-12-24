@@ -60,17 +60,17 @@ class TestResolve:
         assert raised.value.__cause__ is cause
 
 
-class TestDescribeFilters:
+class TestReadFilterForm:
     async def test_returns_the_fields_of_the_resolved_target(
         self, target_resolver: TargetResolver, scraper_mock: MagicMock
     ) -> None:
-        scraper_mock.describe_filters.return_value = FIELDS
+        scraper_mock.read_filter_fields.return_value = FIELDS
 
-        form = await target_resolver.describe_filters(url=URL, search="rtx 3060")
+        form = await target_resolver.read_filter_form(url=URL, search="rtx 3060")
 
         assert form == FilterForm(target_url=TARGET.display_url, fields=tuple(FIELDS))
         scraper_mock.resolve_target.assert_called_once_with(url=URL, search="rtx 3060")
-        scraper_mock.describe_filters.assert_awaited_once_with(target=TARGET)
+        scraper_mock.read_filter_fields.assert_awaited_once_with(target=TARGET)
 
     async def test_refused_target_raises_invalid_scrape_target(
         self, target_resolver: TargetResolver, scraper_mock: MagicMock
@@ -80,20 +80,20 @@ class TestDescribeFilters:
         )
 
         with pytest.raises(InvalidScrapeTargetError) as raised:
-            await target_resolver.describe_filters(url=URL, search=None)
+            await target_resolver.read_filter_form(url=URL, search=None)
 
         assert raised.value.msg == "search URLs are not supported"
         assert isinstance(raised.value.__cause__, ScraperError)
-        scraper_mock.describe_filters.assert_not_awaited()
+        scraper_mock.read_filter_fields.assert_not_awaited()
 
     async def test_scraper_failure_raises_filter_form_error(
         self, target_resolver: TargetResolver, scraper_mock: MagicMock
     ) -> None:
         cause = ScraperError("no filter form")
-        scraper_mock.describe_filters.side_effect = cause
+        scraper_mock.read_filter_fields.side_effect = cause
 
         with pytest.raises(FilterFormError) as raised:
-            await target_resolver.describe_filters(url=URL, search=None)
+            await target_resolver.read_filter_form(url=URL, search=None)
 
         assert raised.value.msg == "could not read the filter form"
         assert raised.value.__cause__ is cause

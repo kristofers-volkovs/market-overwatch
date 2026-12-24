@@ -5,12 +5,12 @@ from discord import app_commands
 from discord.ext import commands
 
 from src.app import MAX_PAGES, ScrapeService, ScrapeStarted
-from src.discord_bot.filter_view import confirm_or_prompt_for_filters
+from src.discord_bot.filter_view import submit_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
+    describe_target,
     target_error_reply,
-    target_parts,
 )
 from src.discord_bot.permissions import missing_posting_permissions_reply
 from src.products import FilterValue
@@ -19,7 +19,7 @@ START_LABEL = "Start"
 
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
-    parts = target_parts(
+    target_description = describe_target(
         url=started.target_url,
         search=started.search,
         filter_lines=started.filter_lines,
@@ -28,12 +28,12 @@ def format_scrape_started(*, started: ScrapeStarted) -> str:
         # The estimate counts from the scan's start, unknown while it waits.
         return (
             f"Scrape queued behind {started.scans_ahead} scan(s):"
-            f" {parts}, {started.pages} page(s)."
+            f" {target_description}, {started.pages} page(s)."
             " The CSV will be posted in this channel when its turn comes."
         )
     minutes = max(1, round(started.estimated_seconds / 60))
     return (
-        f"Scrape started: {parts}, {started.pages} page(s),"
+        f"Scrape started: {target_description}, {started.pages} page(s),"
         f" about {minutes} min. The CSV will be posted in this channel."
     )
 
@@ -63,7 +63,7 @@ class ScrapeCog(commands.Cog):
             channel_id = interaction.channel_id
             if channel_id is None:
                 raise RuntimeError("the /scrape interaction has no channel id")
-            form = await self.__scrape_service.describe_filters(url=url, search=search)
+            form = await self.__scrape_service.read_filter_form(url=url, search=search)
         except Exception as exc:
             await interaction.edit_original_response(
                 content=target_error_reply(
@@ -74,7 +74,7 @@ class ScrapeCog(commands.Cog):
             )
             return
 
-        async def start_reply(*, filters: tuple[FilterValue, ...]) -> str:
+        async def start_scrape_with_filters(*, filters: tuple[FilterValue, ...]) -> str:
             """Start the scrape; the started text, or the reply for why it did not start."""
             try:
                 started = await self.__scrape_service.start_scrape(
@@ -92,10 +92,10 @@ class ScrapeCog(commands.Cog):
                 )
             return format_scrape_started(started=started)
 
-        await confirm_or_prompt_for_filters(
+        await submit_or_prompt_for_filters(
             interaction=interaction,
             form=form,
             confirm_label=START_LABEL,
-            confirm_reply=start_reply,
+            submit_filters=start_scrape_with_filters,
             pages=pages,
         )

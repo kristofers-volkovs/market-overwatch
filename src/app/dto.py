@@ -2,7 +2,7 @@
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
-from src.products import FilterField, FilterValue
+from src.products import FilterField
 
 
 class StatusReport(BaseModel):
@@ -23,7 +23,7 @@ class CsvFile(BaseModel):
     content: bytes
 
 
-class ScanStats(BaseModel):
+class ScrapeStats(BaseModel):
     """Outcome of one finished scrape."""
 
     model_config = ConfigDict(frozen=True)
@@ -90,20 +90,6 @@ class FilterForm(BaseModel):
     fields: tuple[FilterField, ...]
 
 
-class ChoiceMatch(BaseModel):
-    """Typed text matched against a choice field: the one choice's filter, or labels to suggest.
-
-    `suggestions_are_near_misses` is True when no choice's label contains the text
-    and the suggestions are close spellings.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    filter_value: FilterValue | None
-    suggestions: tuple[str, ...]
-    suggestions_are_near_misses: bool = False
-
-
 class OverwatchTargetAdded(BaseModel):
     """A target stored and its first scan queued."""
 
@@ -143,7 +129,7 @@ class OverwatchTargetPage(BaseModel):
 
     targets: tuple[OverwatchTargetSummary, ...]
     # From 1; 1 when there are no targets.
-    page: int
+    page_number: int
     # 0 when there are no targets.
     page_count: int
 
@@ -155,5 +141,5 @@ class TargetCsv(BaseModel):
 
     csv_file: CsvFile | None
     product_count: int
-    # Rows that could not be typed, logged.
-    rows_left_out: int
+    # Products that could not be typed, logged.
+    products_left_out: int

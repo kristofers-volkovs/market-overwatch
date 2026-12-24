@@ -1,16 +1,13 @@
-from scenarios.harness import BotMessage, ScenarioApp, step
-from scenarios.harness.driver import (
-    MESSAGE_REPLY,
-    STRING_SELECT,
-    components_of_type,
-)
+from scenarios.harness.app import ScenarioApp
 from scenarios.harness.fake_sslv import SESSION_COOKIE_NAME, request_cookies
 from scenarios.harness.filter_prompt import (
     ADD_FILTER,
-    FILTER_LINES,
+    FILTER_SUMMARY,
+    MAXIMUM,
     PRICE,
     add_price_and_condition,
 )
+from scenarios.harness.redraw import click_to_redraw
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
@@ -21,7 +18,7 @@ from scenarios.harness.scrape_command import (
     VIDEO_CSV_FILENAME,
     csv_header,
     csv_rows,
-    invoke_scrape,
+    run_scrape,
 )
 from scenarios.harness.sslv_pages import (
     DETAIL_HTML,
@@ -41,7 +38,7 @@ CATEGORY_SEARCH_URL = (
 )
 FIELD_LABELS = ["Cena", "Marka", "Modelis", "Apjoms, Mb", "Slots", "Stāv."]
 FILTERED_PROMPT = (
-    f"Filters for <{LIST_URL}>, 1 page(s)\n  Cena: max 300\n  Stāv.: lietota"
+    f"Filters for <{LIST_URL}>, 1 page(s)\n  Stāv.: lietota\n  Cena: max 300"
 )
 FILTER_FIELD_NAMES = {
     "topt[8][min]",
@@ -56,24 +53,14 @@ FILTER_FIELD_NAMES = {
 FILTER_SID_COOKIE_NAME = "sid"
 
 
-def select_options(*, message: BotMessage, placeholder: str) -> list[str]:
-    [select] = [
-        select
-        for select in components_of_type(
-            rows=message.components, component_type=STRING_SELECT
-        )
-        if select.get("placeholder") == placeholder
-    ]
-    return [option["label"] for option in select["options"]]
-
-
 async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
     """
     1. /scrape url:<video>: the prompt lists no filters; "Add filter" offers
        Cena, Marka, Modelis, "Apjoms, Mb", Slots, Stāv.
     2. Pick Cena, submit maximum `abc`: a short refusal, the prompt unchanged.
-    3. Pick Cena, submit maximum 300; pick Stāv., choose lietota: the prompt
-       shows both lines.
+    3. Pick Stāv., choose lietota; pick Cena, submit maximum 300: the prompt
+       shows both lines. Stāv. first: the select still shows Cena, and Discord
+       may send nothing when it is picked again (agent_docs/discord_client.md).
     4. Press Start: the started text names both filters, the channel message's
        first line too; the CSV's source_id column equals the row ids of the
        saved filtered page, in order (every detail page is the one saved
@@ -98,34 +85,39 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
     app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
     app.sslv.serve(url=CATEGORY_SEARCH_URL, html=LIST_HTML)
 
-    with step("1. the prompt lists no filters and offers the category's fields"):
-        prompt = await invoke_scrape(app=app, url=LIST_URL)
+    async with app.step(
+        "1. the prompt lists no filters and offers the category's fields"
+    ):
+        prompt = await run_scrape(app=app, url=LIST_URL)
         assert prompt.content == NO_FILTERS_PROMPT
-        assert select_options(message=prompt, placeholder=ADD_FILTER) == FIELD_LABELS
+        assert await prompt.options(placeholder=ADD_FILTER) == FIELD_LABELS
 
-    with step("2. a maximum that is no number is refused, the prompt unchanged"):
-        modal = await app.discord.choose(
-            message=prompt, placeholder=ADD_FILTER, value=PRICE
-        )
-        refused = await app.discord.submit_modal(
-            message=prompt, modal=modal, values=["", "abc"]
-        )
-        assert (refused.type, refused.ephemeral) == (MESSAGE_REPLY, True)
+    async with app.step(
+        "2. a maximum that is no number is refused, the prompt unchanged"
+    ):
+        await prompt.choose(placeholder=ADD_FILTER, option=PRICE)
+        refused = await app.owner.submit_modal(values={MAXIMUM: "abc"})
+        assert refused.ephemeral is True
         assert refused.content == "Cena: whole numbers only"
+        assert await refused.text() == refused.content
+        assert prompt.content == NO_FILTERS_PROMPT
+        assert await prompt.options(placeholder=ADD_FILTER) == FIELD_LABELS
 
-    with step("3. Cena max 300 and Stāv. lietota show in the prompt"):
+    async with app.step("3. Stāv. lietota and Cena max 300 show in the prompt"):
         prompt = await add_price_and_condition(app=app, prompt=prompt)
         assert prompt.content == FILTERED_PROMPT
+        _, *filter_lines = (await prompt.text()).splitlines()
+        assert filter_lines == ["  Stāv.: lietota", "  Cena: max 300"]
 
-    with step("4. Start: started text, channel message and CSV are filtered"):
-        started = await app.discord.click(message=prompt, label=START_LABEL)
-        assert started.content == (
-            f"Scrape started: <{LIST_URL}>, filters {FILTER_LINES}{STARTED_TAIL}"
+    async with app.step("4. Start: started text, channel message and CSV are filtered"):
+        await click_to_redraw(message=prompt, label=START_LABEL)
+        assert prompt.content == (
+            f"Scrape started: <{LIST_URL}>, filters {FILTER_SUMMARY}{STARTED_TAIL}"
         )
-        message = await app.discord.wait_for_channel_message()
+        message = await app.owner.next_channel_message()
         first_line = message.content.splitlines()[0]
         assert first_line.startswith(
-            f"Scrape finished: {LIST_URL} | filters {FILTER_LINES} | pages 1 |"
+            f"Scrape finished: {LIST_URL} | filters {FILTER_SUMMARY} | pages 1 |"
         ), first_line
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
@@ -134,10 +126,10 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         ]
         await app.wait_for_scans_to_end()
 
-    with step("5. ss.lv saw the form, the filter session, then the detail pages"):
-        assert [
-            (request.method, str(request.url)) for request in app.sslv.requests
-        ] == [
+    async with app.step(
+        "5. ss.lv saw the form, the filter session, then the detail pages"
+    ):
+        assert app.sslv.requested() == [
             ("GET", LIST_URL),
             ("GET", LIST_URL),
             ("GET", FILTER_URL),
@@ -161,12 +153,12 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
             if str(request.url) != FILTER_URL:
                 assert "cookie" not in request.headers, request.url
 
-    with step("6. a filter ss.lv did not apply fails the scan, no file"):
+    async with app.step("6. a filter ss.lv did not apply fails the scan, no file"):
         app.sslv.serve_filter(list_url=LIST_URL, html=LIST_HTML)
-        prompt = await invoke_scrape(app=app, url=LIST_URL)
+        prompt = await run_scrape(app=app, url=LIST_URL)
         prompt = await add_price_and_condition(app=app, prompt=prompt)
-        await app.discord.click(message=prompt, label=START_LABEL)
-        message = await app.discord.wait_for_channel_message()
+        await click_to_redraw(message=prompt, label=START_LABEL)
+        message = await app.owner.next_channel_message()
         _, *error_lines = message.content.splitlines()
         assert "| products 0 |" in message.content, message.content
         assert len(error_lines) == 1, error_lines
@@ -176,14 +168,16 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         assert message.files == {}
         await app.wait_for_scans_to_end()
 
-    with step("7. a site-wide search starts at once, without filters or cookies"):
+    async with app.step(
+        "7. a site-wide search starts at once, without filters or cookies"
+    ):
         requests_before = len(app.sslv.requests)
-        started_message = await invoke_scrape(app=app, search="rtx 3060")
+        started_message = await run_scrape(app=app, search="rtx 3060")
         assert started_message.content == (
             f"Scrape started: <{SITE_WIDE_SEARCH_URL}>, search rtx 3060{STARTED_TAIL}"
         )
-        assert started_message.components == []
-        message = await app.discord.wait_for_channel_message()
+        assert not await started_message.has_components()
+        message = await app.owner.next_channel_message()
         [filename] = message.files
         assert SEARCH_CSV_FILENAME.fullmatch(filename), filename
         assert csv_header(message=message) == COMMON_COLUMNS
@@ -197,23 +191,24 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         for request in searched:
             assert "cookie" not in request.headers, request.url
 
-    with step("8. a search inside the category reads its search-result list"):
+    async with app.step("8. a search inside the category reads its search-result list"):
         requests_before = len(app.sslv.requests)
-        started_message = await invoke_scrape(app=app, url=LIST_URL, search="3060")
+        started_message = await run_scrape(app=app, url=LIST_URL, search="3060")
         assert started_message.content.startswith(
             f"Scrape started: <{CATEGORY_SEARCH_URL}>, search 3060, "
         ), started_message.content
-        message = await app.discord.wait_for_channel_message()
+        message = await app.owner.next_channel_message()
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
         await app.wait_for_scans_to_end()
         assert str(app.sslv.requests[requests_before].url) == CATEGORY_SEARCH_URL
 
-    with step("9. neither url nor search is refused without touching ss.lv"):
+    async with app.step("9. neither url nor search is refused without touching ss.lv"):
         requests_before = len(app.sslv.requests)
-        refusal = await invoke_scrape(app=app)
+        refusal = await run_scrape(app=app)
         assert refusal.content == (
             "Cannot scrape that: give a url, search words or both"
         )
+        assert await refusal.text() == refusal.content
         assert len(app.sslv.requests) == requests_before

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 TARGET_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 VIDEO_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 CONFIRM_LABEL = "Start"
+SUBMITTED_REPLY = "Scrape started: ..."
 PRICE_MAX_300 = FilterValue(
     key="topt[8]", label="Cena", maximum="300", display="max 300"
 )
@@ -48,16 +49,16 @@ def form(fields_by_label: dict[str, FilterField]) -> FilterForm:
 
 
 @pytest.fixture
-def on_confirm(mocker: MockerFixture) -> AsyncMock:
-    mock: AsyncMock = mocker.AsyncMock()
+def submit_filters(mocker: MockerFixture) -> AsyncMock:
+    mock: AsyncMock = mocker.AsyncMock(return_value=SUBMITTED_REPLY)
     return mock
 
 
 @pytest.fixture
-async def prompt(form: FilterForm, on_confirm: AsyncMock) -> FilterPrompt:
+async def prompt(form: FilterForm, submit_filters: AsyncMock) -> FilterPrompt:
     """Built inside the event loop, as discord.py needs for stop() to finish the view."""
     return FilterPrompt(
-        form=form, pages=2, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+        form=form, pages=2, confirm_label=CONFIRM_LABEL, submit_filters=submit_filters
     )
 
 
@@ -133,10 +134,13 @@ def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:
 
 class TestLayout:
     def test_heading_names_the_pages_when_given(
-        self, form: FilterForm, on_confirm: AsyncMock
+        self, form: FilterForm, submit_filters: AsyncMock
     ) -> None:
         prompt = FilterPrompt(
-            form=form, pages=3, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+            form=form,
+            pages=3,
+            confirm_label=CONFIRM_LABEL,
+            submit_filters=submit_filters,
         )
 
         assert prompt.render() == (
@@ -144,10 +148,10 @@ class TestLayout:
         )
 
     def test_heading_without_pages_names_only_the_target(
-        self, form: FilterForm, on_confirm: AsyncMock
+        self, form: FilterForm, submit_filters: AsyncMock
     ) -> None:
         prompt = FilterPrompt(
-            form=form, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+            form=form, confirm_label=CONFIRM_LABEL, submit_filters=submit_filters
         )
 
         assert prompt.render() == f"Filters for <{TARGET_URL}>\nNo filters yet."
@@ -177,7 +181,7 @@ class TestLayout:
         )
 
     def test_add_filter_select_offers_the_first_25_fields_and_logs_a_warning(
-        self, on_confirm: AsyncMock, caplog: pytest.LogCaptureFixture
+        self, submit_filters: AsyncMock, caplog: pytest.LogCaptureFixture
     ) -> None:
         fields = tuple(
             FilterField(
@@ -189,7 +193,10 @@ class TestLayout:
 
         with caplog.at_level(logging.WARNING):
             prompt = FilterPrompt(
-                form=form, pages=1, confirm_label=CONFIRM_LABEL, on_confirm=on_confirm
+                form=form,
+                pages=1,
+                confirm_label=CONFIRM_LABEL,
+                submit_filters=submit_filters,
             )
 
         [add_filter] = selects(view=prompt)
@@ -207,12 +214,14 @@ class TestLayout:
         ]
         assert button_labels(view=prompt) == ["Clear", CONFIRM_LABEL, "Cancel"]
 
-    def test_long_labels_are_cut_to_discord_limits(self, on_confirm: AsyncMock) -> None:
+    def test_long_labels_are_cut_to_discord_limits(
+        self, submit_filters: AsyncMock
+    ) -> None:
         field = FilterField(key="long", label="L" * 200, kind=FilterKind.TEXT)
         form = FilterForm(target_url=TARGET_URL, fields=(field,))
 
         prompt = FilterPrompt(
-            form=form, pages=1, confirm_label="C" * 100, on_confirm=on_confirm
+            form=form, pages=1, confirm_label="C" * 100, submit_filters=submit_filters
         )
 
         [add_filter] = selects(view=prompt)
@@ -220,7 +229,7 @@ class TestLayout:
         assert all(len(label or "") <= 80 for label in button_labels(view=prompt))
 
 
-class TestFieldPicked:
+class TestOpenFieldInput:
     async def test_add_filter_pick_opens_the_picked_fields_input(
         self,
         prompt: FilterPrompt,
@@ -240,7 +249,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Cena"],
         )
@@ -257,7 +266,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Modelis"],
         )
@@ -272,7 +281,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Sērija"],
         )
@@ -293,7 +302,7 @@ class TestFieldPicked:
     ) -> None:
         assert len(fields_by_label["Iela"].choices) == 114
 
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Iela"],
         )
@@ -308,7 +317,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Istabas"],
         )
@@ -493,7 +502,7 @@ class TestSetting:
         fields_by_label: dict[str, FilterField],
     ) -> None:
         rooms_field = fields_by_label["Istabas"]
-        await prompt.field_picked(interaction=interaction, field=rooms_field)
+        await prompt.open_field_input(interaction=interaction, field=rooms_field)
         view = swapped_view(interaction=interaction)
         minimum, maximum = selects(view=view)
         pick(select=minimum, values=["2"])
@@ -520,7 +529,7 @@ class TestSetting:
         fields_by_label: dict[str, FilterField],
     ) -> None:
         rooms_field = fields_by_label["Istabas"]
-        await prompt.field_picked(interaction=interaction, field=rooms_field)
+        await prompt.open_field_input(interaction=interaction, field=rooms_field)
         view = swapped_view(interaction=interaction)
         minimum, _ = selects(view=view)
         pick(select=minimum, values=["3"])
@@ -543,13 +552,13 @@ class TestButtons:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Sērija"],
         )
         interaction.response.reset_mock()
 
-        await prompt.back(interaction=interaction)
+        await prompt.show_filters(interaction=interaction)
 
         assert prompt.chosen == ()
         assert_redrawn(interaction=interaction, prompt=prompt)
@@ -574,11 +583,11 @@ class TestButtons:
         assert_redrawn(interaction=interaction, prompt=prompt)
         assert prompt.render().endswith("No filters yet.")
 
-    async def test_confirm_disables_the_prompt_and_hands_over_the_filters(
+    async def test_confirm_submits_the_filters_once_and_becomes_the_reply(
         self,
         prompt: FilterPrompt,
         interaction: MagicMock,
-        on_confirm: AsyncMock,
+        submit_filters: AsyncMock,
         fields_by_label: dict[str, FilterField],
         new_interaction: NewInteraction,
     ) -> None:
@@ -594,8 +603,9 @@ class TestButtons:
         await prompt.confirm(interaction=interaction)
         await prompt.confirm(interaction=second_interaction)
 
-        on_confirm.assert_awaited_once_with(
-            interaction=interaction, filters=(PRICE_MAX_300,)
+        submit_filters.assert_awaited_once_with(filters=(PRICE_MAX_300,))
+        interaction.response.edit_message.assert_awaited_once_with(
+            content=SUBMITTED_REPLY, view=None, suppress_embeds=True
         )
         second_interaction.response.send_message.assert_awaited_once_with(
             "Already started.", ephemeral=True
@@ -605,11 +615,10 @@ class TestButtons:
             isinstance(child, discord.ui.Select | discord.ui.Button) and child.disabled
             for child in prompt.children
         )
-        interaction.response.edit_message.assert_not_awaited()
         interaction.response.send_message.assert_not_awaited()
 
     async def test_cancel_removes_the_components(
-        self, prompt: FilterPrompt, interaction: MagicMock, on_confirm: AsyncMock
+        self, prompt: FilterPrompt, interaction: MagicMock, submit_filters: AsyncMock
     ) -> None:
         await prompt.cancel(interaction=interaction)
 
@@ -617,4 +626,4 @@ class TestButtons:
             content="Cancelled.", view=None
         )
         assert prompt.is_finished()
-        on_confirm.assert_not_awaited()
+        submit_filters.assert_not_awaited()

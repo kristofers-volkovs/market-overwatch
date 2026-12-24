@@ -5,7 +5,6 @@ import re
 import unicodedata
 from typing import NamedTuple
 
-from src.app.dto import ChoiceMatch
 from src.app.exceptions import FilterInputError
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 from src.scrapers.protocols import ScanTarget
@@ -65,52 +64,48 @@ def build_choice_value(*, field: FilterField, choice_value: str) -> FilterValue:
     )
 
 
-def match_choice(*, field: FilterField, text: str) -> ChoiceMatch:
-    """The one choice whose label matches `text` ignoring case and diacritics, else labels to suggest."""
+def build_matched_choice_value(*, field: FilterField, text: str) -> FilterValue:
+    """The one choice whose label matches `text` ignoring case and diacritics.
+
+    FilterInputError when none or several match, naming labels to try instead.
+    """
     trimmed_text = text.strip()
     if not trimmed_text:
         raise FilterInputError(f"{field.label}: give some text")
-    folded_text = fold(text=trimmed_text)
+    folded_text = fold_case_and_diacritics(text=trimmed_text)
     folded_labels_and_choices = [
-        (fold(text=choice.label), choice) for choice in field.choices
+        (fold_case_and_diacritics(text=choice.label), choice)
+        for choice in field.choices
     ]
     first_choice_by_folded_label: dict[str, FilterChoice] = {}
     for folded_label, choice in folded_labels_and_choices:
         first_choice_by_folded_label.setdefault(folded_label, choice)
     exact_choice = first_choice_by_folded_label.get(folded_text)
     if exact_choice is not None:
-        return ChoiceMatch(
-            filter_value=choice_filter_value(field=field, choice=exact_choice),
-            suggestions=(),
-        )
+        return choice_filter_value(field=field, choice=exact_choice)
     containing = [
         choice
         for folded_label, choice in folded_labels_and_choices
         if folded_text in folded_label
     ]
     if len(containing) == 1:
-        return ChoiceMatch(
-            filter_value=choice_filter_value(field=field, choice=containing[0]),
-            suggestions=(),
-        )
+        return choice_filter_value(field=field, choice=containing[0])
     if containing:
-        return ChoiceMatch(
-            filter_value=None,
-            suggestions=tuple(choice.label for choice in containing[:MAX_SUGGESTIONS]),
-        )
-    close_matches = difflib.get_close_matches(
+        labels = ", ".join(choice.label for choice in containing[:MAX_SUGGESTIONS])
+        raise FilterInputError(f"{field.label}: several options match: {labels}")
+    no_match = f"{field.label}: no option matches {trimmed_text!r}"
+    near_misses = difflib.get_close_matches(
         folded_text,
         list(first_choice_by_folded_label),
         n=MAX_SUGGESTIONS,
         cutoff=SUGGESTION_CUTOFF,
     )
-    return ChoiceMatch(
-        filter_value=None,
-        suggestions=tuple(
-            first_choice_by_folded_label[match].label for match in close_matches
-        ),
-        suggestions_are_near_misses=True,
+    if not near_misses:
+        raise FilterInputError(no_match)
+    labels = ", ".join(
+        first_choice_by_folded_label[near_miss].label for near_miss in near_misses
     )
+    raise FilterInputError(f"{no_match}; did you mean: {labels}")
 
 
 def filter_line(*, filter_value: FilterValue) -> str:
@@ -132,7 +127,7 @@ def search_log_text(*, target: ScanTarget) -> str:
     return repr(target.search) if target.search else "none"
 
 
-def fold(*, text: str) -> str:
+def fold_case_and_diacritics(*, text: str) -> str:
     """Casefolded, diacritics removed: 'Brīvības' becomes 'brivibas'."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return "".join(

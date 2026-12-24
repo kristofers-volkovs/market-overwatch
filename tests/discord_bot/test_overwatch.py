@@ -59,7 +59,7 @@ UNEXPECTED_TEXT = "Something went wrong. See the log."
 
 @pytest.fixture
 def cog(overwatch_service_mock: AsyncMock) -> OverwatchCog:
-    overwatch_service_mock.describe_filters.return_value = FilterForm(
+    overwatch_service_mock.read_filter_form.return_value = FilterForm(
         target_url=URL, fields=()
     )
     overwatch_service_mock.add_target.return_value = URL_ADDED
@@ -73,7 +73,7 @@ def component_interaction(new_interaction: NewInteraction) -> MagicMock:
 
 
 def with_fields(*, overwatch_service_mock: AsyncMock) -> None:
-    overwatch_service_mock.describe_filters.return_value = FilterForm(
+    overwatch_service_mock.read_filter_form.return_value = FilterForm(
         target_url=URL, fields=(PRICE, CONDITION)
     )
 
@@ -146,7 +146,7 @@ class TestAddAtOnce:
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
     ) -> None:
-        overwatch_service_mock.describe_filters.return_value = FilterForm(
+        overwatch_service_mock.read_filter_form.return_value = FilterForm(
             target_url=SEARCH_URL, fields=()
         )
         overwatch_service_mock.add_target.return_value = OverwatchTargetAdded(
@@ -204,7 +204,7 @@ class TestAddRefusedBeforeThePrompt:
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
     ) -> None:
-        overwatch_service_mock.describe_filters.side_effect = InvalidScrapeTargetError(
+        overwatch_service_mock.read_filter_form.side_effect = InvalidScrapeTargetError(
             "detail pages are not supported"
         )
 
@@ -222,7 +222,7 @@ class TestAddRefusedBeforeThePrompt:
         interaction: MagicMock,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        overwatch_service_mock.describe_filters.side_effect = FilterFormError(
+        overwatch_service_mock.read_filter_form.side_effect = FilterFormError(
             "could not read the filter form"
         )
 
@@ -243,7 +243,7 @@ class TestAddRefusedBeforeThePrompt:
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
     ) -> None:
-        overwatch_service_mock.describe_filters.side_effect = RuntimeError("secret")
+        overwatch_service_mock.read_filter_form.side_effect = RuntimeError("secret")
 
         await invoke_add(cog=cog, interaction=interaction)
 
@@ -365,12 +365,12 @@ class TestList:
         interaction: MagicMock,
     ) -> None:
         overwatch_service_mock.list_targets.return_value = OverwatchTargetPage(
-            targets=(), page=1, page_count=0
+            targets=(), page_number=1, page_count=0
         )
 
         await invoke_list(cog=cog, interaction=interaction)
 
-        overwatch_service_mock.list_targets.assert_awaited_once_with(page=1)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
         assert sent_reply(interaction=interaction) == (
             "No overwatch targets. Add one with /overwatch add."
         )
@@ -395,7 +395,7 @@ class TestList:
                     product_count=0,
                 ),
             ),
-            page=1,
+            page_number=1,
             page_count=1,
         )
 

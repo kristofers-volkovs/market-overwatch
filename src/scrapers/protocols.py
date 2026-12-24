@@ -39,7 +39,7 @@ class ScraperProtocol(Protocol):
 
     def resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget: ...
 
-    async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]:
+    async def read_filter_fields(self, *, target: ScanTarget) -> list[FilterField]:
         """The filters the target's source offers; empty when it cannot be filtered."""
         ...
 

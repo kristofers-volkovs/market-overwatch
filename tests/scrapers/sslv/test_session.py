@@ -204,6 +204,19 @@ class TestSessionResponses:
         ]
         assert fake_clock.sleeps == [5.0]
 
+    async def test_retry_sends_the_cookies_the_failed_attempt_set(
+        self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies
+    ) -> None:
+        scripted_sslv.queue(
+            httpx.Response(503, headers={"Set-Cookie": "PHPSESSID=abc; path=/"}),
+            redirect_response(location=FILTER_LOCATION),
+        )
+
+        async with sslv_client.session() as session:
+            await session.redirect_location(url=FILTER_URL)
+
+        assert scripted_sslv.requests[1].headers["cookie"] == "PHPSESSID=abc"
+
     async def test_session_refuses_a_non_sslv_url_before_any_request(
         self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies
     ) -> None:

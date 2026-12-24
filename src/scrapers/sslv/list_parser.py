@@ -37,7 +37,7 @@ def parse_listing_rows(*, html: str, page_url: str) -> ParsedListing:
     if head_line is None:
         raise SslvError("no listing table", url=page_url, retryable=False)
     # The first header cell is the ad text column, not a data column.
-    labels = [cell_text(node=cell) for cell in head_line.css("td")[1:]]
+    labels = [node_text(node=cell) for cell in head_line.css("td")[1:]]
     rows: list[ListingRow] = []
     skipped_rows: Counter[str] = Counter()
     for row_node in tree.css("tr[id^=tr_]"):
@@ -60,7 +60,7 @@ def parse_row(*, row_node: LexborNode, labels: list[str]) -> ListingRow | str:
     if len(data_cells) != len(labels):
         return SKIP_COLUMN_MISMATCH
     row_fields = tuple(
-        RawField(key="", label=label, value=cell_text(node=cell))
+        RawField(key="", label=label, value=node_text(node=cell))
         for label, cell in zip(labels, data_cells, strict=True)
     )
     price_texts = [field.value for field in row_fields if field.label == PRICE_HEADER]
@@ -72,7 +72,7 @@ def parse_row(*, row_node: LexborNode, labels: list[str]) -> ListingRow | str:
         source_id=id_match.group(1),
         url=SSLV_ORIGIN + (title_link.attributes.get("href") or ""),
         # Titles hold inner newlines (sslv_site.md "List and Search Rows").
-        title=" ".join(cell_text(node=title_link).split()),
+        title=" ".join(node_text(node=title_link).split()),
         price=price.amount,
         currency=price.currency,
         row_fields=row_fields,
@@ -89,5 +89,5 @@ def parse_total_pages(*, html: str) -> int:
     return int(page_match.group(1)) if page_match else 1
 
 
-def cell_text(*, node: LexborNode) -> str:
+def node_text(*, node: LexborNode) -> str:
     return node.text(separator=" ", strip=True)

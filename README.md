@@ -34,6 +34,9 @@ make run
 | `make check` | Fixes and formats code, then type-checks and checks import rules. Changes files. |
 | `make lint` | The same checks without changing any file. Used by pre-commit. |
 | `make test` | Starts PostgreSQL if needed and runs the tests against a throwaway test database. |
+| `make browser` | Installs the Chromium that `make scenarios` drives. Needed once. |
+| `make scenarios` | Starts PostgreSQL if needed and uses the whole bot through a local look-alike of Discord, in a real browser. Screenshots go to `scenarios/artifacts/`. Do not run it beside `make test`. |
+| `make discord-contract` | Runs `make scenarios`, then checks against real Discord that the look-alike refuses and accepts the same messages. Posts to the channel in `DISCORD_CONTRACT_CHANNEL_ID`, whose name must end in `spam-1`, and deletes what it posted. |
 | `make migrations title="..."` | Brings the dev database to head, then autogenerates the next numbered revision. |
 | `make build` | Builds the Docker images. |
 | `make prod` | Builds and starts the full stack (app and database) in the background. |

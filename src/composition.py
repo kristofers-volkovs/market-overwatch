@@ -84,7 +84,7 @@ async def build_app(
         async with http_client:
             with error_context("building ss.lv client"):
                 sslv_client = SslvClient(
-                    client=http_client,
+                    http_client=http_client,
                     min_delay_seconds=settings.SSLV_REQUEST_DELAY_SECONDS,
                 )
             with error_context("building ss.lv scraper"):

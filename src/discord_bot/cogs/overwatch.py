@@ -6,13 +6,13 @@ from discord.ext import commands
 
 from src.app import MAX_PAGES, OverwatchService, OverwatchTargetAdded
 from src.configs import handle_error
-from src.discord_bot.filter_view import confirm_or_prompt_for_filters
+from src.discord_bot.filter_view import submit_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
     UNEXPECTED_ERROR_MESSAGE,
+    describe_target,
     target_error_reply,
-    target_parts,
 )
 from src.discord_bot.overwatch_view import EMPTY_LIST_MESSAGE, OverwatchListView
 from src.products import FilterValue
@@ -22,11 +22,11 @@ ALREADY_ADDED_MESSAGE = "Already added."
 
 
 def format_target_added(*, added: OverwatchTargetAdded) -> str:
-    parts = target_parts(
+    target_description = describe_target(
         url=added.target_url, search=added.search, filter_lines=added.filter_lines
     )
     return (
-        f"Target added: {parts}. A deep scan of up to {MAX_PAGES} pages"
+        f"Target added: {target_description}. A deep scan of up to {MAX_PAGES} pages"
         " is queued; its data will be under /overwatch list."
     )
 
@@ -52,7 +52,7 @@ class OverwatchCog(commands.Cog):
     ) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            form = await self.__overwatch_service.describe_filters(
+            form = await self.__overwatch_service.read_filter_form(
                 url=url, search=search
             )
         except Exception as exc:
@@ -63,7 +63,7 @@ class OverwatchCog(commands.Cog):
             )
             return
 
-        async def add_reply(*, filters: tuple[FilterValue, ...]) -> str:
+        async def add_target_with_filters(*, filters: tuple[FilterValue, ...]) -> str:
             """Add the target; the confirmation, or the reply for why it was not added."""
             try:
                 added = await self.__overwatch_service.add_target(
@@ -75,11 +75,11 @@ class OverwatchCog(commands.Cog):
                 )
             return format_target_added(added=added)
 
-        await confirm_or_prompt_for_filters(
+        await submit_or_prompt_for_filters(
             interaction=interaction,
             form=form,
             confirm_label=ADD_LABEL,
-            confirm_reply=add_reply,
+            submit_filters=add_target_with_filters,
             already_confirmed_reply=ALREADY_ADDED_MESSAGE,
         )
 
@@ -91,7 +91,7 @@ class OverwatchCog(commands.Cog):
         self, interaction: discord.Interaction[discord.Client]
     ) -> None:
         try:
-            page = await self.__overwatch_service.list_targets(page=1)
+            page = await self.__overwatch_service.list_targets(page_number=1)
         except Exception as exc:
             handle_error(exc)
             await interaction.response.send_message(

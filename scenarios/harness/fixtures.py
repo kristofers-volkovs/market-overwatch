@@ -5,16 +5,25 @@ the harness tests.
 """
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
+from playwright.async_api import Browser
 from pydantic import SecretStr
 
-from scenarios.harness import ScenarioApp, run_scenario_app
+from scenarios.harness.app import (
+    BootedApp,
+    ScenarioApp,
+    run_booted_app,
+    run_scenario_app,
+)
+from scenarios.harness.browser import launch_browser
 from scenarios.harness.ids import (
     GUILD_ID,
     SCENARIO_DATABASE_NAME,
     SCENARIO_TOKEN,
 )
+from scenarios.harness.steps import ARTIFACTS_DIRECTORY
 from src.configs import Settings
 
 
@@ -30,7 +39,37 @@ def scenario_settings(settings: Settings) -> Settings:
 
 
 @pytest.fixture
-async def app(scenario_settings: Settings) -> AsyncIterator[ScenarioApp]:
-    """The real application, booted fresh for one scenario."""
-    async with run_scenario_app(settings=scenario_settings) as scenario_app:
+async def booted_app(scenario_settings: Settings) -> AsyncIterator[BootedApp]:
+    """The real application connected to the fake Discord, booted fresh for one test."""
+    async with run_booted_app(settings=scenario_settings) as app:
+        yield app
+
+
+@pytest.fixture(scope="session")
+async def browser() -> AsyncIterator[Browser]:
+    async with launch_browser() as launched:
+        yield launched
+
+
+@pytest.fixture
+def artifacts_directory(request: pytest.FixtureRequest) -> Path:
+    """Where the test's screenshots and `messages.json` go.
+
+    What is under `ARTIFACTS_DIRECTORY` counts as sent by the bot, so tests of the
+    harness itself override this.
+    """
+    name: str = request.node.name
+    return ARTIFACTS_DIRECTORY / name
+
+
+@pytest.fixture
+async def app(
+    scenario_settings: Settings, browser: Browser, artifacts_directory: Path
+) -> AsyncIterator[ScenarioApp]:
+    """The real application and the owner at its page, booted fresh for one scenario."""
+    async with run_scenario_app(
+        settings=scenario_settings,
+        browser=browser,
+        artifacts_directory=artifacts_directory,
+    ) as scenario_app:
         yield scenario_app

@@ -1,12 +1,12 @@
-"""/scrape as the owner sees it: invoking it, its texts, its CSV."""
+"""/scrape as the owner sees it: its texts, its CSV."""
 
 import csv
 import io
 import re
 
 from scenarios.harness.app import ScenarioApp
-from scenarios.harness.driver import BotMessage
-from scenarios.harness.fake_discord import ChannelMessage
+from scenarios.harness.discord.owner import ShownMessage
+from scenarios.harness.discord.rules import DEFER_MESSAGE
 from scenarios.harness.sslv_pages import LIST_URL
 
 START_LABEL = "Start"
@@ -30,18 +30,21 @@ COMMON_COLUMNS = [
 VIDEO_CARD_COLUMNS = ["brand", "model", "memory_mb", "slot", "condition"]
 
 
-async def invoke_scrape(*, app: ScenarioApp, **options: str | int) -> BotMessage:
-    """Invoke /scrape and read the message its deferred reply became."""
-    reply = await app.discord.invoke("scrape", **options)
-    assert reply.ephemeral is True, options
-    return await app.discord.wait_for_original_response(reply=reply)
+async def run_scrape(*, app: ScenarioApp, **options: str | int) -> ShownMessage:
+    """Type /scrape; the ephemeral message its deferred reply became.
+
+    Every /scrape defers, refused ones too: it may have to read ss.lv first.
+    """
+    reply = await app.owner.command("scrape", **options)
+    assert (reply.callback_type, reply.ephemeral) == (DEFER_MESSAGE, True), options
+    return reply
 
 
-def csv_rows(*, message: ChannelMessage) -> list[dict[str, str]]:
+def csv_rows(*, message: ShownMessage) -> list[dict[str, str]]:
     [csv_bytes] = message.files.values()
     return list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"))))
 
 
-def csv_header(*, message: ChannelMessage) -> list[str]:
+def csv_header(*, message: ShownMessage) -> list[str]:
     [csv_bytes] = message.files.values()
     return next(csv.reader(io.StringIO(csv_bytes.decode("utf-8"))))

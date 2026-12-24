@@ -2,6 +2,8 @@
 
 Stands apart from the numbered build chunks. Can be built before or after any of them.
 
+**Changed 2026-12-24:** the Discord half of this document is replaced by `2026-12-24-discord-look-alike-design.md`. The bot now connects over a gateway, and a browser at a look-alike page takes the place of `invoke`, `click`, `choose` and `submit_modal`. That covers "Fake Discord REST server", "Invoking a command", the login without a gateway under "Booting the application", and `Gateway latency: unknown`. The scenario database, the ss.lv fake and one function of numbered steps per scenario are still as described here. How to write a scenario today: "Scenario Tests" in `agent_docs/testing.md`.
+
 ## Intent
 
 Unit tests call a cog callback with a mocked `Interaction` and a mocked service. Nothing checks the whole wired application: composition root, migrations at start, command registration, command routing, the real service against a real database, and the payload the bot sends back. Scenario tests do that. A scenario is a short list of steps; each step performs one action the way Discord would and then checks the reply and the state.

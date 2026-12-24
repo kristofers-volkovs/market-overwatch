@@ -1,57 +1,51 @@
 import asyncio
-import io
-from collections.abc import AsyncIterator
+import re
 from decimal import Decimal
-from typing import Any
+from pathlib import Path
+from typing import Protocol
 
-import aiohttp
 import discord
+import discord.gateway
 import discord.http
 import httpx
 import pytest
-from discord import app_commands
-from discord.ext import commands
 from pytest_mock import MockerFixture
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from scenarios.harness import driver, step
-from scenarios.harness.app import (
-    ScenarioApp,
-    recreate_scenario_database,
-    run_scenario_app,
-    scenario_database_exists,
+from scenarios.harness.app import BootedApp, run_booted_app
+from scenarios.harness.database import (
+    database_exists,
+    drop_database,
+    recreate_database,
 )
-from scenarios.harness.driver import (
-    DEFERRED_REPLY,
-    MESSAGE_REPLY,
-    MODAL_REPLY,
-    UPDATE_MESSAGE_REPLY,
-    BotMessage,
-)
+from scenarios.harness.discord.owner import position_of
+from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.fake_discord import FakeDiscordServer
 from scenarios.harness.fake_sslv import FakeSslvSite
-from scenarios.harness.ids import (
-    CHANNEL_ID,
-    GUILD_ID,
-    SCENARIO_DATABASE_NAME,
-)
+from scenarios.harness.ids import SCENARIO_DATABASE_NAME
 from scenarios.harness.sslv_pages import (
     LIST_URL,
     fixture_list_rows,
     read_fixture,
     with_row_price,
 )
-from src.app import StatusReport, StatusService
+from scenarios.harness.steps import ScenarioSteps, empty_directory, screenshot_name
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
 from src.scrapers.sslv.list_parser import parse_listing_rows
 
 REAL_DISCORD_BASE = "https://discord.com/api/v10"
-# Fixed, not the patched driver constant: the late reply needs real I/O.
-LATE_REPLY_TIMEOUT_SECONDS = 5.0
+REAL_ON_ERROR = {
+    view_class: view_class.on_error
+    for view_class in (discord.ui.View, discord.ui.Modal)
+}
+# A guard: a failing boot ends within about a second.
+BOOT_FAILURE_TIMEOUT_SECONDS = 10.0
+LOCAL = "127.0.0.1"
+# Gateway close code.
+AUTHENTICATION_FAILED = 4004
 # Long enough for a request that is not held to be answered.
 HELD_REQUEST_CHECK_SECONDS = 0.05
 SSLV_PAGE = "https://www.ss.lv/lv/scenario/sell/"
@@ -61,12 +55,15 @@ SSLV_FILTER_PATH = "/lv/scenario/sell/filter/"
 SSLV_LIST_PATH = "/lv/scenario/sell/"
 FILTERED_HTML = "<p>filtered</p>"
 FILTER_FORM = {"topt[8][min]": "", "topt[8][max]": "300"}
-PROMPT_CONTENT = "Pick something"
+
+
+class ChangeDatabase(Protocol):
+    async def __call__(self, *, settings: Settings) -> None: ...
 
 
 async def create_leftover_scenario_database(*, scenario_settings: Settings) -> None:
     """A scenario database with a stray table, as a crashed earlier run might leave it."""
-    await recreate_scenario_database(settings=scenario_settings)
+    await recreate_database(settings=scenario_settings)
     scenario_engine = create_async_engine(
         scenario_settings.database_url(), poolclass=NullPool
     )
@@ -77,11 +74,56 @@ async def create_leftover_scenario_database(*, scenario_settings: Settings) -> N
         await scenario_engine.dispose()
 
 
+async def stop_the_bot_from_outside(*, app: BootedApp) -> None:
+    """End its connection with a close code discord.py gives up on."""
+    [bot_task] = [
+        task
+        for task in asyncio.all_tasks()
+        if getattr(task.get_coro(), "__qualname__", "") == "Client.start"
+    ]
+    await app.bot.ws.close(code=AUTHENTICATION_FAILED)
+    await asyncio.wait({bot_task}, timeout=BOOT_FAILURE_TIMEOUT_SECONDS)
+    assert bot_task.done()
+
+
+def assert_nothing_is_left_patched() -> None:
+    assert discord.http.Route.BASE == REAL_DISCORD_BASE
+    assert (
+        str(discord.gateway.DiscordWebSocket.DEFAULT_GATEWAY)
+        == "wss://gateway.discord.gg/"
+    )
+    for view_class, on_error in REAL_ON_ERROR.items():
+        assert view_class.on_error is on_error
+
+
+class TestDatabase:
+    @pytest.mark.parametrize("change", [recreate_database, drop_database])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "market_overwatch",
+            "market_overwatch_test_2",
+            'market_overwatch" WITH (FORCE) -- _test',
+        ],
+    )
+    async def test_a_real_database_is_never_dropped(
+        self, settings: Settings, change: ChangeDatabase, name: str
+    ) -> None:
+        # Nothing answers there, so a missing refusal could do no harm either.
+        elsewhere = settings.model_copy(
+            update={"POSTGRES_DB": name, "POSTGRES_HOST": "nowhere.invalid"}
+        )
+        with pytest.raises(
+            ScenarioHarnessError, match=re.escape(f"{name!r} is not dropped")
+        ):
+            await change(settings=elsewhere)
+
+
 class TestBoot:
     async def test_migrates_scenario_database(
-        self, app: ScenarioApp, head_revision: str
+        self, booted_app: BootedApp, head_revision: str
     ) -> None:
-        async with app.session_factory() as session:
+        async with booted_app.session_factory() as session:
             assert (
                 await session.scalar(text("SELECT current_database()"))
                 == SCENARIO_DATABASE_NAME
@@ -96,7 +138,7 @@ class TestBoot:
     ) -> None:
         await create_leftover_scenario_database(scenario_settings=scenario_settings)
         async with (
-            run_scenario_app(settings=scenario_settings) as app,
+            run_booted_app(settings=scenario_settings) as app,
             app.session_factory() as session,
         ):
             assert await session.scalar(text("SELECT to_regclass('leftover')")) is None
@@ -107,10 +149,10 @@ class TestIsolation:
         self, scenario_settings: Settings
     ) -> None:
         with pytest.raises(RuntimeError, match="boom"):
-            async with run_scenario_app(settings=scenario_settings):
+            async with run_booted_app(settings=scenario_settings):
                 raise RuntimeError("boom")
-        assert discord.http.Route.BASE == REAL_DISCORD_BASE
-        assert not await scenario_database_exists(settings=scenario_settings)
+        assert_nothing_is_left_patched()
+        assert not await database_exists(settings=scenario_settings)
 
     async def test_cleans_up_when_boot_raises(
         self, scenario_settings: Settings, mocker: MockerFixture
@@ -118,154 +160,88 @@ class TestIsolation:
         mocker.patch.object(
             OverwatchBot, "setup_hook", side_effect=RuntimeError("boot boom")
         )
-        with pytest.raises(RuntimeError, match="boot boom"):
-            async with run_scenario_app(settings=scenario_settings):
-                pass
-        assert discord.http.Route.BASE == REAL_DISCORD_BASE
-        assert not await scenario_database_exists(settings=scenario_settings)
+        async with asyncio.timeout(BOOT_FAILURE_TIMEOUT_SECONDS):
+            with pytest.raises(RuntimeError, match="boot boom"):
+                async with run_booted_app(settings=scenario_settings):
+                    pass
+        assert_nothing_is_left_patched()
+        assert not await database_exists(settings=scenario_settings)
 
-    async def test_unknown_route_fails_the_scenario(
+    @pytest.mark.parametrize(
+        "hangs_up",
+        [
+            pytest.param(False, id="bot waiting for an answer"),
+            pytest.param(True, id="bot sleeping before the next attempt"),
+        ],
+    )
+    async def test_cleans_up_when_the_gateway_never_connects(
+        self, scenario_settings: Settings, mocker: MockerFixture, hangs_up: bool
+    ) -> None:
+        connections: list[asyncio.StreamWriter] = []
+
+        def accept(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            connections.append(writer)
+            if hangs_up:
+                writer.close()
+
+        silent_server = await asyncio.start_server(accept, LOCAL, 0)
+        # A wait for the next attempt would outlast the guard below.
+        mocker.patch("discord.client.ExponentialBackoff.delay", return_value=3600.0)
+        port = silent_server.sockets[0].getsockname()[1]
+        mocker.patch.object(
+            FakeDiscordServer,
+            "gateway_url",
+            new_callable=mocker.PropertyMock,
+            return_value=f"ws://{LOCAL}:{port}/",
+        )
+        tasks_before = asyncio.all_tasks()
+        async with asyncio.timeout(BOOT_FAILURE_TIMEOUT_SECONDS):
+            with pytest.raises(
+                ScenarioHarnessError, match=r"did not connect .* within 0\.2 seconds"
+            ):
+                async with run_booted_app(
+                    settings=scenario_settings, connect_timeout_seconds=0.2
+                ):
+                    pass
+        assert connections, "the bot never tried the gateway"
+        for connection in connections:
+            connection.close()
+        silent_server.close()
+        assert asyncio.all_tasks() <= tasks_before
+        assert_nothing_is_left_patched()
+        assert not await database_exists(settings=scenario_settings)
+
+    async def test_failed_assertion_names_what_went_wrong_beside_it(
         self, scenario_settings: Settings
     ) -> None:
-        with pytest.raises(
-            ScenarioHarnessError, match=r"GET /api/v10/scenario/unknown"
-        ):
-            async with run_scenario_app(settings=scenario_settings) as app:
+        """pytest.fail and pytest.raises raise what is no Exception."""
+        with pytest.raises(pytest.fail.Exception, match="nope") as raised:
+            async with run_booted_app(settings=scenario_settings) as app:
                 with pytest.raises(discord.HTTPException):
                     await app.bot.http.request(
                         discord.http.Route("GET", "/scenario/unknown")
                     )
+                await stop_the_bot_from_outside(app=app)
+                pytest.fail("nope")
+        bot_note, problem_note = raised.value.__notes__
+        assert bot_note.startswith("the bot stopped: ConnectionClosed")
+        assert "GET /api/v10/scenario/unknown" in problem_note
+        assert_nothing_is_left_patched()
 
-
-class TestFakeDiscordServer:
-    async def test_records_empty_json_body_on_unknown_route(self) -> None:
-        server = FakeDiscordServer()
-        await server.start()
-        try:
-            async with (
-                aiohttp.ClientSession() as client,
-                client.post(
-                    f"{server.base_url}/scenario/empty",
-                    data=b"",
-                    headers={"content-type": "application/json"},
-                ) as response,
-            ):
-                assert response.status == 404
-            [recorded] = server.unknown_requests
-            assert recorded.path == "/api/v10/scenario/empty"
-            assert recorded.body is None
-        finally:
-            await server.stop()
-
-    async def test_original_response_edits_answer_one_message(self) -> None:
-        server = FakeDiscordServer()
-        await server.start()
-        original = f"{server.base_url}/webhooks/1/scenario-token/messages/@original"
-        components = [{"type": 1, "components": []}]
-        try:
-            async with aiohttp.ClientSession() as client:
-                async with client.patch(
-                    original, json={"content": "first", "components": components}
-                ) as response:
-                    first_edit = await response.json()
-                async with client.patch(original, json={"components": []}) as response:
-                    second_edit = await response.json()
-            assert first_edit["components"] == components
-            assert (second_edit["id"], second_edit["content"]) == (
-                first_edit["id"],
-                "first",
-            )
-            assert second_edit["components"] == []
-            assert (
-                await server.wait_for_original_response(token="scenario-token")
-                == second_edit
-            )
-            assert server.unknown_requests == []
-        finally:
-            await server.stop()
-
-
-class TestInvoke:
-    async def test_returns_the_recorded_reply(self, app: ScenarioApp) -> None:
-        reply = await app.discord.invoke("ping")
-        assert reply.type == MESSAGE_REPLY
-        assert reply.ephemeral is True
-        assert reply.content is not None and reply.content.startswith("Pong!")
-        assert reply.payload["data"]["content"] == reply.content
-
-    async def test_unknown_command_lists_synced_names(self, app: ScenarioApp) -> None:
-        with pytest.raises(ScenarioHarnessError, match=r"'nope'.*ping"):
-            await app.discord.invoke("nope")
-
-    async def test_command_that_raises_reports_the_error(
-        self, app: ScenarioApp, mocker: MockerFixture
+    async def test_bot_stopping_fails_a_scenario_that_would_pass(
+        self, scenario_settings: Settings
     ) -> None:
-        mocker.patch.object(
-            StatusService, "get_status", side_effect=RuntimeError("boom")
-        )
-        with pytest.raises(ScenarioHarnessError, match=r"ping.*RuntimeError.*boom"):
-            await app.discord.invoke("ping")
+        with pytest.raises(discord.ConnectionClosed):
+            async with run_booted_app(settings=scenario_settings) as app:
+                await stop_the_bot_from_outside(app=app)
 
-    async def test_missing_reply_times_out_with_a_hint(
-        self,
-        app: ScenarioApp,
-        mocker: MockerFixture,
-        monkeypatch: pytest.MonkeyPatch,
+    async def test_leaves_no_task_of_the_bot_running(
+        self, scenario_settings: Settings
     ) -> None:
-        monkeypatch.setattr(driver, "REPLY_TIMEOUT_SECONDS", 0.05)
-        release = asyncio.Event()
-
-        async def hang() -> StatusReport:
-            await release.wait()
-            return StatusReport(database_ok=True, migration_revision=None)
-
-        mocker.patch.object(StatusService, "get_status", side_effect=hang)
-        with pytest.raises(
-            ScenarioHarnessError,
-            match=r"/ping sent no reply within 0\.05 seconds.*outside the command tree",
-        ):
-            await app.discord.invoke("ping")
-        # Let the command finish so no task is left pending at teardown.
-        release.set()
-        async with asyncio.timeout(LATE_REPLY_TIMEOUT_SECONDS):
-            # First id holds because `app` is function-scoped: fresh driver per test.
-            await app.server.wait_for_callback(
-                interaction_id=driver.FIRST_INTERACTION_ID
-            )
-
-
-class TestChannelMessages:
-    async def test_records_multipart_message_with_file(self, app: ScenarioApp) -> None:
-        channel = app.bot.get_partial_messageable(CHANNEL_ID)
-        sent = await channel.send(
-            "hello", file=discord.File(io.BytesIO(b"a,b\n"), filename="x.csv")
-        )
-        message = await app.discord.wait_for_channel_message()
-        assert message.content == "hello"
-        assert message.files == {"x.csv": b"a,b\n"}
-        # The fake's answer parsed into a real discord.Message.
-        assert sent.content == "hello"
-        assert [attachment.filename for attachment in sent.attachments] == ["x.csv"]
-
-    async def test_records_json_message_without_file(self, app: ScenarioApp) -> None:
-        await app.bot.get_partial_messageable(CHANNEL_ID).send("plain")
-        message = await app.discord.wait_for_channel_message()
-        assert message.content == "plain"
-        assert message.files == {}
-
-    async def test_returns_messages_in_order_once_each(self, app: ScenarioApp) -> None:
-        channel = app.bot.get_partial_messageable(CHANNEL_ID)
-        await channel.send("first")
-        await channel.send("second")
-        first = await app.discord.wait_for_channel_message()
-        second = await app.discord.wait_for_channel_message()
-        assert [first.content, second.content] == ["first", "second"]
-
-    async def test_times_out_when_nothing_is_sent(self, app: ScenarioApp) -> None:
-        with pytest.raises(
-            ScenarioHarnessError, match=r"no message in channel .* within 0\.05 seconds"
-        ):
-            await app.discord.wait_for_channel_message(timeout_seconds=0.05)
+        tasks_before = asyncio.all_tasks()
+        async with run_booted_app(settings=scenario_settings):
+            assert asyncio.all_tasks() > tasks_before
+        assert asyncio.all_tasks() <= tasks_before
 
 
 class TestFakeSslvSite:
@@ -324,274 +300,112 @@ class TestFakeSslvSite:
         assert len(site.requests) == 1
 
 
-class TestStep:
-    def test_failure_carries_the_step_title(self) -> None:
-        with pytest.raises(AssertionError) as raised, step("2. /ping replies"):
-            raise AssertionError("wrong content")
-        assert "scenario step failed: 2. /ping replies" in raised.value.__notes__
+class TestPositionOf:
+    def test_finds_the_only_one_of_that_name(self) -> None:
+        assert position_of(name="b", names=["a", "b", "a"], place="the list") == 1
 
-    def test_passing_step_is_silent(self) -> None:
-        with step("1. boot"):
-            pass
-
-
-class EchoModal(discord.ui.Modal, title="Echo"):
-    first: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(label="First")
-    second: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
-        label="Second"
-    )
-
-    async def on_submit(
-        self, interaction: discord.Interaction[discord.Client], /
-    ) -> None:
-        await interaction.response.edit_message(
-            content=f"typed {self.first.value} and {self.second.value}"
-        )
-
-
-class SecondView(discord.ui.View):
-    @discord.ui.button(label="Again")
-    async def again(
-        self,
-        interaction: discord.Interaction[discord.Client],
-        _button: discord.ui.Button[discord.ui.View],
-    ) -> None:
-        await interaction.response.edit_message(content="second view clicked")
-
-
-class ComponentsView(discord.ui.View):
-    """One select and buttons; each answers naming what it received."""
-
-    @discord.ui.select(
-        placeholder="Pick a letter",
-        options=[
-            discord.SelectOption(label="Alpha", value="a"),
-            discord.SelectOption(label="Beta", value="b"),
+    @pytest.mark.parametrize(
+        ("name", "names", "told"),
+        [
+            ("a", ["a", "b", "a"], "2 'a' in the list; it has: a, b, a"),
+            ("c", ["a", "b"], "no 'c' in the list; it has: a, b"),
+            ("c", [], "no 'c' in the list; it has: nothing"),
         ],
     )
-    async def letter(
-        self,
-        interaction: discord.Interaction[discord.Client],
-        select: discord.ui.Select[discord.ui.View],
+    def test_any_other_count_is_an_error(
+        self, name: str, names: list[str], told: str
     ) -> None:
-        await interaction.response.edit_message(content=f"chose {select.values[0]}")
-
-    @discord.ui.button(label="Press")
-    async def press(
-        self,
-        interaction: discord.Interaction[discord.Client],
-        _button: discord.ui.Button[discord.ui.View],
-    ) -> None:
-        await interaction.response.edit_message(content="clicked")
-
-    @discord.ui.button(label="Open form")
-    async def open_form(
-        self,
-        interaction: discord.Interaction[discord.Client],
-        _button: discord.ui.Button[discord.ui.View],
-    ) -> None:
-        await interaction.response.send_modal(EchoModal())
-
-    @discord.ui.button(label="Refuse")
-    async def refuse(
-        self,
-        interaction: discord.Interaction[discord.Client],
-        _button: discord.ui.Button[discord.ui.View],
-    ) -> None:
-        await interaction.response.send_message("refused", ephemeral=True)
-
-    @discord.ui.button(label="Swap")
-    async def swap(
-        self,
-        interaction: discord.Interaction[discord.Client],
-        _button: discord.ui.Button[discord.ui.View],
-    ) -> None:
-        await interaction.response.edit_message(view=SecondView())
+        with pytest.raises(ScenarioHarnessError, match=f"^{told}$"):
+            position_of(name=name, names=names, place="the list")
 
 
-class ComponentsCog(commands.Cog):
-    @app_commands.command(name="components", description="Throwaway: a view.")
-    async def components(
-        self, interaction: discord.Interaction[discord.Client]
-    ) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        await interaction.edit_original_response(
-            content=PROMPT_CONTENT, view=ComponentsView()
-        )
+class TestScreenshotName:
+    @pytest.mark.parametrize(
+        ("title", "name"),
+        [
+            ("2. /ping replies: health?", "02-ping-replies-health.png"),
+            ("20 pages at most", "02-20-pages-at-most.png"),
+            ("2. " + "long " * 30, "02" + "-long" * 14 + "-lon.png"),
+        ],
+    )
+    def test_is_a_plain_file_name(self, title: str, name: str) -> None:
+        assert screenshot_name(number=2, title=title) == name
+        assert len(name) <= 80
 
 
-async def sync_throwaway_cog(*, app: ScenarioApp, cog: commands.Cog) -> None:
-    await app.bot.add_cog(cog)
-    guild = discord.Object(id=GUILD_ID)
-    app.bot.tree.copy_global_to(guild=guild)
-    await app.bot.tree.sync(guild=guild)
+def file_names(directory: Path) -> list[str]:
+    return sorted(path.name for path in directory.iterdir())
 
 
-@pytest.fixture
-async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
-    """The scenario app with the throwaway /components command synced."""
-    await sync_throwaway_cog(app=app, cog=ComponentsCog())
-    yield app
+async def write_screenshot(*, path: Path) -> None:
+    await asyncio.to_thread(path.write_bytes, b"screenshot")
 
 
-async def open_prompt(*, app: ScenarioApp) -> BotMessage:
-    reply = await app.discord.invoke("components")
-    return await app.discord.wait_for_original_response(reply=reply)
+async def fail_to_take_a_screenshot(*, path: Path) -> None:
+    error = OSError(f"no screenshot at {path.name}")
+    error.add_note("why there is none")
+    raise error
 
 
-def component_labels(*, components: list[dict[str, Any]]) -> list[str]:
-    return [
-        component.get("label") or component.get("placeholder") or ""
-        for row in components
-        for component in row["components"]
-    ]
-
-
-class TestComponents:
-    async def test_deferred_reply_then_original_response(
-        self, components_app: ScenarioApp
-    ) -> None:
-        reply = await components_app.discord.invoke("components")
-        assert reply.type == DEFERRED_REPLY
-        assert reply.ephemeral is True
-        message = await components_app.discord.wait_for_original_response(reply=reply)
-        assert message.content == PROMPT_CONTENT
-        assert component_labels(components=message.components) == [
-            "Pick a letter",
-            "Press",
-            "Open form",
-            "Refuse",
-            "Swap",
+class TestScreenshotSteps:
+    async def test_each_step_leaves_a_screenshot(self, tmp_path: Path) -> None:
+        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_screenshot)
+        async with steps.step("1. boot"):
+            assert file_names(tmp_path) == []
+        async with steps.step("2. /ping"):
+            pass
+        assert file_names(tmp_path) == [
+            "01-boot.png",
+            "02-ping.png",
         ]
 
-    async def test_click_reaches_the_button_callback(
-        self, components_app: ScenarioApp
+    @pytest.mark.parametrize("error_type", [AssertionError, pytest.fail.Exception])
+    async def test_failing_step_leaves_a_screenshot_and_its_title(
+        self, tmp_path: Path, error_type: type[BaseException]
     ) -> None:
-        message = await open_prompt(app=components_app)
-        reply = await components_app.discord.click(message=message, label="Press")
-        assert (reply.type, reply.content) == (UPDATE_MESSAGE_REPLY, "clicked")
+        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_screenshot)
+        with pytest.raises(error_type) as raised:
+            async with steps.step("1. /ping"):
+                raise error_type("wrong")
+        assert raised.value.__notes__ == ["scenario step failed: 1. /ping"]
+        assert file_names(tmp_path) == ["01-ping.png"]
 
-    async def test_choose_reaches_the_select_callback(
-        self, components_app: ScenarioApp
+    async def test_broken_screenshot_does_not_hide_the_failure(
+        self, tmp_path: Path
     ) -> None:
-        message = await open_prompt(app=components_app)
-        by_value = await components_app.discord.choose(
-            message=message, placeholder="Pick a letter", value="a"
+        steps = ScenarioSteps(
+            directory=tmp_path, take_screenshot=fail_to_take_a_screenshot
         )
-        by_label = await components_app.discord.choose(
-            message=message, placeholder="Pick a letter", value="Beta"
+        with pytest.raises(AssertionError, match="wrong") as raised:
+            async with steps.step("1. /ping"):
+                raise AssertionError("wrong")
+        assert raised.value.__notes__ == [
+            "scenario step failed: 1. /ping",
+            "at its screenshot: OSError: no screenshot at 01-ping.png\nwhy there is none",
+        ]
+
+    async def test_broken_screenshot_fails_a_step_that_passed(
+        self, tmp_path: Path
+    ) -> None:
+        steps = ScenarioSteps(
+            directory=tmp_path, take_screenshot=fail_to_take_a_screenshot
         )
-        assert (by_value.type, by_value.content) == (UPDATE_MESSAGE_REPLY, "chose a")
-        assert by_label.content == "chose b"
+        with pytest.raises(OSError, match="no screenshot") as raised:
+            async with steps.step("1. /ping"):
+                pass
+        assert raised.value.__notes__ == [
+            "why there is none",
+            "at the screenshot after scenario step: 1. /ping",
+        ]
 
-    async def test_modal_round_trip(self, components_app: ScenarioApp) -> None:
-        message = await open_prompt(app=components_app)
-        modal = await components_app.discord.click(message=message, label="Open form")
-        assert modal.type == MODAL_REPLY
-        reply = await components_app.discord.submit_modal(
-            message=message, modal=modal, values=["one", "two"]
-        )
-        assert (reply.type, reply.content) == (
-            UPDATE_MESSAGE_REPLY,
-            "typed one and two",
-        )
-
-    async def test_new_ephemeral_message_reads_as_a_reply(
-        self, components_app: ScenarioApp
-    ) -> None:
-        message = await open_prompt(app=components_app)
-        reply = await components_app.discord.click(message=message, label="Refuse")
-        assert (reply.type, reply.content, reply.ephemeral) == (
-            MESSAGE_REPLY,
-            "refused",
-            True,
-        )
-
-    async def test_replaced_view_is_clickable(
-        self, components_app: ScenarioApp
-    ) -> None:
-        message = await open_prompt(app=components_app)
-        swapped = await components_app.discord.click(message=message, label="Swap")
-        picker = components_app.discord.message_from(reply=swapped, previous=message)
-        assert picker.id == message.id
-        assert picker.content == PROMPT_CONTENT
-        assert component_labels(components=picker.components) == ["Again"]
-        reply = await components_app.discord.click(message=picker, label="Again")
-        assert reply.content == "second view clicked"
-
-    async def test_unknown_label_lists_the_labels_present(
-        self, components_app: ScenarioApp
-    ) -> None:
-        message = await open_prompt(app=components_app)
-        with pytest.raises(
-            ScenarioHarnessError, match=r"'Nope'.*Press, Open form, Refuse, Swap"
-        ):
-            await components_app.discord.click(message=message, label="Nope")
-
-    async def test_unknown_option_lists_the_options_present(
-        self, components_app: ScenarioApp
-    ) -> None:
-        message = await open_prompt(app=components_app)
-        with pytest.raises(ScenarioHarnessError, match=r"'Gamma'.*Alpha \(a\)"):
-            await components_app.discord.choose(
-                message=message, placeholder="Pick a letter", value="Gamma"
-            )
-
-
-class EchoCog(commands.Cog):
-    echo = app_commands.Group(name="echo", description="Throwaway: subcommands.")
-
-    @echo.command(name="say", description="Throwaway: repeat the text.")
-    async def say(
-        self, interaction: discord.Interaction[discord.Client], text: str
-    ) -> None:
-        await interaction.response.send_message(
-            f"said {text}", view=SecondView(), ephemeral=True
-        )
-
-    @echo.command(name="quiet", description="Throwaway: say nothing much.")
-    async def quiet(self, interaction: discord.Interaction[discord.Client]) -> None:
-        await interaction.response.send_message("shh", ephemeral=True)
-
-
-@pytest.fixture
-async def subcommands_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
-    """The scenario app with the throwaway /echo group synced."""
-    await sync_throwaway_cog(app=app, cog=EchoCog())
-    yield app
-
-
-class TestSubcommands:
-    async def test_name_with_a_space_invokes_the_subcommand(
-        self, subcommands_app: ScenarioApp
-    ) -> None:
-        quiet = await subcommands_app.discord.invoke("echo quiet")
-        assert quiet.content == "shh"
-
-    async def test_unknown_subcommand_lists_the_subcommands(
-        self, subcommands_app: ScenarioApp
-    ) -> None:
-        with pytest.raises(ScenarioHarnessError, match=r"'shout'.*/echo.*say, quiet"):
-            await subcommands_app.discord.invoke("echo shout")
-
-
-class TestMessageSent:
-    async def test_view_sent_in_a_new_message_is_clickable(
-        self, subcommands_app: ScenarioApp
-    ) -> None:
-        said = await subcommands_app.discord.invoke("echo say", text="hi")
-        message = subcommands_app.discord.message_sent(reply=said)
-        assert message.content == "said hi"
-        assert component_labels(components=message.components) == ["Again"]
-        reply = await subcommands_app.discord.click(message=message, label="Again")
-        assert reply.content == "second view clicked"
-
-    async def test_message_sent_refuses_a_reply_of_another_type(
-        self, components_app: ScenarioApp
-    ) -> None:
-        deferred = await components_app.discord.invoke("components")
-        with pytest.raises(ScenarioHarnessError, match=r"type 5 .*\(type 4\)"):
-            components_app.discord.message_sent(reply=deferred)
+    async def test_next_run_replaces_the_screenshots(self, tmp_path: Path) -> None:
+        directory = tmp_path / "artifacts" / "test_ping"
+        for title in ("1. old", "1. new"):
+            empty_directory(directory)
+            steps = ScenarioSteps(directory=directory, take_screenshot=write_screenshot)
+            async with steps.step(title):
+                pass
+        assert file_names(directory) == ["01-new.png"]
 
 
 async def get_post_get_filter_page(

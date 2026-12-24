@@ -8,7 +8,7 @@ from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from src.products import RawField
 from src.scrapers.sslv.exceptions import SslvError
-from src.scrapers.sslv.list_parser import cell_text
+from src.scrapers.sslv.list_parser import node_text
 from src.scrapers.sslv.prices import Price, parse_price
 
 LOCATION_KEY = "location"
@@ -93,7 +93,7 @@ def description_pieces(*, node: LexborNode) -> list[str]:
 def read_price(*, tree: LexborHTMLParser) -> Price | None:
     price_cell = tree.css_first("td.ads_price#tdo_8")
     return (
-        parse_price(text=cell_text(node=price_cell)) if price_cell is not None else None
+        parse_price(text=node_text(node=price_cell)) if price_cell is not None else None
     )
 
 
@@ -108,8 +108,8 @@ def read_options(*, tree: LexborHTMLParser) -> list[RawField]:
         fields.append(
             RawField(
                 key=value_cell.attributes.get("id") or "",
-                label=cell_text(node=label_cell),
-                value=cell_text(node=value_cell),
+                label=node_text(node=label_cell),
+                value=node_text(node=value_cell),
             )
         )
     return fields
@@ -123,17 +123,17 @@ def read_location(*, tree: LexborHTMLParser) -> RawField | None:
         if (
             label_cell is not None
             and value_cell is not None
-            and cell_text(node=label_cell) == LOCATION_LABEL
+            and node_text(node=label_cell) == LOCATION_LABEL
         ):
             return RawField(
-                key=LOCATION_KEY, label=LOCATION_LABEL, value=cell_text(node=value_cell)
+                key=LOCATION_KEY, label=LOCATION_LABEL, value=node_text(node=value_cell)
             )
     return None
 
 
 def read_posted_at(*, tree: LexborHTMLParser) -> RawField | None:
     for footer_cell in tree.css("td.msg_footer"):
-        footer_text = cell_text(node=footer_cell)
+        footer_text = node_text(node=footer_cell)
         if footer_text.startswith(POSTED_AT_LABEL):
             return RawField(
                 key=POSTED_AT_KEY,

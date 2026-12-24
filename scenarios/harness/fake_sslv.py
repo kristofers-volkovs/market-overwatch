@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+from http.cookies import SimpleCookie
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
@@ -57,6 +58,10 @@ class FakeSslvSite:
 
     def resume(self) -> None:
         self.__requests_released.set()
+
+    def requested(self, *, since: int = 0) -> list[tuple[str, str]]:
+        """Method and URL of every request, after the first `since` of them."""
+        return [(request.method, str(request.url)) for request in self.requests[since:]]
 
     async def __respond(self, request: httpx.Request) -> httpx.Response:
         # Recorded on arrival, so a held request already shows up.
@@ -126,12 +131,8 @@ class FakeSslvSite:
 
 def request_cookies(*, request: httpx.Request) -> dict[str, str]:
     """Name and value of each cookie in the request's Cookie header."""
-    cookies: dict[str, str] = {}
-    for pair in request.headers.get("cookie", "").split(";"):
-        name, separator, value = pair.partition("=")
-        if separator:
-            cookies[name.strip()] = value.strip()
-    return cookies
+    cookies = SimpleCookie(request.headers.get("cookie", ""))
+    return {name: cookie.value for name, cookie in cookies.items()}
 
 
 def html_response(

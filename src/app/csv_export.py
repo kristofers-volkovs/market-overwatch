@@ -31,7 +31,7 @@ def column_name(label: str) -> str:
     return label.removesuffix(":")
 
 
-def cell_text(value: object) -> str:
+def csv_cell_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, datetime):
@@ -71,7 +71,7 @@ def label_values(*, product: Product, columns: Sequence[str]) -> list[str]:
 
 
 def field_values(*, product: Product, columns: Sequence[str]) -> list[str]:
-    return [cell_text(getattr(product, column)) for column in columns]
+    return [csv_cell_text(getattr(product, column)) for column in columns]
 
 
 def products_to_csv(*, products: Sequence[Product]) -> bytes:

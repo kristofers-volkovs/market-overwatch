@@ -108,7 +108,7 @@ def scan_reached(target_scan_service_mock: AsyncMock) -> asyncio.Event:
     async def record_scan(**_: object) -> None:
         reached.set()
 
-    target_scan_service_mock.scan_target.side_effect = record_scan
+    target_scan_service_mock.scan_stored_target.side_effect = record_scan
     return reached
 
 
@@ -151,7 +151,7 @@ class TestAddTarget:
         )
         await asyncio.wait_for(reached.wait(), timeout=1)
 
-        target_scan_service_mock.scan_target.assert_awaited_once_with(
+        target_scan_service_mock.scan_stored_target.assert_awaited_once_with(
             target_id=added.target_id, kind=ScanKind.DEEP, page_limit=20
         )
         assert added.target_url == VIDEO_TARGET.display_url
@@ -257,11 +257,11 @@ class TestListTargets:
         await add_stored_target(target=UNMAPPED_TARGET, is_deleted=True)
         older = await add_stored_target(target=SITE_WIDE_SEARCH_TARGET)
 
-        page = await overwatch_service.list_targets(page=1)
+        page = await overwatch_service.list_targets(page_number=1)
 
         assert [summary.target_id for summary in page.targets] == [older.id, newer.id]
         assert [summary.number for summary in page.targets] == [1, 2]
-        assert page.page == 1
+        assert page.page_number == 1
         assert page.page_count == 1
 
     async def test_numbers_run_through_the_pages(
@@ -274,9 +274,9 @@ class TestListTargets:
             for index in range(7)
         ]
 
-        page = await overwatch_service.list_targets(page=2)
+        page = await overwatch_service.list_targets(page_number=2)
 
-        assert page.page == 2
+        assert page.page_number == 2
         assert page.page_count == 2
         assert [summary.number for summary in page.targets] == [6, 7]
         assert [summary.target_id for summary in page.targets] == [
@@ -301,17 +301,17 @@ class TestListTargets:
                 target=VIDEO_TARGET.model_copy(update={"search": f"card {index}"})
             )
 
-        page = await overwatch_service.list_targets(page=asked_page)
+        page = await overwatch_service.list_targets(page_number=asked_page)
 
-        assert page.page == expected_page
+        assert page.page_number == expected_page
         assert [summary.number for summary in page.targets] == expected_numbers
 
     async def test_no_targets(self, overwatch_service: OverwatchService) -> None:
-        page = await overwatch_service.list_targets(page=1)
+        page = await overwatch_service.list_targets(page_number=1)
 
         assert page.targets == ()
         assert page.page_count == 0
-        assert page.page == 1
+        assert page.page_number == 1
 
     async def test_type_and_category_from_the_registry(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget
@@ -319,7 +319,7 @@ class TestListTargets:
         await add_stored_target(target=VIDEO_TARGET)
         await add_stored_target(target=UNMAPPED_TARGET)
 
-        page = await overwatch_service.list_targets(page=1)
+        page = await overwatch_service.list_targets(page_number=1)
 
         assert [
             (summary.product_type, summary.product_category) for summary in page.targets
@@ -334,7 +334,7 @@ class TestListTargets:
             )
         )
 
-        [summary] = (await overwatch_service.list_targets(page=1)).targets
+        [summary] = (await overwatch_service.list_targets(page_number=1)).targets
 
         assert summary.target_url == SEARCH_IN_VIDEO_TARGET.display_url
         assert summary.search == "rtx 3060"
@@ -369,7 +369,7 @@ class TestListTargets:
         await add_stored_read(snapshot=first_snapshot, scan=second_scan)
         await add_stored_read(snapshot=second_snapshot, scan=second_scan)
 
-        page = await overwatch_service.list_targets(page=1)
+        page = await overwatch_service.list_targets(page_number=1)
 
         summaries = {summary.target_id: summary for summary in page.targets}
         assert summaries[scanned.id].last_scan_at == later_finish
@@ -392,7 +392,7 @@ class TestRequestScan:
         await asyncio.wait_for(reached.wait(), timeout=1)
 
         assert scans_ahead == 0
-        target_scan_service_mock.scan_target.assert_awaited_once_with(
+        target_scan_service_mock.scan_stored_target.assert_awaited_once_with(
             target_id=target.id, kind=ScanKind.DEEP, page_limit=20
         )
 
@@ -410,7 +410,7 @@ class TestRequestScan:
             started.set()
             await release.wait()
 
-        target_scan_service_mock.scan_target.side_effect = held_scan
+        target_scan_service_mock.scan_stored_target.side_effect = held_scan
 
         await overwatch_service.request_scan(target_id=target.id)
         await asyncio.wait_for(started.wait(), timeout=1)
@@ -418,7 +418,7 @@ class TestRequestScan:
             await overwatch_service.request_scan(target_id=target.id)
         release.set()
 
-        target_scan_service_mock.scan_target.assert_awaited_once()
+        target_scan_service_mock.scan_stored_target.assert_awaited_once()
 
     @pytest.mark.parametrize("is_deleted", [True, False], ids=["removed", "unknown"])
     async def test_refuses_a_missing_target(
@@ -518,7 +518,7 @@ class TestBuildCsv:
         assert first_rows[0]["scraped_at"] == later.isoformat()
         assert first_rows[1]["scraped_at"] == FIXED_NOW.isoformat()
         assert first_csv.product_count == 2
-        assert first_csv.rows_left_out == 0
+        assert first_csv.products_left_out == 0
         assert [
             (row["source_id"], row["title"]) for row in csv_rows(second_csv.csv_file)
         ] == [("shared", "New")]
@@ -599,7 +599,7 @@ class TestBuildCsv:
 
         result = await overwatch_service.build_csv(target_id=target.id)
 
-        assert result.rows_left_out == 1
+        assert result.products_left_out == 1
         assert result.product_count == 1
         assert result.csv_file is not None
         assert [row["source_id"] for row in csv_rows(result.csv_file)] == ["a1"]
@@ -623,7 +623,7 @@ class TestBuildCsv:
         result = await overwatch_service.build_csv(target_id=target.id)
 
         assert result.csv_file is None
-        assert result.rows_left_out == 1
+        assert result.products_left_out == 1
         assert result.product_count == 0
 
     async def test_no_reads_give_no_file(
@@ -635,7 +635,7 @@ class TestBuildCsv:
 
         assert result.csv_file is None
         assert result.product_count == 0
-        assert result.rows_left_out == 0
+        assert result.products_left_out == 0
 
     async def test_removed_target_is_refused(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget

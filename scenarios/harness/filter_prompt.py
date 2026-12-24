@@ -1,41 +1,38 @@
-"""Picking filters in the filter prompt that /scrape and /overwatch add both show."""
+"""The filter prompt that /scrape and /overwatch add both show."""
 
 from scenarios.harness.app import ScenarioApp
-from scenarios.harness.driver import BotMessage
+from scenarios.harness.discord.owner import ShownMessage
+from scenarios.harness.redraw import require_redrawn
 
 ADD_FILTER = "Add filter"
 PRICE = "Cena"
 CONDITION = "Stāv."
 USED = "lietota"
+MAXIMUM = "Maximum"
 PRICE_MAXIMUM = "300"
 # The two filters add_price_and_condition picks, as the bot writes them.
-FILTER_LINES = f"Cena: max {PRICE_MAXIMUM}, Stāv.: lietota"
+FILTER_SUMMARY = f"{CONDITION}: {USED}, {PRICE}: max {PRICE_MAXIMUM}"
 
 
-async def set_price_maximum(*, app: ScenarioApp, prompt: BotMessage) -> BotMessage:
-    """Pick Cena and submit only PRICE_MAXIMUM; the prompt as the reply redrew it."""
-    modal = await app.discord.choose(
-        message=prompt, placeholder=ADD_FILTER, value=PRICE
-    )
-    reply = await app.discord.submit_modal(
-        message=prompt, modal=modal, values=["", PRICE_MAXIMUM]
-    )
-    return app.discord.message_from(reply=reply, previous=prompt)
+async def set_price_maximum(*, app: ScenarioApp, prompt: ShownMessage) -> ShownMessage:
+    """Pick Cena and submit only PRICE_MAXIMUM; the prompt, edited in place."""
+    await prompt.choose(placeholder=ADD_FILTER, option=PRICE)
+    answer = await app.owner.submit_modal(values={MAXIMUM: PRICE_MAXIMUM})
+    require_redrawn(message=prompt, answer=answer, action=PRICE)
+    return prompt
 
 
-async def set_condition_used(*, app: ScenarioApp, prompt: BotMessage) -> BotMessage:
-    """Pick Stāv. and choose lietota; the prompt as last redrawn."""
-    picker_reply = await app.discord.choose(
-        message=prompt, placeholder=ADD_FILTER, value=CONDITION
-    )
-    picker = app.discord.message_from(reply=picker_reply, previous=prompt)
-    chosen = await app.discord.choose(message=picker, placeholder=CONDITION, value=USED)
-    return app.discord.message_from(reply=chosen, previous=picker)
+async def set_condition_used(prompt: ShownMessage) -> ShownMessage:
+    """Pick Stāv. and choose lietota; the prompt, edited in place."""
+    for placeholder, option in ((ADD_FILTER, CONDITION), (CONDITION, USED)):
+        answer = await prompt.choose(placeholder=placeholder, option=option)
+        require_redrawn(message=prompt, answer=answer, action=option)
+    return prompt
 
 
 async def add_price_and_condition(
-    *, app: ScenarioApp, prompt: BotMessage
-) -> BotMessage:
-    """Cena max PRICE_MAXIMUM and Stāv. lietota; the prompt as last redrawn."""
-    prompt = await set_price_maximum(app=app, prompt=prompt)
-    return await set_condition_used(app=app, prompt=prompt)
+    *, app: ScenarioApp, prompt: ShownMessage
+) -> ShownMessage:
+    """Stāv. lietota, then Cena max PRICE_MAXIMUM; the prompt, edited in place."""
+    prompt = await set_condition_used(prompt)
+    return await set_price_maximum(app=app, prompt=prompt)

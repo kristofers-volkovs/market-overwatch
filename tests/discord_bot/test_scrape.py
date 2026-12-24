@@ -48,7 +48,7 @@ CONDITION_USED = FilterValue(
 def scrape_service_mock(mocker: MockerFixture) -> AsyncMock:
     """ScrapeService stand-in; a category without filters unless a test says otherwise."""
     mock: AsyncMock = mocker.AsyncMock(spec=ScrapeService)
-    mock.describe_filters.return_value = FilterForm(target_url=URL, fields=())
+    mock.read_filter_form.return_value = FilterForm(target_url=URL, fields=())
     return mock
 
 
@@ -64,7 +64,7 @@ def component_interaction(new_interaction: NewInteraction) -> MagicMock:
 
 
 def with_fields(*, scrape_service_mock: AsyncMock) -> None:
-    scrape_service_mock.describe_filters.return_value = FilterForm(
+    scrape_service_mock.read_filter_form.return_value = FilterForm(
         target_url=URL, fields=(PRICE, CONDITION)
     )
 
@@ -136,20 +136,20 @@ class TestCommand:
     async def test_defers_ephemerally_before_asking_the_service(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        async def describe_filters(**_: str | None) -> FilterForm:
+        async def read_filter_form(**_: str | None) -> FilterForm:
             interaction.response.defer.assert_awaited_once_with(
                 ephemeral=True, thinking=True
             )
             return FilterForm(target_url=URL, fields=())
 
-        scrape_service_mock.describe_filters.side_effect = describe_filters
+        scrape_service_mock.read_filter_form.side_effect = read_filter_form
         scrape_service_mock.start_scrape.return_value = ScrapeStarted(
             target_url=URL, pages=2, estimated_seconds=124.0, search="3060"
         )
 
         await invoke_scrape(cog=cog, interaction=interaction, search="3060")
 
-        scrape_service_mock.describe_filters.assert_awaited_once_with(
+        scrape_service_mock.read_filter_form.assert_awaited_once_with(
             url=URL, search="3060"
         )
 
@@ -178,7 +178,7 @@ class TestPermissions:
         assert sent_reply(interaction=interaction) == (
             f"I cannot post the CSV here: missing permission {missing_names}."
         )
-        scrape_service_mock.describe_filters.assert_not_awaited()
+        scrape_service_mock.read_filter_form.assert_not_awaited()
         scrape_service_mock.start_scrape.assert_not_awaited()
 
     async def test_thread_needs_send_messages_in_threads(
@@ -241,7 +241,7 @@ class TestStartWithoutPrompt:
     async def test_search_starts_at_once_without_a_prompt(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        scrape_service_mock.describe_filters.return_value = FilterForm(
+        scrape_service_mock.read_filter_form.return_value = FilterForm(
             target_url=SEARCH_URL, fields=()
         )
         scrape_service_mock.start_scrape.return_value = ScrapeStarted(
@@ -475,7 +475,7 @@ class TestRefusals:
     async def test_invalid_url_reply(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        scrape_service_mock.describe_filters.side_effect = InvalidScrapeTargetError(
+        scrape_service_mock.read_filter_form.side_effect = InvalidScrapeTargetError(
             "detail pages are not supported"
         )
 
@@ -490,7 +490,7 @@ class TestRefusals:
     async def test_neither_url_nor_search_is_refused(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        scrape_service_mock.describe_filters.side_effect = InvalidScrapeTargetError(
+        scrape_service_mock.read_filter_form.side_effect = InvalidScrapeTargetError(
             "give a url, search words or both"
         )
 
@@ -504,7 +504,7 @@ class TestRefusals:
     async def test_failed_form_gets_a_short_reply_and_starts_nothing(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        scrape_service_mock.describe_filters.side_effect = FilterFormError(
+        scrape_service_mock.read_filter_form.side_effect = FilterFormError(
             "could not read the filter form"
         )
 
@@ -522,7 +522,7 @@ class TestRefusals:
         interaction: MagicMock,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        scrape_service_mock.describe_filters.side_effect = FilterFormError(
+        scrape_service_mock.read_filter_form.side_effect = FilterFormError(
             "could not read the filter form"
         )
 
@@ -536,7 +536,7 @@ class TestRefusals:
     async def test_unexpected_error_reply_has_no_internals(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        scrape_service_mock.describe_filters.side_effect = RuntimeError("secret detail")
+        scrape_service_mock.read_filter_form.side_effect = RuntimeError("secret detail")
 
         await invoke_scrape(cog=cog, interaction=interaction)
 
