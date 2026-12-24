@@ -208,6 +208,9 @@ class LookAlikePage:
                 await socket.send_json(self.__state())
             except ConnectionError:
                 return
+            except Exception as error:
+                self.__report_problem(f"page: {type(error).__name__}: {error}")
+                return
             await changed.wait()
 
     async def __receive(self, sent: dict[str, Any]) -> None:

@@ -7,6 +7,7 @@ How the real Discord client behaves, as the look-alike page of the scenario test
 | **confirmed** | seen in the real client; date and how are given |
 | **documented** | `docs.discord.com/developers` says so; the page is named, read 2026-12-24 |
 | **ASSUMED** | neither; nobody has checked it |
+| **UNKNOWN** | not even assumed: a scenario that needs it fails |
 
 Nothing is confirmed yet. Found a difference in the real client: correct the row, then the page to match, and the bot if it needs it, in one piece of work.
 
@@ -17,14 +18,16 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 | Behaviour | Status | Where |
 |-----------|--------|-------|
 | The same option picked again: the client sends nothing, so the bot never learns of it. `choose` raises `Discord sends nothing when the shown option is picked again` | ASSUMED, the strict reading | `drawOptions` in `page.js` |
+| The same after `This interaction failed`: under this strict reading the option that failed cannot be picked again either, only another one first | ASSUMED, follows from the row above | `drawOptions` in `page.js` |
+| The shown option of an optional select (`min_values` 0, the minimum and maximum of a range) picked again: not supported. Discord may clear the select and send no values; nobody has seen it. The page sends nothing, and `choose` raises `picking the shown option of an optional select again is not supported` | UNKNOWN | `OPTIONAL_OPTION_PICKED_AGAIN` in `owner.py` |
 | A select keeps showing the picked option after a modal it opened is submitted, refused or cancelled, and after an edit that keeps its `custom_id` | ASSUMED | `pickedValues` in `page.js` |
 | What it shows is remembered in the client only, by message and `custom_id`: an edit that brings a new `custom_id` starts it empty | ASSUMED; a web search supports only that the choice is kept in the client and not at Discord | `pickedValues` in `page.js` |
 | An option sent with `default` is shown until another is picked | ASSUMED | `drawSelect` in `page.js` |
 
-**The owner's check of the first two:** in real Discord, `/scrape` a category, pick Cena, submit `abc`, pick Cena again.
+**The owner's check of the first row and of "keeps showing":** in real Discord, `/scrape` a category, pick Cena, submit `abc`, pick Cena again.
 
 - Nothing happens: both rows are confirmed. The bot then has a bug, since a refused price cannot be tried again that way.
-- The price window opens again: Discord does send it. Remove the line `if (option === shown) return;` in `drawOptions`, and turn `test_picking_the_same_option_again` in `scenarios/test_look_alike.py` round; nothing else rests on it. If the select no longer showed Cena, the second row is wrong too.
+- The price window opens again: Discord does send it. Remove the line `if (option === shown) return;` in `drawOptions`, and turn `test_picking_the_same_option_again` in `scenarios/test_look_alike.py` round; nothing else rests on it. If the select no longer showed Cena, that row is wrong too.
 
 ## Replies
 
@@ -40,7 +43,8 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 | Only the owner sees an ephemeral message | documented: `resources/message` (Message Flags) | the page has one reader |
 | It is tinted, with `Only you can see this • Dismiss message` under it | ASSUMED | `drawEphemeralNote` in `page.js` |
 | `<owner> used /command` stands over a command's first reply, without the options | ASSUMED | `drawCommandLine` in `page.js` |
-| A modal covers the page: nothing else can be clicked | ASSUMED | `.backdrop` in `page.css`, `require_no_modal` in `owner.py` |
+| A modal covers the page: nothing else can be clicked | ASSUMED | `.backdrop` in `page.css`, `clear_the_way` in `owner.py` |
+| A follow-up is a message of its own, ephemeral when sent so | documented: `interactions/receiving-and-responding` (Create Followup Message) | `drawEntry` in `page.js` |
 
 ## Text
 
@@ -69,7 +73,7 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 Shown as typed or left out, so look at these in the real client:
 
 - Lists (`- ` and `1. ` at the start of a line, which the bot does send), headings, quotes, code blocks, spoilers, masked links, mentions, emoji names, backslash escapes, and the other timestamp styles.
-- The line naming the message that a reply to a button or select belongs to.
+- The line naming the message that a follow-up, or a reply to a button or select, belongs to.
 - The preview of a text file's content in its attachment.
 - `Dismiss message`, and typing plain messages.
 

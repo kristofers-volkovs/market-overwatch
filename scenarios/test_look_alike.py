@@ -15,9 +15,16 @@ from pytest_mock import MockerFixture
 
 from scenarios.harness.app import ScenarioApp, run_scenario_app
 from scenarios.harness.browser import launch_browser, open_local_page
-from scenarios.harness.discord.owner import SAME_OPTION_PICKED, ShownButton
+from scenarios.harness.discord.owner import (
+    OPTIONAL_OPTION_PICKED_AGAIN,
+    SAME_OPTION_PICKED,
+    PageSession,
+    ShownButton,
+    ShownMessage,
+)
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import CHANNEL_ID, GUILD_ID
+from scenarios.harness.sslv_pages import read_fixture
 from src.app import StatusService
 from src.configs import Settings
 
@@ -28,6 +35,7 @@ AT_ONCE_SECONDS = 1.0
 # Long enough for the bot to defer, short enough to wait out.
 SHORT_DEADLINE_SECONDS = 0.5
 TIMESTAMP = 1766583660  # 2025-12-24 15:41 in Riga
+FLATS_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 
 type BotInteraction = discord.Interaction[discord.Client]
 type Act = Callable[[BotInteraction], Awaitable[None]]
@@ -125,6 +133,22 @@ class ComponentsView(discord.ui.View):
         self, _interaction: BotInteraction, _button: discord.ui.Button[discord.ui.View]
     ) -> None:
         """Never answers."""
+
+
+class OptionalSelect(discord.ui.Select[discord.ui.View]):
+    """May be left empty; a pick is kept in `picks` and only acknowledged."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            placeholder="Maybe a letter",
+            options=[discord.SelectOption(label=label) for label in ("Alpha", "Beta")],
+            min_values=0,
+        )
+        self.picks: list[list[str]] = []
+
+    async def callback(self, interaction: BotInteraction) -> None:
+        self.picks.append(self.values)
+        await interaction.response.defer()
 
 
 class ThrowawayCog(commands.Cog):
@@ -511,6 +535,33 @@ class TestComponents:
             await prompt.choose(placeholder="Pick a letter", option="Form")
         assert await components_app.discord.modal_title() is None
 
+    async def test_optional_select(self, app: ScenarioApp) -> None:
+        select = OptionalSelect()
+
+        async def reply(interaction: BotInteraction) -> None:
+            view = discord.ui.View()
+            view.add_item(select)
+            await interaction.response.send_message(PROMPT_CONTENT, view=view)
+
+        await sync_cog(app=app, cog=ActCog(act=reply))
+        prompt = await app.discord.command("act")
+        for option in ("Alpha", "Beta"):
+            same = await prompt.choose(placeholder="Maybe a letter", option=option)
+            assert await same.text() == PROMPT_CONTENT
+        with pytest.raises(ScenarioHarnessError, match=OPTIONAL_OPTION_PICKED_AGAIN):
+            await prompt.choose(placeholder="Maybe a letter", option="Beta")
+        assert select.picks == [["Alpha"], ["Beta"]]
+
+    async def test_range_picker_of_the_bot(self, app: ScenarioApp) -> None:
+        """/scrape's two optional selects, on the saved flats page."""
+        app.sslv.serve(url=FLATS_URL, html=read_fixture("flats_list.html"))
+        prompt = await app.discord.command("scrape", url=FLATS_URL)
+        await prompt.choose(placeholder="Add filter", option="Istabas")
+        await prompt.choose(placeholder="Istabas: minimum", option="2")
+        await prompt.choose(placeholder="Istabas: maximum", option="4")
+        ranged = await prompt.click(label="Set")
+        assert (await ranged.text()).endswith("\n  Istabas: 2 to 4")
+
     async def test_select_with_a_new_custom_id_starts_empty(
         self, components_app: ScenarioApp
     ) -> None:
@@ -544,6 +595,61 @@ class TestComponents:
         with pytest.raises(ScenarioHarnessError, match=r"'Gamma'.*Alpha, Beta"):
             await prompt.choose(placeholder="Pick a letter", option="Gamma")
         assert time.monotonic() - started < AT_ONCE_SECONDS
+
+    async def test_acting_after_a_failed_action(
+        self, components_app: ScenarioApp
+    ) -> None:
+        """What a failed action, or a look at the menu, left open is not in the way."""
+        owner = components_app.discord
+        prompt = await owner.command("components")
+
+        async def absent_option() -> None:
+            with pytest.raises(ScenarioHarnessError, match="'Gamma'"):
+                await prompt.choose(placeholder="Pick a letter", option="Gamma")
+
+        async def unknown_command() -> None:
+            with pytest.raises(ScenarioHarnessError, match="'/nope'"):
+                await owner.command("nope")
+
+        async def unknown_command_option() -> None:
+            with pytest.raises(ScenarioHarnessError, match="'nope' in /scrape's"):
+                await owner.command("scrape", nope="x")
+
+        async def refused_option_value() -> None:
+            with pytest.raises(ScenarioHarnessError, match="from 1 to 20"):
+                await owner.command("count", number=21)
+
+        async def command_menu() -> None:
+            await owner.command_menu(typed="/")
+
+        async def click() -> None:
+            await prompt.click(label="Press")
+
+        async def options() -> None:
+            offered = await prompt.options(placeholder="Pick a letter")
+            assert offered[:2] == ["Alpha", "Beta"]
+
+        async def choose() -> None:
+            # Its answer brings a new select, so it can be picked each time.
+            await prompt.choose(placeholder="Pick a letter", option="New select")
+
+        async def command() -> None:
+            await owner.command("echo quiet")
+
+        for leave_open in (
+            absent_option,
+            unknown_command,
+            unknown_command_option,
+            refused_option_value,
+            command_menu,
+        ):
+            for act in (click, options, choose, command):
+                await leave_open()
+                try:
+                    await act()
+                except Exception as error:
+                    error.add_note(f"{act.__name__} after {leave_open.__name__}")
+                    raise
 
     async def test_failed_click(self, impatient_app: ScenarioApp) -> None:
         prompt = await impatient_app.discord.command("components")
@@ -593,7 +699,65 @@ class TestChannelMessages:
             await app.discord.next_channel_message(timeout_seconds=0.05)
 
 
+class TestFollowUps:
+    async def test_follow_ups_after_a_reply(
+        self, app: ScenarioApp, browser: Browser
+    ) -> None:
+        async def reply_and_follow_up(interaction: BotInteraction) -> None:
+            await interaction.response.send_message("reply")
+            await interaction.followup.send("only for you", ephemeral=True)
+            await interaction.followup.send("for all")
+
+        await sync_cog(app=app, cog=ActCog(act=reply_and_follow_up))
+        reply = await app.discord.command("act")
+        private = await app.discord.next_follow_up()
+        public = await app.discord.next_follow_up()
+
+        async def shown(message: ShownMessage) -> tuple[str, bool]:
+            return await message.text(), message.ephemeral
+
+        assert await shown(reply) == ("reply", False)
+        assert await shown(private) == ("only for you", True)
+        assert await shown(public) == ("for all", False)
+        marked = open_page(browser).locator("article", has_text="Only you can see this")
+        assert await marked.locator(".body").all_inner_texts() == ["only for you"]
+
+    async def test_times_out_when_there_is_none(self, app: ScenarioApp) -> None:
+        await app.discord.command("ping")
+        with pytest.raises(
+            ScenarioHarnessError, match=r"follow-up: none .* within 0\.05 seconds"
+        ):
+            await app.discord.next_follow_up(timeout_seconds=0.05)
+
+
 class TestBrowser:
+    async def test_browser_error_tells_the_problems(
+        self, app: ScenarioApp, browser: Browser
+    ) -> None:
+        page = open_page(browser)
+        session = PageSession(
+            page=page, server=app.server, command_errors=app.command_errors
+        )
+
+        async def act() -> None:
+            await page.evaluate("fetch('/nowhere').then(answer => answer.status)")
+            app.command_errors.append(RuntimeError("boom"))
+            await page.locator("#absent").click(timeout=1)
+
+        async def why_nothing_sent() -> str:
+            return "nothing sent"
+
+        with (
+            app.server.expecting_problem(match="unknown Discord route"),
+            pytest.raises(
+                ScenarioHarnessError,
+                match=r"(?s)^press: .*Timeout.*GET /nowhere.*RuntimeError: boom",
+            ),
+        ):
+            await session.interact(
+                name="press", act=act, why_nothing_sent=why_nothing_sent
+            )
+
     async def test_missing_page_request_is_blocked(self, browser: Browser) -> None:
         async with open_local_page(browser=browser) as page:
             with pytest.raises(PlaywrightError, match="ERR_BLOCKED_BY_CLIENT"):

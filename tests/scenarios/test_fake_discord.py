@@ -567,8 +567,11 @@ async def test_deadline_outlives_a_cancelled_caller() -> None:
                 interaction_type=SLASH_COMMAND, data={}, command_label="/first"
             )
         )
-        callback, original = await receive_interaction(gateway=gateway, server=server)
+        # The caller's first step starts the deadline. Cancelled in the very next one, it
+        # is gone before the deadline can pass, however slow the machine.
+        await asyncio.sleep(0)
         interacting.cancel()
+        callback, original = await receive_interaction(gateway=gateway, server=server)
         # Its deadline is later than the first one's.
         later = await server.interact(
             interaction_type=SLASH_COMMAND, data={}, command_label="/later"
@@ -594,6 +597,21 @@ async def test_deadline_outlives_a_cancelled_caller() -> None:
         assert "10015" in edit
         assert server.messages == []
         await gateway.close()
+
+
+async def test_page_state_that_cannot_be_sent_is_a_problem() -> None:
+    async with (
+        running_server() as server,
+        aiohttp.ClientSession() as client,
+        client.ws_connect(f"{server.page_url}page-socket") as page,
+    ):
+        await page.receive_json()
+        server.page.show_commands([{"name": object()}])
+        async with asyncio.timeout(HANDLER_TIMEOUT_SECONDS):
+            while not server.problems:
+                await server.page.next_change.wait()
+        [problem] = server.problems
+        assert problem.startswith("page: TypeError: ")
 
 
 async def test_stopping_ends_a_waiting_caller() -> None:

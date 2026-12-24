@@ -47,6 +47,7 @@ class Message:
     posted_at: datetime
     command_label: str | None  # "/overwatch add" when a command's reply
     from_interaction: bool  # False for a channel post
+    is_follow_up: bool  # sent after the reply; not one that fills a deferred reply
 
     @property
     def ephemeral(self) -> bool:

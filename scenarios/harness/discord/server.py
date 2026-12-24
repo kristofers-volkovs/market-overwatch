@@ -621,6 +621,7 @@ class FakeDiscordServer:
                 files=files,
                 allowed_flags=REPLY_FLAGS,
                 from_interaction=True,
+                is_follow_up=True,
             )
         return self.__message_answer(request=request, payload=payload, message=message)
 
@@ -662,6 +663,7 @@ class FakeDiscordServer:
         allowed_flags: int,
         from_interaction: bool,
         command_label: str | None = None,
+        is_follow_up: bool = False,
     ) -> Message:
         """Check a new message and keep it."""
         require_supported_fields(payload=payload)
@@ -674,6 +676,7 @@ class FakeDiscordServer:
             flags=flags,
             files=files,
             from_interaction=from_interaction,
+            is_follow_up=is_follow_up,
             command_label=command_label,
         )
 
@@ -686,6 +689,7 @@ class FakeDiscordServer:
         files: dict[str, bytes],
         from_interaction: bool,
         command_label: str | None,
+        is_follow_up: bool = False,
     ) -> Message:
         message = Message(
             id=self.__snowflakes.next(),
@@ -697,6 +701,7 @@ class FakeDiscordServer:
             posted_at=datetime.now(UTC),
             command_label=command_label,
             from_interaction=from_interaction,
+            is_follow_up=is_follow_up,
         )
         self.__messages.append(message)
         return message

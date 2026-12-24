@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -24,6 +25,10 @@ from scenarios.harness.errors import ScenarioHarnessError
 REPLY_TIMEOUT_SECONDS = 10.0
 DRAW_TIMEOUT_SECONDS = 5.0
 SAME_OPTION_PICKED = "Discord sends nothing when the shown option is picked again"
+OPTIONAL_OPTION_PICKED_AGAIN = (
+    "picking the shown option of an optional select again is not supported:"
+    " what Discord does then is unknown"
+)
 # True, or what the page could not draw.
 PAGE_SHOWS_REVISION = """
 number => document.body.dataset.problem
@@ -88,7 +93,10 @@ class PageSession:
         self.__problems_told = len(self.__server.problems)
         self.__command_errors_told = len(self.__command_errors)
         sent_before = await self.__sent_count()
-        await act()
+        try:
+            await act()
+        except PlaywrightError as error:
+            raise self.__failure(f"{name}: {error.message}") from error
         # The page sends while it handles the click or key, so by now it has or never will.
         number = await self.__sent_count()
         if number == sent_before:
@@ -149,11 +157,14 @@ class PageSession:
             return None
         return await dialog.get_by_role("heading").inner_text()
 
-    async def require_no_modal(self) -> None:
-        """An open modal covers the page."""
+    async def clear_the_way(self) -> None:
+        """Close a list or command an earlier action left open; a modal is an error."""
         title = await self.modal_title()
         if title is not None:
             raise ScenarioHarnessError(f"the modal {title!r} is open over the page")
+        # Escape closes one thing at a time: a select's list, then a half typed command.
+        for _ in range(2):
+            await self.page.keyboard.press("Escape")
 
     async def __wait_until_no_longer_thinking(
         self, *, interaction: Interaction, name: str
@@ -234,7 +245,7 @@ class ShownMessage:
 
     async def options(self, *, placeholder: str) -> list[str]:
         """The labels a select offers when opened."""
-        await self.__session.require_no_modal()
+        await self.__session.clear_the_way()
         select = await self.__select(placeholder=placeholder)
         await select.click()
         labels = await option_names(self.__options(placeholder=placeholder))
@@ -243,7 +254,7 @@ class ShownMessage:
 
     async def click(self, *, label: str) -> ShownMessage:
         """Click a button; the message the bot answered with, or else this one."""
-        await self.__session.require_no_modal()
+        await self.__session.clear_the_way()
         buttons = await self.buttons()
         shown = ", ".join(
             f"{button.label} (disabled)" if button.disabled else button.label
@@ -270,8 +281,9 @@ class ShownMessage:
 
     async def choose(self, *, placeholder: str, option: str) -> ShownMessage:
         """Pick an option by its label; the message answered with, or else this one."""
-        await self.__session.require_no_modal()
+        await self.__session.clear_the_way()
         select = await self.__select(placeholder=placeholder)
+        is_optional = await select.get_attribute("aria-required") == "false"
         await select.click()
         found = await find_option(
             options=self.__options(placeholder=placeholder),
@@ -281,7 +293,9 @@ class ShownMessage:
         return await self.__interact(
             name=f"option {option!r} of select {placeholder!r}",
             act=found.click,
-            nothing_sent=SAME_OPTION_PICKED,
+            nothing_sent=(
+                OPTIONAL_OPTION_PICKED_AGAIN if is_optional else SAME_OPTION_PICKED
+            ),
         )
 
     @property
@@ -336,7 +350,7 @@ class DiscordOwner:
         self.__session = PageSession(
             page=page, server=server, command_errors=command_errors
         )
-        self.__posts_returned: set[int] = set()
+        self.__returned_ids: set[int] = set()  # of posts and follow-ups
 
     async def open(self) -> None:
         await self.__page.goto(self.__address)
@@ -351,7 +365,10 @@ class DiscordOwner:
         return dict(zip(names, descriptions, strict=True))
 
     async def command(self, name: str, /, **options: str | int) -> ShownMessage:
-        """Type a command by its full name, `overwatch add`; the message it ended up in."""
+        """Type a command by its full name, `overwatch add`; the message it ended up in.
+
+        A command answered with a modal is not supported.
+        """
         shown_name = f"/{name}"
         # Only the slash: the menu lists every command, also when this one is not there.
         await self.__type_in_message_box("/")
@@ -413,37 +430,56 @@ class DiscordOwner:
         self, *, timeout_seconds: float = 5.0
     ) -> ShownMessage:
         """The next message the bot posted by itself, each returned once."""
-
-        def next_post() -> Message | None:
-            for message in self.__session.shown.messages:
-                if not (
-                    message.from_interaction or message.id in self.__posts_returned
-                ):
-                    return message
-            return None
-
-        post = await self.__session.wait_for(
-            next_post,
+        return await self.__next_message(
+            is_wanted=lambda message: not message.from_interaction,
             name="channel message",
             missing="none was posted",
             timeout_seconds=timeout_seconds,
         )
-        self.__posts_returned.add(post.id)
-        await self.__session.catch_up()
-        return ShownMessage(session=self.__session, message_id=post.id)
+
+    async def next_follow_up(self, *, timeout_seconds: float = 5.0) -> ShownMessage:
+        """The next message sent as a follow-up to an interaction, each returned once.
+
+        One that fills a deferred reply is that reply, which the action returned.
+        """
+        return await self.__next_message(
+            is_wanted=lambda message: message.is_follow_up,
+            name="follow-up",
+            missing="none was sent",
+            timeout_seconds=timeout_seconds,
+        )
 
     async def screenshot(self, *, path: Path) -> None:
         await self.__session.catch_up()
         await self.__page.screenshot(path=path, animations="disabled")
+
+    async def __next_message(
+        self,
+        *,
+        is_wanted: Callable[[Message], bool],
+        name: str,
+        missing: str,
+        timeout_seconds: float,
+    ) -> ShownMessage:
+        def next_wanted() -> Message | None:
+            for message in self.__session.shown.messages:
+                if is_wanted(message) and message.id not in self.__returned_ids:
+                    return message
+            return None
+
+        found = await self.__session.wait_for(
+            next_wanted, name=name, missing=missing, timeout_seconds=timeout_seconds
+        )
+        self.__returned_ids.add(found.id)
+        await self.__session.catch_up()
+        return ShownMessage(session=self.__session, message_id=found.id)
 
     def __menu(self, name: str) -> Locator:
         listbox = self.__page.get_by_role("listbox", name=name, exact=True)
         return listbox.get_by_role("option")
 
     async def __type_in_message_box(self, text: str) -> None:
-        await self.__session.require_no_modal()
-        # Leaves a command left half typed, as Escape does in Discord.
-        await self.__page.keyboard.press("Escape")
+        await self.__session.clear_the_way()
         await self.__page.get_by_role("textbox", name="Message #").fill(text)
 
     async def __fill_option(

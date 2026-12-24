@@ -336,8 +336,9 @@ function drawButton(button, messageId) {
 }
 
 function drawSelect(select, messageId) {
-  if ((select.max_values ?? 1) !== 1 || (select.min_values ?? 1) !== 1) {
-    unsupported("a select of other than one option");
+  const fewestPicks = select.min_values ?? 1;
+  if ((select.max_values ?? 1) !== 1 || ![0, 1].includes(fewestPicks)) {
+    unsupported("a select of more than one option");
   }
   const key = `${messageId} ${select.custom_id}`;
   const shown =
@@ -361,6 +362,7 @@ function drawSelect(select, messageId) {
       "aria-label": placeholder,
       "aria-haspopup": "listbox",
       "aria-expanded": isOpen,
+      "aria-required": fewestPicks === 1,
     },
   );
   const node = element("div", { className: "select" }, combobox);
@@ -377,7 +379,7 @@ function drawOptions({ select, placeholder, shown, key, messageId }) {
       selected: option === shown,
       onpick: () => {
         closeSelect();
-        // Assumed: agent_docs/discord_client.md, "The same option picked again".
+        // Assumed, and unknown for an optional select: agent_docs/discord_client.md, "Selects".
         if (option === shown) return;
         pickedValues.set(key, option.value);
         redrawEntry(messageId);
