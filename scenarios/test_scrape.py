@@ -58,7 +58,7 @@ def summary_line(*, opening: str, errors: int) -> re.Pattern[str]:
 async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
     """Type /scrape on a category, press Start on its filter prompt; the started text."""
     prompt = await run_scrape(app=app, **options)
-    await click_to_redraw(app=app, message=prompt, label=START_LABEL)
+    await click_to_redraw(message=prompt, label=START_LABEL)
     return prompt.content
 
 
@@ -132,7 +132,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         prompt = await run_scrape(app=app, url=PASTED_URL)
         assert prompt.content == NO_FILTERS_PROMPT
         app.sslv.pause()
-        await click_to_redraw(app=app, message=prompt, label=START_LABEL)
+        await click_to_redraw(message=prompt, label=START_LABEL)
         assert prompt.content == f"Scrape started: <{LIST_URL}>{STARTED_TAIL}"
 
     async with app.step("4. a second /scrape waits while the first runs"):

@@ -18,15 +18,15 @@ async def set_price_maximum(*, app: ScenarioApp, prompt: ShownMessage) -> ShownM
     """Pick Cena and submit only PRICE_MAXIMUM; the prompt, edited in place."""
     await prompt.choose(placeholder=ADD_FILTER, option=PRICE)
     answer = await app.discord.submit_modal(values={MAXIMUM: PRICE_MAXIMUM})
-    require_redrawn(app=app, message=prompt, answer=answer, action=PRICE)
+    require_redrawn(message=prompt, answer=answer, action=PRICE)
     return prompt
 
 
-async def set_condition_used(*, app: ScenarioApp, prompt: ShownMessage) -> ShownMessage:
+async def set_condition_used(prompt: ShownMessage) -> ShownMessage:
     """Pick Stāv. and choose lietota; the prompt, edited in place."""
     for placeholder, option in ((ADD_FILTER, CONDITION), (CONDITION, USED)):
         answer = await prompt.choose(placeholder=placeholder, option=option)
-        require_redrawn(app=app, message=prompt, answer=answer, action=option)
+        require_redrawn(message=prompt, answer=answer, action=option)
     return prompt
 
 
@@ -34,5 +34,5 @@ async def add_price_and_condition(
     *, app: ScenarioApp, prompt: ShownMessage
 ) -> ShownMessage:
     """Stāv. lietota, then Cena max PRICE_MAXIMUM; the prompt, edited in place."""
-    prompt = await set_condition_used(app=app, prompt=prompt)
+    prompt = await set_condition_used(prompt)
     return await set_price_maximum(app=app, prompt=prompt)

@@ -36,9 +36,7 @@ async def run_scrape(*, app: ScenarioApp, **options: str | int) -> ShownMessage:
     Every /scrape defers, refused ones too: it may have to read ss.lv first.
     """
     reply = await app.discord.command("scrape", **options)
-    assert (app.server.last_callback_type, reply.ephemeral) == (DEFER_MESSAGE, True), (
-        options
-    )
+    assert (reply.callback_type, reply.ephemeral) == (DEFER_MESSAGE, True), options
     return reply
 
 

@@ -23,10 +23,10 @@ from scenarios.harness.discord.owner import (
     PageSession,
     ShownButton,
     ShownMessage,
-    require_edited_in_place,
 )
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import CHANNEL_ID, GUILD_ID
+from scenarios.harness.redraw import require_edited_in_place
 from scenarios.harness.sslv_pages import read_fixture
 from src.app import StatusService
 from src.configs import Settings

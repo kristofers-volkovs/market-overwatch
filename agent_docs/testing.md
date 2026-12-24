@@ -99,10 +99,11 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 |--------|-------|
 | `await text()` | what the page shows, marks of link previews and attachments included |
 | `content`, `ephemeral`, `files` (name → bytes), `id` | what the bot sent, from the server |
+| `callback_type` | how the bot answered the action that returned this message |
 | `await buttons()`, `options(placeholder=)`, `has_components()` | the buttons (`ShownButton`: label, disabled), the labels a select offers, whether there are any |
 | `click(label=)`, `choose(placeholder=, option=)` | acts; returns the message the bot answered with, or this one when it was edited, only acknowledged, or a modal opened |
 
-- An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)` (`owner.py`), or `click_to_redraw(app=, message=, label=)` (`redraw.py`), which clicks and also checks that the callback was type 7. `app.server.last_callback_type` is how the bot answered the latest interaction.
+- An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)`, or `click_to_redraw(message=, label=)`, which clicks and also checks that the callback was type 7 (both in `redraw.py`). The returned message's `callback_type` is how the bot answered that action.
 - Picking the option a select still shows is an error: Discord is assumed to send nothing then (`discord_client.md` "Selects"). Pick another one first, as `add_price_and_condition` does.
 - A scan that posts nothing (`/overwatch add`, `Scan N`): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the queue is done.
 - Shared helpers: `scrape_command.py` (`run_scrape`, texts, CSV columns, `csv_rows`, `csv_header`), `overwatch_command.py` (`run_overwatch_add`, `run_overwatch_list`, `table_counts`), and for both commands `filter_prompt.py` (the filter picks) and `redraw.py` (`click_to_redraw`; `require_redrawn` for an answer you already have).

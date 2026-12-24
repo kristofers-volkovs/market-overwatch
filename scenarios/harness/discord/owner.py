@@ -14,10 +14,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from scenarios.harness.discord.server import (
-    CALLBACKS_MAKING_A_MESSAGE,
-    FakeDiscordServer,
-)
+from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message
 from scenarios.harness.errors import ScenarioHarnessError
 
@@ -121,9 +118,9 @@ class PageSession:
             await self.catch_up()
             failure = self.page.locator(f'[data-failed-interaction="{interaction.id}"]')
             raise self.__failure(f"{name}: {await failure.inner_text()}")
-        if interaction.callback_type in CALLBACKS_MAKING_A_MESSAGE:
+        if interaction.message is not None:
             await self.__wait_until_no_longer_thinking(
-                interaction=interaction, name=name
+                message_id=interaction.message.id, name=name
             )
         await self.catch_up()
         self.__raise_new_problem(name)
@@ -169,10 +166,8 @@ class PageSession:
             await self.page.keyboard.press("Escape")
 
     async def __wait_until_no_longer_thinking(
-        self, *, interaction: Interaction, name: str
+        self, *, message_id: int, name: str
     ) -> None:
-        message_id = message_of(interaction=interaction, name=name).id
-
         def answered() -> Message | None:
             message = self.shown.message(message_id)
             return None if message.loading else message
@@ -213,14 +208,22 @@ class PageSession:
 class ShownMessage:
     """One message on the page; reads are of its latest state."""
 
-    def __init__(self, *, session: PageSession, message_id: int) -> None:
+    def __init__(
+        self, *, session: PageSession, message_id: int, callback_type: int | None = None
+    ) -> None:
         self.__session = session
         self.__id = message_id
+        self.__callback_type = callback_type
         self.__node = session.page.locator(f'[data-entry-id="{message_id}"]')
 
     @property
     def id(self) -> int:
         return self.__id
+
+    @property
+    def callback_type(self) -> int | None:
+        """How the bot answered the action that returned this; None without one."""
+        return self.__callback_type
 
     @property
     def content(self) -> str:
@@ -519,15 +522,6 @@ class DiscordOwner:
         await field.fill(value)
 
 
-def require_edited_in_place(*, message: ShownMessage, answer: ShownMessage) -> None:
-    """Refuse an answer that is another message than the one acted on."""
-    if answer.id != message.id:
-        raise ScenarioHarnessError(
-            f"the bot sent another message, {answer.content!r},"
-            f" instead of editing {message.content!r}"
-        )
-
-
 async def option_names(nodes: Locator) -> list[str]:
     names: list[str] = await nodes.evaluate_all(NAMES_OF_NODES)
     return names
@@ -542,14 +536,13 @@ async def find_option(*, options: Locator, name: str, place: str) -> Locator:
     return options.nth(names.index(name))
 
 
-def message_of(*, interaction: Interaction, name: str) -> Message:
-    if interaction.message is None:
-        raise ScenarioHarnessError(f"{name} was answered with a modal, not a message")
-    return interaction.message
-
-
 def shown_message(
     *, session: PageSession, interaction: Interaction, name: str
 ) -> ShownMessage:
-    message = message_of(interaction=interaction, name=name)
-    return ShownMessage(session=session, message_id=message.id)
+    if interaction.message is None:
+        raise ScenarioHarnessError(f"{name} was answered with a modal, not a message")
+    return ShownMessage(
+        session=session,
+        message_id=interaction.message.id,
+        callback_type=interaction.callback_type,
+    )

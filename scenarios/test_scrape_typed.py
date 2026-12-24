@@ -47,7 +47,7 @@ RAW_LABEL_COLUMNS = [
 async def scrape_category(*, app: ScenarioApp, url: str) -> ShownMessage:
     """Type /scrape on a category, press Start; the channel message once the scrape ended."""
     prompt = await run_scrape(app=app, url=url)
-    await click_to_redraw(app=app, message=prompt, label=START_LABEL)
+    await click_to_redraw(message=prompt, label=START_LABEL)
     message = await app.discord.next_channel_message()
     await app.wait_for_scans_to_end()
     return message

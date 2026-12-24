@@ -9,7 +9,7 @@ import json
 import logging
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -79,14 +79,6 @@ HANDLED_MESSAGE_FIELDS = {"content", "components", "flags", "attachments"}
 IGNORED_MESSAGE_FIELDS = {"allowed_mentions", "nonce", "enforce_nonce"}
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RecordedRequest:
-    method: str
-    path: str
-    query: Mapping[str, str]
-    body: Any
-
-
 def json_answer(body: Any, *, status: int = 200) -> web.Response:
     # discord.py only decodes a body whose content-type is exactly "application/json".
     return web.Response(
@@ -143,7 +135,6 @@ class FakeDiscordServer:
         self.__snowflakes = SnowflakeSource()
         self.__commands: list[dict[str, Any]] = []
         self.__messages: list[Message] = []
-        self.__requests: list[RecordedRequest] = []
         self.__sent_messages: list[SentMessage] = []
         self.__interactions: dict[str, Interaction] = {}  # by token
 
@@ -222,21 +213,6 @@ class FakeDiscordServer:
     @property
     def channel_posts(self) -> list[Message]:
         return [message for message in self.__messages if not message.from_interaction]
-
-    @property
-    def last_callback_type(self) -> int | None:
-        """How the bot answered the latest interaction, which the page may not show.
-
-        None when it has not answered, or when there was no interaction yet.
-        """
-        if not self.__interactions:
-            return None
-        [*_, latest] = self.__interactions.values()
-        return latest.callback_type
-
-    @property
-    def requests(self) -> Sequence[RecordedRequest]:
-        return list(self.__requests)
 
     @property
     def sent_messages(self) -> Sequence[SentMessage]:
@@ -360,33 +336,14 @@ class FakeDiscordServer:
             self.report_problem(f"{name}: {type(error).__name__}: {error}")
             return harness_answer(problem=type(error).__name__, status=400)
 
-    async def __read(self, request: web.Request) -> tuple[Any, dict[str, bytes]]:
-        payload, files = await read_payload(request)
-        self.__record(request=request, body=payload)
-        return payload, files
-
-    def __record(self, *, request: web.Request, body: Any) -> None:
-        self.__requests.append(
-            RecordedRequest(
-                method=request.method,
-                path=request.path,
-                query=dict(request.query),
-                body=body,
-            )
-        )
-
     async def __unknown_route(self, request: web.Request) -> web.Response:
-        text = await request.text()
-        self.__record(request=request, body=text or None)
         self.report_problem(f"unknown Discord route: {request.method} {request.path}")
         return harness_answer(problem="unknown route", status=404)
 
-    async def __current_user(self, request: web.Request) -> web.Response:
-        self.__record(request=request, body=None)
+    async def __current_user(self, _request: web.Request) -> web.Response:
         return json_answer(BOT_USER)
 
-    async def __application_info(self, request: web.Request) -> web.Response:
-        self.__record(request=request, body=None)
+    async def __application_info(self, _request: web.Request) -> web.Response:
         return json_answer(
             {
                 "id": str(APPLICATION_ID),
@@ -402,7 +359,7 @@ class FakeDiscordServer:
         )
 
     async def __sync_commands(self, request: web.Request) -> web.Response:
-        commands, _ = await self.__read(request)
+        commands, _ = await read_payload(request)
         check_commands(commands=commands)
         self.__commands = [
             command
@@ -420,7 +377,7 @@ class FakeDiscordServer:
         return response
 
     async def __post_message(self, request: web.Request) -> web.Response:
-        payload, files = await self.__read(request)
+        payload, files = await read_payload(request)
         if request.match_info["channel_id"] != str(CHANNEL_ID):
             raise DiscordRefusal(
                 status=404, code=UNKNOWN_CHANNEL, message="Unknown Channel"
@@ -436,7 +393,7 @@ class FakeDiscordServer:
         )
 
     async def __reply_to_interaction(self, request: web.Request) -> web.Response:
-        body, files = await self.__read(request)
+        body, files = await read_payload(request)
         interaction = self.__interactions.get(request.match_info["token"])
         unknown = DiscordRefusal(
             status=404, code=UNKNOWN_INTERACTION, message="Unknown interaction"
@@ -552,7 +509,7 @@ class FakeDiscordServer:
         return {"interaction": callback, "resource": resource}
 
     async def __follow_up(self, request: web.Request) -> web.Response:
-        payload, files = await self.__read(request)
+        payload, files = await read_payload(request)
         message = self.__original_message(request)
         if message.loading:
             # Documented: interactions/receiving-and-responding (Create Followup
@@ -576,7 +533,7 @@ class FakeDiscordServer:
         )
 
     async def __edit_original(self, request: web.Request) -> web.Response:
-        payload, files = await self.__read(request)
+        payload, files = await read_payload(request)
         message = self.__original_message(request)
         self.__edit(message=message, payload=payload, files=files)
         message.flags &= ~LOADING

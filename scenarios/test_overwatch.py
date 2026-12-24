@@ -160,7 +160,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         assert add_button in await prompt.buttons()
         prompt = await add_price_and_condition(app=app, prompt=prompt)
         requests_before = len(app.sslv.requests)
-        await click_to_redraw(app=app, message=prompt, label=ADD_LABEL)
+        await click_to_redraw(message=prompt, label=ADD_LABEL)
         assert prompt.content == TARGET_ADDED_MESSAGE
         await app.wait_for_scans_to_end()
         assert len(app.server.channel_posts) == 0
@@ -210,8 +210,8 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         requests_before = len(app.sslv.requests)
         prompt = await run_overwatch_add(app=app, url=LIST_URL)
         prompt = await set_price_maximum(app=app, prompt=prompt)
-        prompt = await set_condition_used(app=app, prompt=prompt)
-        await click_to_redraw(app=app, message=prompt, label=ADD_LABEL)
+        prompt = await set_condition_used(prompt)
+        await click_to_redraw(message=prompt, label=ADD_LABEL)
         assert prompt.content == DUPLICATE_TARGET_MESSAGE
         assert await prompt.text() == DUPLICATE_TARGET_MESSAGE
         await app.wait_for_scans_to_end()
@@ -241,7 +241,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         "5. CSV 1 posts the target's products, scraped_at per snapshot"
     ):
         listed = listing.content
-        await click_to_redraw(app=app, message=listing, label="CSV 1")
+        await click_to_redraw(message=listing, label="CSV 1")
         assert listing.content == listed
         assert await listing.buttons() == LIST_BUTTONS
         message = await app.discord.next_channel_message()
@@ -273,7 +273,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     async with app.step("6. Scan 1 writes reads only: no detail page, no snapshot"):
         requests_before = len(app.sslv.requests)
         queued = await listing.click(label="Scan 1")
-        assert (app.server.last_callback_type, queued.ephemeral, queued.content) == (
+        assert (queued.callback_type, queued.ephemeral, queued.content) == (
             SEND_MESSAGE,
             True,
             SCAN_QUEUED_MESSAGE,
@@ -353,16 +353,16 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         counts_before = await table_counts(app=app)
         listing = await run_overwatch_list(app=app)
         _, *target_lines = listing.content.splitlines()
-        await click_to_redraw(app=app, message=listing, label="Remove 1")
+        await click_to_redraw(message=listing, label="Remove 1")
         assert listing.content == "\n".join(["Remove target 1?", *target_lines])
         assert await listing.buttons() == CONFIRMATION_BUTTONS
 
     async with app.step("10. Remove 1 after Back: the list empties, the rows stay"):
-        await click_to_redraw(app=app, message=listing, label="Back")
+        await click_to_redraw(message=listing, label="Back")
         assert listing.content == "\n".join([LIST_HEADING, *target_lines])
         assert await listing.buttons() == LIST_BUTTONS
-        await click_to_redraw(app=app, message=listing, label="Remove 1")
-        await click_to_redraw(app=app, message=listing, label="Remove")
+        await click_to_redraw(message=listing, label="Remove 1")
+        await click_to_redraw(message=listing, label="Remove")
         assert listing.content == EMPTY_LIST_MESSAGE
         assert await listing.text() == EMPTY_LIST_MESSAGE
         assert not await listing.has_components()

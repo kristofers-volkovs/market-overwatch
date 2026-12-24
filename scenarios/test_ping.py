@@ -56,5 +56,4 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
             f"Migration revision: {head_revision}",
         ]
         assert re.fullmatch(r"Gateway latency: \d+ ms", latency)
-        callbacks = [r for r in app.server.requests if r.path.endswith("/callback")]
-        assert [callback.body["type"] for callback in callbacks] == [SEND_MESSAGE]
+        assert reply.callback_type == SEND_MESSAGE

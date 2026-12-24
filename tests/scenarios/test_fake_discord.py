@@ -194,12 +194,6 @@ async def lone_server() -> AsyncIterator[FakeDiscordServer]:
         yield server
 
 
-async def test_last_callback_type_before_any_interaction(
-    lone_server: FakeDiscordServer,
-) -> None:
-    assert lone_server.last_callback_type is None
-
-
 async def test_command_arrives_over_the_gateway(booted_app: BootedApp) -> None:
     interaction = await send_command(app=booted_app, name="ping")
     assert interaction.callback_type == 4
@@ -896,9 +890,6 @@ async def test_unknown_route_with_an_empty_body(
         ) as response,
     ):
         assert response.status == 404
-    [recorded] = lone_server.requests
-    assert (recorded.method, recorded.path) == ("POST", "/api/v10/scenario/empty")
-    assert recorded.body is None
     assert lone_server.unexpected_problems == [
         "unknown Discord route: POST /api/v10/scenario/empty"
     ]
