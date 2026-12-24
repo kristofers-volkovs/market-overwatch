@@ -17,9 +17,9 @@ from src.configs import handle_error
 from src.discord_bot.filter_view import CallbackButton
 from src.discord_bot.formatting import (
     UNEXPECTED_ERROR_MESSAGE,
+    describe_target,
     link_without_preview,
     shorten,
-    target_text,
 )
 from src.discord_bot.permissions import missing_posting_permissions_reply
 
@@ -227,7 +227,7 @@ class OverwatchListView(discord.ui.View):
                 f"Target {target.number} has no products yet.", ephemeral=True
             )
             return
-        target_description = target_text(
+        target_description = describe_target(
             url=target.target_url,
             search=target.search,
             filter_lines=target.filter_lines,

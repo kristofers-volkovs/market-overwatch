@@ -38,7 +38,6 @@ class SpacedRequestSender:
         self, *, method: str, url: str, attempt: Callable[[], Awaitable[str]]
     ) -> str:
         """Run `attempt`, again after each wait in RETRY_WAITS_SECONDS while it fails retryably."""
-        require_sslv_url(url=url)
         for attempt_number, retry_wait_seconds in enumerate(
             RETRY_WAITS_SECONDS, start=1
         ):
@@ -67,6 +66,7 @@ class SpacedRequestSender:
         cookie_header: str | None = None,
     ) -> httpx.Response:
         """One GET, or POST of `form`, when its turn comes; the shared client's jar is left empty."""
+        require_sslv_url(url=url)
         method = "GET" if form is None else "POST"
         headers = {} if cookie_header is None else {"cookie": cookie_header}
         async with self.__lock:

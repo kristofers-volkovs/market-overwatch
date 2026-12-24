@@ -9,8 +9,8 @@ from src.discord_bot.filter_view import submit_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
+    describe_target,
     target_error_reply,
-    target_text,
 )
 from src.discord_bot.permissions import missing_posting_permissions_reply
 from src.products import FilterValue
@@ -19,7 +19,7 @@ START_LABEL = "Start"
 
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
-    target_description = target_text(
+    target_description = describe_target(
         url=started.target_url,
         search=started.search,
         filter_lines=started.filter_lines,

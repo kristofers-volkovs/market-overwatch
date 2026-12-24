@@ -11,8 +11,8 @@ from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
     UNEXPECTED_ERROR_MESSAGE,
+    describe_target,
     target_error_reply,
-    target_text,
 )
 from src.discord_bot.overwatch_view import EMPTY_LIST_MESSAGE, OverwatchListView
 from src.products import FilterValue
@@ -22,7 +22,7 @@ ALREADY_ADDED_MESSAGE = "Already added."
 
 
 def format_target_added(*, added: OverwatchTargetAdded) -> str:
-    target_description = target_text(
+    target_description = describe_target(
         url=added.target_url, search=added.search, filter_lines=added.filter_lines
     )
     return (

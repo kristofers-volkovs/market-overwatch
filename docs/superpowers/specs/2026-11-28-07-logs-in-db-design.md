@@ -40,7 +40,7 @@ Indexed on `created_at` and on `scan_id`.
 - If a batch write fails, the batch is discarded and the failure is printed to the console only.
 - Records from SQLAlchemy's own loggers are not saved, to avoid a write that logs a write.
 - A worker sets the current scan id in a context variable when it starts; the handler copies it onto each record. Records outside a scan have no scan id.
-- Since chunk 4 the id is made in `TargetScanService.scan_target`, which inserts the `scans` row before its start line; the start and finish lines already carry `scan_id=` in their text. The line saying a queued scan was skipped because its target was removed has no scan. Chunk 4's `ScanQueue` runs every job in one task, so a context variable set by one scan is still set for the next job in that task: whatever runs the scans by then must reset it when a scan ends.
+- Since chunk 4 the id is made in `TargetScanService.scan_stored_target`, which inserts the `scans` row before its start line; the start and finish lines already carry `scan_id=` in their text. The line saying a queued scan was skipped because its target was removed has no scan. Chunk 4's `ScanQueue` runs every job in one task, so a context variable set by one scan is still set for the next job in that task: whatever runs the scans by then must reset it when a scan ends.
 - `handle_error` lines logged inside a scan (a failed list page, a failed detail page) get the scan id the same way, so they sit next to the scan's own lines.
 - On shutdown the queue is flushed before the engine is disposed. `build_app` closes the scans first (`ScanQueue.close()` since chunk 4, which cancels the running one), then the HTTP client, then the engine: the flush belongs after the scans are closed, so their last lines are saved.
 
