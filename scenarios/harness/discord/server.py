@@ -27,6 +27,7 @@ from scenarios.harness.discord.rules import (
     EPHEMERAL,
     MODAL_INTERACTION,
     OPEN_MODAL,
+    REPLY_DEADLINE_SECONDS,
     SEND_MESSAGE,
     UPDATE_MESSAGE,
     DiscordRefusal,
@@ -100,7 +101,7 @@ def message_acted_on(interaction: Interaction) -> Message:
 class FakeDiscordServer:
     """aiohttp application on 127.0.0.1 with one server, one channel and one bot."""
 
-    def __init__(self, *, acknowledge_seconds: float = 3.0) -> None:
+    def __init__(self, *, acknowledge_seconds: float = REPLY_DEADLINE_SECONDS) -> None:
         self.__acknowledge_seconds = acknowledge_seconds
         self.__runner: web.AppRunner | None = None
         self.__address: str | None = None

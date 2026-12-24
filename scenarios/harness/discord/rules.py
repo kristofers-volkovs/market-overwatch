@@ -38,6 +38,8 @@ CALLBACK_TYPES = (
     UPDATE_MESSAGE,
     OPEN_MODAL,
 )
+# Documented: interactions/receiving-and-responding, for the first reply.
+REPLY_DEADLINE_SECONDS = 3.0
 # Documented: interactions/receiving-and-responding, which type answers what.
 ALLOWED_CALLBACKS = {
     COMMAND_INTERACTION: (SEND_MESSAGE, DEFER_MESSAGE, OPEN_MODAL),

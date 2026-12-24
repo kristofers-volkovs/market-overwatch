@@ -26,6 +26,7 @@ Row builders in `tests/conftest.py`, for repository and service tests alike, eac
 
 - Test database is `market_overwatch_test`. Development database never touched.
 - Migrations exercised on every run — no `create_all`. `tests/db/test_run_migrations.py` checks they match the models (`compare_metadata` against `Base.metadata`).
+- `scenarios/harness/database.py` makes and drops the throwaway databases of tests and scenarios. It refuses any name that does not end in `_test` or `_scenario`, before it connects.
 - PostgreSQL unreachable → fixture fails telling reader to run `make run-db`.
 
 ## Isolation Contract
@@ -126,7 +127,7 @@ An error a command raised is logged by the bot, kept in `app.command_errors` and
 
 ### The fakes
 
-- `FakeDiscordServer` (`harness/discord/server.py`): REST routes, gateway, page and state on one local port. discord.py's REST and gateway addresses are patched to it, nothing in `src/` knows. `rules.py` holds Discord's limits, each marked documented, observed or assumed; `MessageStore` (`state.py`) sends and edits messages by them. The bot uses a new route or field → add it there; never let the fake guess.
+- `FakeDiscordServer` (`harness/discord/server.py`): REST routes, gateway, page and state on one local port. discord.py's REST and gateway addresses are patched to it (`harness/discord_py.py`, which holds all that depends on how discord.py works inside), nothing in `src/` knows. `rules.py` holds Discord's limits, each marked documented, observed or assumed; `MessageStore` (`state.py`) sends and edits messages by them. The bot uses a new route or field → add it there; never let the fake guess.
 - The page (`harness/discord/page/`) imitates the client. Each behaviour is a row in `discord_client.md` with how sure it is; change both together. What only the real client can show is in `docs/discord_manual_pass.md`, which the owner runs after a chunk that changes what Discord shows.
 - `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request (a command that reads a filter form stays "thinking" meanwhile, and `command` gives up after 10 s); `app.sslv.requests` records each request on arrival. Unserved URLs answer 404.
 - `serve_filter(list_url=, html=)` plays `sslv_site.md` "Category Filters" for that list: `filter/` GET without a session it issued → new `PHPSESSID` and a redirect; a POST is recorded in `app.sslv.filter_posts` and stored only with such a session; then, with a session holding a form for that list, `filter/` answers `html` and `filter/pageN.html` the page served for that URL; any other `filter/` request (no stored form, or an unserved later page, as past ss.lv's last page) redirects to the list. Serving the unfiltered list page there makes the echo check fail.
@@ -152,7 +153,7 @@ Mirrors `src/`:
 
 Every test directory has `__init__.py`.
 
-Scenarios sit outside `tests/`: `scenarios/test_*.py`, with `scenarios/harness/` holding the fake Discord and its page (`discord/`), the fake ss.lv (`fake_sslv.py`), the boot (`app.py`), the browser, the steps, the fixtures and the shared scenario helpers. `scenarios/discord_contract.py` is `make discord-contract`.
+Scenarios sit outside `tests/`: `scenarios/test_*.py`, with `scenarios/harness/` holding the fake Discord and its page (`discord/`), the fake ss.lv (`fake_sslv.py`), the boot (`app.py`), the throwaway databases (`database.py`), the patches of discord.py (`discord_py.py`), the browser, the steps, the fixtures and the shared scenario helpers. `scenarios/discord_contract.py` is `make discord-contract`.
 
 ## Naming
 

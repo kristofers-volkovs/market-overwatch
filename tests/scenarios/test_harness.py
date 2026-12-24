@@ -1,6 +1,7 @@
 import asyncio
 from decimal import Decimal
 from pathlib import Path
+from typing import Protocol
 
 import discord
 import discord.gateway
@@ -12,11 +13,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from scenarios.harness.app import (
-    BootedApp,
-    recreate_scenario_database,
-    run_booted_app,
-    scenario_database_exists,
+from scenarios.harness.app import BootedApp, run_booted_app
+from scenarios.harness.database import (
+    database_exists,
+    drop_database,
+    recreate_database,
 )
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.errors import ScenarioHarnessError
@@ -54,9 +55,13 @@ FILTERED_HTML = "<p>filtered</p>"
 FILTER_FORM = {"topt[8][min]": "", "topt[8][max]": "300"}
 
 
+class ChangeDatabase(Protocol):
+    async def __call__(self, *, settings: Settings) -> None: ...
+
+
 async def create_leftover_scenario_database(*, scenario_settings: Settings) -> None:
     """A scenario database with a stray table, as a crashed earlier run might leave it."""
-    await recreate_scenario_database(settings=scenario_settings)
+    await recreate_database(settings=scenario_settings)
     scenario_engine = create_async_engine(
         scenario_settings.database_url(), poolclass=NullPool
     )
@@ -87,6 +92,20 @@ def assert_nothing_is_left_patched() -> None:
     )
     for view_class, on_error in REAL_ON_ERROR.items():
         assert view_class.on_error is on_error
+
+
+class TestDatabase:
+    @pytest.mark.parametrize("change", [recreate_database, drop_database])
+    @pytest.mark.parametrize("name", ["market_overwatch", "market_overwatch_test_2"])
+    async def test_a_real_database_is_never_dropped(
+        self, settings: Settings, change: ChangeDatabase, name: str
+    ) -> None:
+        # Nothing answers there, so a missing refusal could do no harm either.
+        elsewhere = settings.model_copy(
+            update={"POSTGRES_DB": name, "POSTGRES_HOST": "nowhere.invalid"}
+        )
+        with pytest.raises(ScenarioHarnessError, match=f"'{name}' is not dropped"):
+            await change(settings=elsewhere)
 
 
 class TestBoot:
@@ -122,7 +141,7 @@ class TestIsolation:
             async with run_booted_app(settings=scenario_settings):
                 raise RuntimeError("boom")
         assert_nothing_is_left_patched()
-        assert not await scenario_database_exists(settings=scenario_settings)
+        assert not await database_exists(settings=scenario_settings)
 
     async def test_cleans_up_when_boot_raises(
         self, scenario_settings: Settings, mocker: MockerFixture
@@ -135,7 +154,7 @@ class TestIsolation:
                 async with run_booted_app(settings=scenario_settings):
                     pass
         assert_nothing_is_left_patched()
-        assert not await scenario_database_exists(settings=scenario_settings)
+        assert not await database_exists(settings=scenario_settings)
 
     @pytest.mark.parametrize(
         "hangs_up",
@@ -179,7 +198,7 @@ class TestIsolation:
         silent_server.close()
         assert asyncio.all_tasks() <= tasks_before
         assert_nothing_is_left_patched()
-        assert not await scenario_database_exists(settings=scenario_settings)
+        assert not await database_exists(settings=scenario_settings)
 
     async def test_failed_assertion_names_what_went_wrong_beside_it(
         self, scenario_settings: Settings
