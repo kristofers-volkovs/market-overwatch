@@ -1,0 +1,409 @@
+"""What Discord refuses, and how it answers.
+
+A broken rule whose answer is known raises `DiscordRefusal`; one whose answer is not
+known raises `ScenarioHarnessError` naming the rule. Each group of rules names its
+source; documentation pages are under docs.discord.com/developers, read 2026-12-24.
+"""
+
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any
+
+from scenarios.harness.errors import ScenarioHarnessError
+
+# Error bodies as Discord nests them: field name or list index -> errors below it.
+type FieldErrors = dict[str, Any]
+
+BAD_REQUEST = 400
+INVALID_FORM_BODY = 50035
+EMPTY_MESSAGE = 50006
+
+ACTION_ROW = 1
+BUTTON = 2
+STRING_SELECT = 3
+TEXT_INPUT = 4
+
+# Documented: resources/message (Create Message, Message Flags)
+SUPPRESS_EMBEDS = 1 << 2
+SUPPRESS_NOTIFICATIONS = 1 << 12
+IS_VOICE_MESSAGE = 1 << 13
+IS_COMPONENTS_V2 = 1 << 15
+CHANNEL_MESSAGE_FLAGS = (
+    SUPPRESS_EMBEDS | SUPPRESS_NOTIFICATIONS | IS_VOICE_MESSAGE | IS_COMPONENTS_V2
+)
+# Documented: interactions/receiving-and-responding (Interaction Callback Data)
+EPHEMERAL = 1 << 6
+REPLY_FLAGS = CHANNEL_MESSAGE_FLAGS | EPHEMERAL
+DEFERRED_REPLY_FLAGS = EPHEMERAL
+
+# Documented: resources/message
+MAX_CONTENT_LENGTH = 2000
+# Documented: components/reference
+MAX_ROWS = 5
+MAX_ROW_COMPONENTS = 5
+MAX_CUSTOM_ID_LENGTH = 100
+MAX_BUTTON_LABEL_LENGTH = 80
+MAX_SELECT_OPTIONS = 25
+MAX_SELECT_PLACEHOLDER_LENGTH = 150
+MAX_OPTION_TEXT_LENGTH = 100
+MAX_INPUT_PLACEHOLDER_LENGTH = 100
+# Documented: components/reference, for the Label component that replaces an input's label
+MAX_INPUT_LABEL_LENGTH = 45
+# Documented: interactions/receiving-and-responding
+MAX_MODAL_TITLE_LENGTH = 45
+MAX_MODAL_COMPONENTS = 5
+
+# Documented: interactions/application-commands
+CHAT_INPUT_COMMAND = 1
+SUBCOMMAND = 1
+SUBCOMMAND_GROUP = 2
+MAX_COMMAND_NAME_LENGTH = 32
+MAX_COMMAND_DESCRIPTION_LENGTH = 100
+MAX_COMMAND_OPTIONS = 25
+MAX_COMMAND_CHARACTERS = 8000
+
+
+class DiscordRefusal(Exception):
+    """A request Discord refuses, with the status and JSON body it answers."""
+
+    def __init__(
+        self,
+        *,
+        status: int,
+        code: int,
+        message: str,
+        errors: FieldErrors | None = None,
+    ) -> None:
+        self.status = status
+        self.body: dict[str, Any] = {"code": code, "message": message}
+        if errors:
+            self.body["errors"] = errors
+        super().__init__(f"{status} {self.body}")
+
+
+def check_message(
+    *, payload: Mapping[str, Any], has_files: bool, is_edit: bool
+) -> None:
+    """Refuse a message as Discord does; every field error is listed at once."""
+    content = payload.get("content") or ""
+    rows = payload.get("components") or []
+    refuse_field_errors(
+        errors=without_empty(
+            {
+                "content": at_most(length=len(content), limit=MAX_CONTENT_LENGTH),
+                "components": message_row_errors(rows),
+            }
+        )
+    )
+    # Observed 2026-12-23: whitespace alone is empty.
+    # Assumed: an edit is never refused as empty.
+    has_body = bool(content.strip() or rows or payload.get("embeds") or has_files)
+    if not has_body and not is_edit:
+        raise DiscordRefusal(
+            status=BAD_REQUEST,
+            code=EMPTY_MESSAGE,
+            message="Cannot send an empty message",
+        )
+
+
+def check_modal(*, data: Mapping[str, Any]) -> None:
+    """Refuse a modal, the `data` of a type 9 callback.
+
+    `make discord-contract` cannot reach these rules: a modal needs a real interaction.
+    """
+    # Documented: interactions/receiving-and-responding, components/reference
+    # Assumed: the error codes, and that a row holds one text input.
+    rows = data.get("components") or []
+    if not 1 <= len(rows) <= MAX_MODAL_COMPONENTS:
+        raise ScenarioHarnessError(
+            f"a modal has 1 to {MAX_MODAL_COMPONENTS} components, not {len(rows)}"
+        )
+    seen_custom_ids: set[str] = set()
+    errors = without_empty(
+        {
+            "custom_id": between(
+                length=len(required_text(source=data, field="custom_id")),
+                high=MAX_CUSTOM_ID_LENGTH,
+            ),
+            "title": between(
+                length=len(required_text(source=data, field="title")),
+                high=MAX_MODAL_TITLE_LENGTH,
+            ),
+            "components": by_index(
+                modal_row_errors(row=row, seen_custom_ids=seen_custom_ids)
+                for row in rows
+            ),
+        }
+    )
+    refuse_field_errors(errors=without_empty({"data": errors}))
+
+
+def check_flags(*, flags: int, allowed: int) -> None:
+    """`allowed` is one of the `*_FLAGS` masks; Discord's answer to others is unknown."""
+    if refused := flags & ~allowed:
+        raise ScenarioHarnessError(
+            f"message flags {refused} may not be set here (allowed: {allowed})"
+        )
+
+
+def check_commands(*, commands: Sequence[Mapping[str, Any]]) -> None:
+    """Check the commands of a sync; Discord's exact answers are unknown."""
+    # Documented: interactions/application-commands
+    for command in commands:
+        name = command["name"]
+        command_type = command.get("type", CHAT_INPUT_COMMAND)
+        if command_type != CHAT_INPUT_COMMAND:
+            raise ScenarioHarnessError(f"unknown command type {command_type}: {name}")
+        check_command_texts(item=command, path=name)
+        check_command_options(
+            parent=command,
+            path=name,
+            nestable_types=[SUBCOMMAND, SUBCOMMAND_GROUP],
+        )
+        # Localizations, of which only the longest counts, are left out: the bot has none.
+        characters = command_characters(command)
+        if characters > MAX_COMMAND_CHARACTERS:
+            raise ScenarioHarnessError(
+                f"command {name}: {characters} characters, more than the"
+                f" {MAX_COMMAND_CHARACTERS} characters a command may have in all"
+            )
+
+
+def field_error(*, code: str, message: str) -> FieldErrors:
+    return {"_errors": [{"code": code, "message": message}]}
+
+
+# Observed 2026-12-23: which code a limit answers with. A text that may be empty gives
+# BASE_TYPE_MAX_LENGTH, one that may not gives BASE_TYPE_BAD_LENGTH.
+# Assumed: length is counted in code points.
+def at_most(*, length: int, limit: int) -> FieldErrors:
+    if length <= limit:
+        return {}
+    return field_error(
+        code="BASE_TYPE_MAX_LENGTH", message=f"Must be {limit} or fewer in length."
+    )
+
+
+def between(*, length: int, high: int) -> FieldErrors:
+    if 1 <= length <= high:
+        return {}
+    return field_error(
+        code="BASE_TYPE_BAD_LENGTH",
+        message=f"Must be between 1 and {high} in length.",
+    )
+
+
+def without_empty(errors: Mapping[str, FieldErrors]) -> FieldErrors:
+    return {field: error for field, error in errors.items() if error}
+
+
+def by_index(errors: Iterable[FieldErrors]) -> FieldErrors:
+    return without_empty({str(index): error for index, error in enumerate(errors)})
+
+
+def refuse_field_errors(*, errors: FieldErrors) -> None:
+    if errors:
+        raise DiscordRefusal(
+            status=BAD_REQUEST,
+            code=INVALID_FORM_BODY,
+            message="Invalid Form Body",
+            errors=errors,
+        )
+
+
+def required_text(*, source: Mapping[str, Any], field: str) -> str:
+    """The field's text; Discord's answer when it is missing is unknown."""
+    text = source.get(field)
+    if not isinstance(text, str):
+        raise ScenarioHarnessError(f"{field} is required: {dict(source)}")
+    return text
+
+
+def require_component_type(
+    *, component: Mapping[str, Any], known_types: Collection[int]
+) -> None:
+    if component.get("type") not in known_types:
+        raise ScenarioHarnessError(f"unknown component type here: {dict(component)}")
+
+
+# Documented: components/reference
+# Observed 2026-12-23: the error codes, a row and a select needing one entry, option
+# values not repeating.
+# Assumed: a list of a wrong length is reported without the errors inside it.
+def message_row_errors(rows: Sequence[Mapping[str, Any]]) -> FieldErrors:
+    seen_custom_ids: set[str] = set()
+    errors = by_index(
+        message_row_component_errors(row=row, seen_custom_ids=seen_custom_ids)
+        for row in rows
+    )
+    return at_most(length=len(rows), limit=MAX_ROWS) or errors
+
+
+def message_row_component_errors(
+    *, row: Mapping[str, Any], seen_custom_ids: set[str]
+) -> FieldErrors:
+    require_component_type(component=row, known_types=[ACTION_ROW])
+    components = row.get("components") or []
+    errors = by_index(
+        message_component_errors(component=component, seen_custom_ids=seen_custom_ids)
+        for component in components
+    )
+    return without_empty(
+        {
+            "components": between(length=len(components), high=MAX_ROW_COMPONENTS)
+            or errors
+        }
+    )
+
+
+def message_component_errors(
+    *, component: Mapping[str, Any], seen_custom_ids: set[str]
+) -> FieldErrors:
+    require_component_type(component=component, known_types=[BUTTON, STRING_SELECT])
+    errors = {
+        "custom_id": custom_id_errors(
+            component=component, seen_custom_ids=seen_custom_ids
+        )
+    }
+    if component["type"] == BUTTON:
+        errors["label"] = at_most(
+            length=len(component.get("label") or ""), limit=MAX_BUTTON_LABEL_LENGTH
+        )
+    else:
+        errors["placeholder"] = at_most(
+            length=len(component.get("placeholder") or ""),
+            limit=MAX_SELECT_PLACEHOLDER_LENGTH,
+        )
+        errors["options"] = select_option_errors(component.get("options") or [])
+    return without_empty(errors)
+
+
+def custom_id_errors(
+    *, component: Mapping[str, Any], seen_custom_ids: set[str]
+) -> FieldErrors:
+    # Link and premium buttons, the only ones without a custom_id, are not supported.
+    custom_id = required_text(source=component, field="custom_id")
+    if custom_id in seen_custom_ids:
+        return field_error(
+            code="COMPONENT_CUSTOM_ID_DUPLICATED",
+            message="Component custom id cannot be duplicated",
+        )
+    seen_custom_ids.add(custom_id)
+    return between(length=len(custom_id), high=MAX_CUSTOM_ID_LENGTH)
+
+
+def select_option_errors(options: Sequence[Mapping[str, Any]]) -> FieldErrors:
+    seen_values: set[str] = set()
+    errors = by_index(
+        option_errors(option=option, seen_values=seen_values) for option in options
+    )
+    return between(length=len(options), high=MAX_SELECT_OPTIONS) or errors
+
+
+def option_errors(*, option: Mapping[str, Any], seen_values: set[str]) -> FieldErrors:
+    label = required_text(source=option, field="label")
+    value = required_text(source=option, field="value")
+    if value in seen_values:
+        return field_error(
+            code="COMPONENT_OPTION_VALUE_DUPLICATED",
+            message="The specified option value is already used",
+        )
+    seen_values.add(value)
+    # Assumed: an over-long value answers as an over-long label does.
+    return without_empty(
+        {
+            "label": between(length=len(label), high=MAX_OPTION_TEXT_LENGTH),
+            "value": between(length=len(value), high=MAX_OPTION_TEXT_LENGTH),
+        }
+    )
+
+
+def modal_row_errors(
+    *, row: Mapping[str, Any], seen_custom_ids: set[str]
+) -> FieldErrors:
+    require_component_type(component=row, known_types=[ACTION_ROW])
+    components = row.get("components") or []
+    if len(components) != 1:
+        raise ScenarioHarnessError(
+            f"a modal row holds one text input, not {len(components)}"
+        )
+    [text_input] = components
+    require_component_type(component=text_input, known_types=[TEXT_INPUT])
+    errors = without_empty(
+        {
+            "custom_id": custom_id_errors(
+                component=text_input, seen_custom_ids=seen_custom_ids
+            ),
+            "label": between(
+                length=len(required_text(source=text_input, field="label")),
+                high=MAX_INPUT_LABEL_LENGTH,
+            ),
+            "placeholder": at_most(
+                length=len(text_input.get("placeholder") or ""),
+                limit=MAX_INPUT_PLACEHOLDER_LENGTH,
+            ),
+        }
+    )
+    return without_empty({"components": by_index([errors])})
+
+
+# Documented: interactions/application-commands
+def check_command_texts(*, item: Mapping[str, Any], path: str) -> None:
+    """The name and description of a command or an option."""
+    name = item["name"]
+    if not 1 <= len(name) <= MAX_COMMAND_NAME_LENGTH:
+        raise ScenarioHarnessError(
+            f"command {path}: a name has 1 to {MAX_COMMAND_NAME_LENGTH} characters"
+        )
+    if name != name.lower():
+        raise ScenarioHarnessError(f"command {path}: a name is in lower case")
+    if any(character.isspace() for character in name):
+        raise ScenarioHarnessError(f"command {path}: a name has no spaces")
+    if not 1 <= len(item["description"]) <= MAX_COMMAND_DESCRIPTION_LENGTH:
+        raise ScenarioHarnessError(
+            f"command {path}: a description has 1 to"
+            f" {MAX_COMMAND_DESCRIPTION_LENGTH} characters"
+        )
+
+
+def check_command_options(
+    *, parent: Mapping[str, Any], path: str, nestable_types: Collection[int]
+) -> None:
+    """`nestable_types`: which of subcommand and subcommand group the parent may hold."""
+    options = parent.get("options") or []
+    if len(options) > MAX_COMMAND_OPTIONS:
+        raise ScenarioHarnessError(
+            f"command {path}: at most {MAX_COMMAND_OPTIONS} options, not {len(options)}"
+        )
+    names = [option["name"] for option in options]
+    if len(set(names)) < len(names):
+        raise ScenarioHarnessError(f"command {path}: option names are unique: {names}")
+    required = [bool(option.get("required")) for option in options]
+    if required != sorted(required, reverse=True):
+        raise ScenarioHarnessError(f"command {path}: required options come first")
+    for option in options:
+        option_type = option["type"]
+        option_path = f"{path} {option['name']}"
+        check_command_texts(item=option, path=option_path)
+        if (
+            option_type in (SUBCOMMAND, SUBCOMMAND_GROUP)
+            and option_type not in nestable_types
+        ):
+            raise ScenarioHarnessError(f"command {option_path}: nested too deep")
+        check_command_options(
+            parent=option,
+            path=option_path,
+            nestable_types=[SUBCOMMAND] if option_type == SUBCOMMAND_GROUP else [],
+        )
+
+
+def command_characters(item: Mapping[str, Any]) -> int:
+    """Characters of every name, description and choice value, options included."""
+    return (
+        len(item["name"])
+        + len(item["description"])
+        + sum(
+            len(choice["name"]) + len(str(choice["value"]))
+            for choice in item.get("choices") or []
+        )
+        + sum(command_characters(option) for option in item.get("options") or [])
+    )
