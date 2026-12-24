@@ -265,10 +265,15 @@ def test_lists_every_field_error() -> None:
                 row(
                     select(
                         options=[
-                            {"label": "x" * 100, "value": f"{number}".ljust(100, "x")}
+                            {
+                                "label": "x" * 100,
+                                "value": f"{number}".ljust(100, "x"),
+                                "description": "x" * 100,
+                            }
                             for number in range(25)
                         ],
                         placeholder="x" * 150,
+                        max_values=25,
                     )
                 )
             ),
@@ -319,6 +324,33 @@ def test_unknown_component_type_is_a_harness_error(
         )
 
 
+@pytest.mark.parametrize(
+    ("component_row", "rule"),
+    [
+        pytest.param(
+            row(select(options=select_options(1)), button()),
+            "shares its row",
+            id="select beside a button",
+        ),
+        pytest.param(
+            row(select(options=[select_options(1)[0] | {"description": "x" * 101}])),
+            "description",
+            id="option description over 100",
+        ),
+        pytest.param(
+            row(select(options=select_options(1), max_values=26)),
+            "max_values",
+            id="max_values over 25",
+        ),
+    ],
+)
+def test_rule_whose_answer_is_unknown_is_a_harness_error(
+    component_row: dict[str, Any], rule: str
+) -> None:
+    with pytest.raises(ScenarioHarnessError, match=rule):
+        check_message(payload=message(component_row), has_files=False, is_edit=False)
+
+
 def test_button_without_custom_id() -> None:
     without_custom_id = button()
     del without_custom_id["custom_id"]
@@ -342,6 +374,8 @@ def test_modal_at_the_limits_is_accepted() -> None:
             custom_id=f"{number}".ljust(100, "x"),
             label="x" * 45,
             placeholder="x" * 100,
+            value="x" * 4000,
+            max_length=4000,
         )
         for number in range(5)
     )
@@ -373,6 +407,20 @@ def test_modal_input_placeholder_over_100() -> None:
     assert refused_modal(modal(text_input(placeholder="x" * 101))) == invalid_form(
         {"data": in_component({"placeholder": too_long(100)})}
     )
+
+
+@pytest.mark.parametrize(
+    ("too_large", "rule"),
+    [
+        pytest.param({"value": "x" * 4001}, "value is at most 4000", id="value"),
+        pytest.param(
+            {"max_length": 4001}, "max_length is at most 4000", id="max_length"
+        ),
+    ],
+)
+def test_modal_input_text_over_4000(too_large: dict[str, Any], rule: str) -> None:
+    with pytest.raises(ScenarioHarnessError, match=rule):
+        check_modal(data=modal(text_input() | too_large))
 
 
 @pytest.mark.parametrize("count", [0, 6])
@@ -464,8 +512,29 @@ def test_flags(allowed: int, accepted: set[int]) -> None:
                     )
                 ]
             ),
-            "nested",
+            "only subcommands",
             id="group in a group",
+        ),
+        pytest.param(
+            command(
+                options=[option("group", type=SUBCOMMAND_GROUP, options=[option()])]
+            ),
+            "only subcommands",
+            id="plain option in a group",
+        ),
+        pytest.param({"type": 1, "description": "x"}, "name is", id="name left out"),
+        pytest.param(
+            {"type": 1, "name": "x"}, "description is", id="description left out"
+        ),
+        pytest.param(
+            command(options=[{"type": STRING_OPTION, "description": "x"}]),
+            "name is",
+            id="option name left out",
+        ),
+        pytest.param(
+            command(options=[{"type": STRING_OPTION, "name": "x"}]),
+            "description is",
+            id="option description left out",
         ),
     ],
 )

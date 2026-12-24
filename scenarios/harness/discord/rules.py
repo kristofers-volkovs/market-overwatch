@@ -44,8 +44,10 @@ MAX_CUSTOM_ID_LENGTH = 100
 MAX_BUTTON_LABEL_LENGTH = 80
 MAX_SELECT_OPTIONS = 25
 MAX_SELECT_PLACEHOLDER_LENGTH = 150
+MAX_SELECT_VALUES = 25
 MAX_OPTION_TEXT_LENGTH = 100
 MAX_INPUT_PLACEHOLDER_LENGTH = 100
+MAX_INPUT_TEXT_LENGTH = 4000
 # Documented: components/reference, for the Label component that replaces an input's label
 MAX_INPUT_LABEL_LENGTH = 45
 # Documented: interactions/receiving-and-responding
@@ -149,7 +151,7 @@ def check_commands(*, commands: Sequence[Mapping[str, Any]]) -> None:
     """Check the commands of a sync; Discord's exact answers are unknown."""
     # Documented: interactions/application-commands
     for command in commands:
-        name = command["name"]
+        name = required_text(source=command, field="name")
         command_type = command.get("type", CHAT_INPUT_COMMAND)
         if command_type != CHAT_INPUT_COMMAND:
             raise ScenarioHarnessError(f"unknown command type {command_type}: {name}")
@@ -218,6 +220,12 @@ def required_text(*, source: Mapping[str, Any], field: str) -> str:
     return text
 
 
+def require_at_most(*, name: str, number: int, limit: int) -> None:
+    """Hold a documented limit whose answer from Discord is unknown."""
+    if number > limit:
+        raise ScenarioHarnessError(f"{name} is at most {limit}, not {number}")
+
+
 def require_component_type(
     *, component: Mapping[str, Any], known_types: Collection[int]
 ) -> None:
@@ -243,6 +251,9 @@ def message_row_component_errors(
 ) -> FieldErrors:
     require_component_type(component=row, known_types=[ACTION_ROW])
     components = row.get("components") or []
+    has_select = any(component.get("type") == STRING_SELECT for component in components)
+    if has_select and len(components) > 1:
+        raise ScenarioHarnessError("a select shares its row with nothing else")
     errors = by_index(
         message_component_errors(component=component, seen_custom_ids=seen_custom_ids)
         for component in components
@@ -274,6 +285,11 @@ def message_component_errors(
             limit=MAX_SELECT_PLACEHOLDER_LENGTH,
         )
         errors["options"] = select_option_errors(component.get("options") or [])
+        require_at_most(
+            name="a select's max_values",
+            number=component.get("max_values") or 0,
+            limit=MAX_SELECT_VALUES,
+        )
     return without_empty(errors)
 
 
@@ -308,6 +324,11 @@ def option_errors(*, option: Mapping[str, Any], seen_values: set[str]) -> FieldE
             message="The specified option value is already used",
         )
     seen_values.add(value)
+    require_at_most(
+        name="the length of a select option's description",
+        number=len(option.get("description") or ""),
+        limit=MAX_OPTION_TEXT_LENGTH,
+    )
     # Assumed: an over-long value answers as an over-long label does.
     return without_empty(
         {
@@ -328,6 +349,16 @@ def modal_row_errors(
         )
     [text_input] = components
     require_component_type(component=text_input, known_types=[TEXT_INPUT])
+    require_at_most(
+        name="the length of a text input's value",
+        number=len(text_input.get("value") or ""),
+        limit=MAX_INPUT_TEXT_LENGTH,
+    )
+    require_at_most(
+        name="a text input's max_length",
+        number=text_input.get("max_length") or 0,
+        limit=MAX_INPUT_TEXT_LENGTH,
+    )
     errors = without_empty(
         {
             "custom_id": custom_id_errors(
@@ -349,7 +380,8 @@ def modal_row_errors(
 # Documented: interactions/application-commands
 def check_command_texts(*, item: Mapping[str, Any], path: str) -> None:
     """The name and description of a command or an option."""
-    name = item["name"]
+    name = required_text(source=item, field="name")
+    description = required_text(source=item, field="description")
     if not 1 <= len(name) <= MAX_COMMAND_NAME_LENGTH:
         raise ScenarioHarnessError(
             f"command {path}: a name has 1 to {MAX_COMMAND_NAME_LENGTH} characters"
@@ -358,7 +390,7 @@ def check_command_texts(*, item: Mapping[str, Any], path: str) -> None:
         raise ScenarioHarnessError(f"command {path}: a name is in lower case")
     if any(character.isspace() for character in name):
         raise ScenarioHarnessError(f"command {path}: a name has no spaces")
-    if not 1 <= len(item["description"]) <= MAX_COMMAND_DESCRIPTION_LENGTH:
+    if not 1 <= len(description) <= MAX_COMMAND_DESCRIPTION_LENGTH:
         raise ScenarioHarnessError(
             f"command {path}: a description has 1 to"
             f" {MAX_COMMAND_DESCRIPTION_LENGTH} characters"
@@ -374,7 +406,7 @@ def check_command_options(
         raise ScenarioHarnessError(
             f"command {path}: at most {MAX_COMMAND_OPTIONS} options, not {len(options)}"
         )
-    names = [option["name"] for option in options]
+    names = [required_text(source=option, field="name") for option in options]
     if len(set(names)) < len(names):
         raise ScenarioHarnessError(f"command {path}: option names are unique: {names}")
     required = [bool(option.get("required")) for option in options]
@@ -389,6 +421,12 @@ def check_command_options(
             and option_type not in nestable_types
         ):
             raise ScenarioHarnessError(f"command {option_path}: nested too deep")
+        if option_type == SUBCOMMAND_GROUP and any(
+            nested["type"] != SUBCOMMAND for nested in option.get("options") or []
+        ):
+            raise ScenarioHarnessError(
+                f"command {option_path}: a subcommand group holds only subcommands"
+            )
         check_command_options(
             parent=option,
             path=option_path,
