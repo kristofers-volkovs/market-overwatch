@@ -12,7 +12,7 @@ from typing import Protocol
 
 import pytest
 
-from scenarios.harness.discord.server import SentMessage
+from scenarios.harness.discord.state import SentMessage
 
 logger = logging.getLogger(__name__)
 

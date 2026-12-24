@@ -6,7 +6,7 @@ import re
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage
-from scenarios.harness.discord.server import DEFER_MESSAGE
+from scenarios.harness.discord.rules import DEFER_MESSAGE
 from scenarios.harness.sslv_pages import LIST_URL
 
 START_LABEL = "Start"

@@ -22,6 +22,29 @@ BUTTON = 2
 STRING_SELECT = 3
 TEXT_INPUT = 4
 
+# Documented: interactions/receiving-and-responding (Interaction Type, Callback Type)
+COMMAND_INTERACTION = 2
+COMPONENT_INTERACTION = 3
+MODAL_INTERACTION = 5
+SEND_MESSAGE = 4
+DEFER_MESSAGE = 5
+DEFER_UPDATE = 6
+UPDATE_MESSAGE = 7
+OPEN_MODAL = 9
+CALLBACK_TYPES = (
+    SEND_MESSAGE,
+    DEFER_MESSAGE,
+    DEFER_UPDATE,
+    UPDATE_MESSAGE,
+    OPEN_MODAL,
+)
+# Documented: interactions/receiving-and-responding, which type answers what.
+ALLOWED_CALLBACKS = {
+    COMMAND_INTERACTION: (SEND_MESSAGE, DEFER_MESSAGE, OPEN_MODAL),
+    COMPONENT_INTERACTION: CALLBACK_TYPES,
+    MODAL_INTERACTION: (SEND_MESSAGE, DEFER_MESSAGE, DEFER_UPDATE, UPDATE_MESSAGE),
+}
+
 # Documented: resources/message (Create Message, Message Flags)
 SUPPRESS_EMBEDS = 1 << 2
 SUPPRESS_NOTIFICATIONS = 1 << 12
@@ -34,6 +57,8 @@ CHANNEL_MESSAGE_FLAGS = (
 EPHEMERAL = 1 << 6
 REPLY_FLAGS = CHANNEL_MESSAGE_FLAGS | EPHEMERAL
 DEFERRED_REPLY_FLAGS = EPHEMERAL
+# Documented: resources/message (Message Flags); "thinking", set by Discord alone.
+LOADING = 1 << 7
 # Documented: resources/message (Edit Message); flags the message already has may be
 # sent again, and of all flags only SUPPRESS_EMBEDS can be taken away.
 EDIT_FLAGS = SUPPRESS_EMBEDS | IS_COMPONENTS_V2
@@ -114,12 +139,23 @@ def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
     )
     # Observed 2026-12-23: whitespace alone is empty.
     # Assumed: an edit that would leave an empty message is refused like a new one.
-    has_body = bool(content.strip() or rows or payload.get("embeds") or has_files)
+    has_body = bool(content.strip() or rows or has_files)
     if not has_body:
         raise DiscordRefusal(
             status=BAD_REQUEST,
             code=EMPTY_MESSAGE,
             message="Cannot send an empty message",
+        )
+
+
+def check_callback_type(*, interaction_type: int, callback_type: int) -> None:
+    """Discord's answer to a callback that is not allowed is unknown."""
+    if callback_type not in CALLBACK_TYPES:
+        raise ScenarioHarnessError(f"unknown callback type {callback_type}")
+    if callback_type not in ALLOWED_CALLBACKS[interaction_type]:
+        raise ScenarioHarnessError(
+            f"callback type {callback_type} cannot answer"
+            f" an interaction of type {interaction_type}"
         )
 
 
@@ -136,23 +172,24 @@ def check_modal(*, data: Mapping[str, Any]) -> None:
             f"a modal has 1 to {MAX_MODAL_COMPONENTS} components, not {len(rows)}"
         )
     seen_custom_ids: set[str] = set()
-    errors = without_empty(
-        {
-            "custom_id": between(
-                length=len(required_text(source=data, field="custom_id")),
-                high=MAX_CUSTOM_ID_LENGTH,
-            ),
-            "title": between(
-                length=len(required_text(source=data, field="title")),
-                high=MAX_MODAL_TITLE_LENGTH,
-            ),
-            "components": by_index(
-                modal_row_errors(row=row, seen_custom_ids=seen_custom_ids)
-                for row in rows
-            ),
-        }
+    refuse_field_errors(
+        errors=without_empty(
+            {
+                "custom_id": between(
+                    length=len(required_text(source=data, field="custom_id")),
+                    high=MAX_CUSTOM_ID_LENGTH,
+                ),
+                "title": between(
+                    length=len(required_text(source=data, field="title")),
+                    high=MAX_MODAL_TITLE_LENGTH,
+                ),
+                "components": by_index(
+                    modal_row_errors(row=row, seen_custom_ids=seen_custom_ids)
+                    for row in rows
+                ),
+            }
+        )
     )
-    refuse_field_errors(errors=without_empty({"data": errors}))
 
 
 def check_flags(*, flags: int, allowed: int) -> None:

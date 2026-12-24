@@ -334,6 +334,22 @@ async def test_over_long_text_is_refused_on_every_route(
     assert prompt.content == "prompt"
 
 
+async def test_refused_modal_names_the_field_under_data(booted_app: BootedApp) -> None:
+    errors: list[discord.HTTPException] = []
+
+    async def open_untitled_modal(interaction: BotInteraction) -> None:
+        modal = NameModal(act=open_untitled_modal)
+        modal.title = ""
+        errors.append(await refused(interaction.response.send_modal(modal)))
+        await interaction.response.defer()
+
+    with booted_app.server.expecting_problem(match="50035"):
+        await press_button(app=booted_app, act=open_untitled_modal)
+    [error] = errors
+    assert (error.status, error.code) == (400, 50035)
+    assert "In data.title: Must be between 1 and 45 in length." in str(error)
+
+
 async def test_refused_reply_left_unanswered_is_one_problem(
     scenario_settings: Settings,
 ) -> None:

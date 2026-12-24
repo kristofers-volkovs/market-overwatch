@@ -24,12 +24,20 @@ from scenarios.harness.discord.look_alike import LookAlikePage
 from scenarios.harness.discord.problems import ProblemList
 from scenarios.harness.discord.rules import (
     CHANNEL_MESSAGE_FLAGS,
+    DEFER_MESSAGE,
+    DEFER_UPDATE,
     DEFERRED_REPLY_FLAGS,
     EDIT_FLAGS,
     EPHEMERAL,
+    LOADING,
+    MODAL_INTERACTION,
+    OPEN_MODAL,
     REPLY_FLAGS,
+    SEND_MESSAGE,
     SUPPRESS_EMBEDS,
+    UPDATE_MESSAGE,
     DiscordRefusal,
+    check_callback_type,
     check_commands,
     check_flags,
     check_message,
@@ -37,10 +45,10 @@ from scenarios.harness.discord.rules import (
 )
 from scenarios.harness.discord.state import (
     BOT_USER,
-    LOADING,
     OWNER_USER,
     Interaction,
     Message,
+    SentMessage,
     SnowflakeSource,
     kept_components,
     kept_content,
@@ -55,21 +63,6 @@ API_PREFIX = "/api/v10"
 GATEWAY_PATH = "/gateway/"
 JSON_CONTENT_TYPE = "application/json"
 
-# Documented: interactions/receiving-and-responding (Interaction Type, Callback Type)
-COMPONENT = 3
-MODAL_SUBMIT = 5
-SEND_MESSAGE = 4
-DEFER_MESSAGE = 5
-DEFER_UPDATE = 6
-UPDATE_MESSAGE = 7
-OPEN_MODAL = 9
-CALLBACK_TYPES = (
-    SEND_MESSAGE,
-    DEFER_MESSAGE,
-    DEFER_UPDATE,
-    UPDATE_MESSAGE,
-    OPEN_MODAL,
-)
 CALLBACKS_WITH_MESSAGE = (SEND_MESSAGE, UPDATE_MESSAGE)
 CALLBACKS_MAKING_A_MESSAGE = (SEND_MESSAGE, DEFER_MESSAGE)
 # Documented: interactions/receiving-and-responding
@@ -96,14 +89,6 @@ class RecordedRequest:
     path: str
     query: Mapping[str, str]
     body: Any
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class SentMessage:
-    """One message request the fake accepted."""
-
-    payload: dict[str, Any]
-    answer: dict[str, Any]
 
 
 @dataclass(slots=True, kw_only=True)
@@ -148,20 +133,6 @@ def require_supported_fields(*, payload: Mapping[str, Any]) -> None:
     ]
     if unsupported:
         raise ScenarioHarnessError(f"unsupported message fields: {unsupported}")
-
-
-def require_callback_type(*, interaction: Interaction, callback_type: int) -> None:
-    """Documented: interactions/receiving-and-responding, which type answers what."""
-    if callback_type not in CALLBACK_TYPES:
-        raise ScenarioHarnessError(f"unknown callback type {callback_type}")
-    edits = callback_type in (DEFER_UPDATE, UPDATE_MESSAGE)
-    if (edits and interaction.type not in (COMPONENT, MODAL_SUBMIT)) or (
-        callback_type == OPEN_MODAL and interaction.type == MODAL_SUBMIT
-    ):
-        raise ScenarioHarnessError(
-            f"callback type {callback_type} cannot answer"
-            f" an interaction of type {interaction.type}"
-        )
 
 
 def message_acted_on(interaction: Interaction) -> Message:
@@ -377,7 +348,7 @@ class FakeDiscordServer:
         self.__page.show_failure(
             interaction=sent.interaction,
             command_label=sent.command_label,
-            in_modal=sent.interaction.type == MODAL_SUBMIT,
+            in_modal=sent.interaction.type == MODAL_INTERACTION,
         )
         # A refused reply is already listed, and is why no reply came in time.
         if not sent.reply_refused:
@@ -527,7 +498,11 @@ class FakeDiscordServer:
                 data=data,
                 files=files,
             )
-        except DiscordRefusal, ScenarioHarnessError:
+        except DiscordRefusal as refusal:
+            sent.reply_refused = True
+            # Assumed: field errors are under `data`, as the callback's body nests it.
+            raise refusal.under("data") from None
+        except ScenarioHarnessError:
             sent.reply_refused = True
             raise
         interaction.callback_type = callback_type
@@ -550,25 +525,17 @@ class FakeDiscordServer:
         files: dict[str, bytes],
     ) -> None:
         interaction = sent.interaction
-        require_callback_type(interaction=interaction, callback_type=callback_type)
-        try:
-            if callback_type == SEND_MESSAGE:
-                interaction.message = self.__send(
-                    payload=data,
-                    files=files,
-                    allowed_flags=REPLY_FLAGS,
-                    from_interaction=True,
-                    command_label=sent.command_label,
-                )
-            elif callback_type == UPDATE_MESSAGE:
-                self.__edit(
-                    message=message_acted_on(interaction), payload=data, files=files
-                )
-        except DiscordRefusal as refusal:
-            # Assumed: field errors are under `data`, as the callback's body nests it.
-            raise refusal.under("data") from None
-        if callback_type == DEFER_UPDATE:
-            message_acted_on(interaction)
+        check_callback_type(
+            interaction_type=interaction.type, callback_type=callback_type
+        )
+        if callback_type == SEND_MESSAGE:
+            interaction.message = self.__send(
+                payload=data,
+                files=files,
+                allowed_flags=REPLY_FLAGS,
+                from_interaction=True,
+                command_label=sent.command_label,
+            )
         elif callback_type == DEFER_MESSAGE:
             flags = data.get("flags") or 0
             check_flags(flags=flags, allowed=DEFERRED_REPLY_FLAGS)
@@ -579,6 +546,12 @@ class FakeDiscordServer:
                 files={},
                 from_interaction=True,
                 command_label=sent.command_label,
+            )
+        elif callback_type == DEFER_UPDATE:
+            message_acted_on(interaction)
+        elif callback_type == UPDATE_MESSAGE:
+            self.__edit(
+                message=message_acted_on(interaction), payload=data, files=files
             )
         elif callback_type == OPEN_MODAL:
             check_modal(data=data)
@@ -591,7 +564,7 @@ class FakeDiscordServer:
         return partial(
             self.__page.show_message,
             message=replace(message_acted_on(interaction)),
-            closes_modal=interaction.type == MODAL_SUBMIT,
+            closes_modal=interaction.type == MODAL_INTERACTION,
         )
 
     def __callback_answer(

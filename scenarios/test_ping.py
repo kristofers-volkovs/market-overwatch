@@ -3,7 +3,7 @@ import re
 from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
-from scenarios.harness.discord.server import SEND_MESSAGE
+from scenarios.harness.discord.rules import SEND_MESSAGE
 
 
 async def test_ping(app: ScenarioApp, head_revision: str) -> None:

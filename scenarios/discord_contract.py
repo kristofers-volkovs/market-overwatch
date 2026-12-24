@@ -22,6 +22,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from scenarios.harness.discord.rules import (
     EPHEMERAL,
+    LOADING,
     MAX_BUTTON_LABEL_LENGTH,
     MAX_CONTENT_LENGTH,
     MAX_CUSTOM_ID_LENGTH,
@@ -34,8 +35,7 @@ from scenarios.harness.discord.rules import (
     DiscordRefusal,
     check_message,
 )
-from scenarios.harness.discord.server import SentMessage
-from scenarios.harness.discord.state import LOADING, kept_components, kept_content
+from scenarios.harness.discord.state import SentMessage, kept_components, kept_content
 from scenarios.harness.steps import ARTIFACTS_DIRECTORY
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"

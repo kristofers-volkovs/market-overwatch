@@ -27,8 +27,7 @@ from scenarios.discord_contract import (
     run_contract,
 )
 from scenarios.harness.discord.rules import DiscordRefusal, check_message
-from scenarios.harness.discord.server import SentMessage
-from scenarios.harness.discord.state import kept_components, kept_content
+from scenarios.harness.discord.state import SentMessage, kept_components, kept_content
 from scenarios.harness.steps import write_messages
 
 CHANNEL_ID = 700

@@ -8,11 +8,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from scenarios.harness.discord.rules import EPHEMERAL
+from scenarios.harness.discord.rules import EPHEMERAL, LOADING
 from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
-
-# Documented: resources/message (Message Flags); "thinking", set by Discord alone.
-LOADING = 1 << 7
 
 # Documented: resources/message (Message Types).
 DEFAULT_MESSAGE = 0
@@ -70,6 +67,14 @@ class Interaction:
     expired: bool = False
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SentMessage:
+    """One message request the fake accepted."""
+
+    payload: dict[str, Any]
+    answer: dict[str, Any]
+
+
 class SnowflakeSource:
     """Ids of the current time: discord.py reads an interaction's expiry from its id."""
 
@@ -78,8 +83,7 @@ class SnowflakeSource:
 
     def next(self) -> int:
         milliseconds = int(time.time() * 1000) - DISCORD_EPOCH_MILLISECONDS
-        counter = next(self.__counter) % (1 << SNOWFLAKE_COUNTER_BITS)
-        return milliseconds << SNOWFLAKE_COUNTER_BITS | counter
+        return milliseconds << SNOWFLAKE_COUNTER_BITS | next(self.__counter)
 
 
 def kept_content(content: str) -> str:

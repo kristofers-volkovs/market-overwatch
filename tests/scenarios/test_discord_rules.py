@@ -383,13 +383,13 @@ def test_modal_at_the_limits_is_accepted() -> None:
 @pytest.mark.parametrize("title", ["", "x" * 46])
 def test_modal_title_over_45(title: str) -> None:
     assert refused_modal(modal(text_input(), title=title)) == invalid_form(
-        {"data": {"title": bad_length(45)}}
+        {"title": bad_length(45)}
     )
 
 
 def test_modal_custom_id_over_100() -> None:
     assert refused_modal(modal(text_input(), custom_id="x" * 101)) == invalid_form(
-        {"data": {"custom_id": bad_length(100)}}
+        {"custom_id": bad_length(100)}
     )
 
 
@@ -397,13 +397,13 @@ def test_modal_custom_id_over_100() -> None:
 def test_modal_input_label_over_45(label: str) -> None:
     data = modal(text_input(1), text_input(2, label=label))
     assert refused_modal(data) == invalid_form(
-        {"data": in_component({"label": bad_length(45)}, row_index=1)}
+        in_component({"label": bad_length(45)}, row_index=1)
     )
 
 
 def test_modal_input_placeholder_over_100() -> None:
     assert refused_modal(modal(text_input(placeholder="x" * 101))) == invalid_form(
-        {"data": in_component({"placeholder": too_long(100)})}
+        in_component({"placeholder": too_long(100)})
     )
 
 

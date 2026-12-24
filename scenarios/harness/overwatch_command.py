@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage
-from scenarios.harness.discord.server import DEFER_MESSAGE, SEND_MESSAGE
+from scenarios.harness.discord.rules import DEFER_MESSAGE, SEND_MESSAGE
 
 ADD_LABEL = "Add"
 DUPLICATE_TARGET_MESSAGE = "That target is already watched."

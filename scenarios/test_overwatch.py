@@ -7,8 +7,7 @@ from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownButton
-from scenarios.harness.discord.rules import SUBCOMMAND
-from scenarios.harness.discord.server import SEND_MESSAGE
+from scenarios.harness.discord.rules import SEND_MESSAGE, SUBCOMMAND
 from scenarios.harness.filter_prompt import (
     FILTER_LINES,
     add_price_and_condition,

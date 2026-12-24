@@ -2,7 +2,7 @@
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage, require_edited_in_place
-from scenarios.harness.discord.server import UPDATE_MESSAGE
+from scenarios.harness.discord.rules import UPDATE_MESSAGE
 
 
 def require_redrawn(
