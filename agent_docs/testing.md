@@ -102,10 +102,10 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 | `await buttons()`, `options(placeholder=)`, `has_components()` | the buttons (`ShownButton`: label, disabled), the labels a select offers, whether there are any |
 | `click(label=)`, `choose(placeholder=, option=)` | acts; returns the message the bot answered with, or this one when it was edited, only acknowledged, or a modal opened |
 
-- An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)` (`owner.py`), or `click_to_redraw(app=, message=, label=)` (`overwatch_command.py`), which clicks and also checks that the callback was type 7. `app.server.last_callback_type` is how the bot answered the latest interaction.
+- An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)` (`owner.py`), or `click_to_redraw(app=, message=, label=)` (`redraw.py`), which clicks and also checks that the callback was type 7. `app.server.last_callback_type` is how the bot answered the latest interaction.
 - Picking the option a select still shows is an error: Discord is assumed to send nothing then (`discord_client.md` "Selects"). Pick another one first, as `add_price_and_condition` does.
 - A scan that posts nothing (`/overwatch add`, `Scan N`): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the queue is done.
-- Shared helpers: `scrape_command.py` (`run_scrape`, texts, CSV columns, `csv_rows`, `csv_header`), `overwatch_command.py` (`run_overwatch_add`, `run_overwatch_list`, `click_to_redraw`, `table_counts`), `filter_prompt.py` (the filter picks both commands share).
+- Shared helpers: `scrape_command.py` (`run_scrape`, texts, CSV columns, `csv_rows`, `csv_header`), `overwatch_command.py` (`run_overwatch_add`, `run_overwatch_list`, `table_counts`), and for both commands `filter_prompt.py` (the filter picks) and `redraw.py` (`click_to_redraw`; `require_redrawn` for an answer you already have).
 
 ### What a scenario leaves
 
@@ -117,10 +117,11 @@ In `scenarios/artifacts/<test name>/`, ignored by git and emptied when that scen
 ### What fails a scenario besides its asserts
 
 - **A problem at the fake Discord:** a request Discord would refuse, an interaction not answered within 3 seconds, a second reply, an unknown route, message field, component or callback type, and whatever the page cannot draw. An action under way fails at once and names it; otherwise the teardown does. A scenario that wants one wraps the action in `with app.server.expecting_problem(match="..."):`, a regular expression; no matching problem is an error too.
+- **An error raised in a button, select or modal callback**, before or after it answered: `callback of <view>: <error>`, a problem like those above, so `expecting_problem` takes it too. Left out are a request Discord refused, which is a problem already, and a view with an `on_error` of its own, such as the `/overwatch` list: there the bot answers the owner, with a follow-up if it had answered before (`next_follow_up()`).
 - **An interaction handler still running 5 seconds after the last step.**
 - **A bot that stopped by itself.**
 
-An error a command raised is logged by the bot, kept in `app.command_errors` and added to the text of a failed action. By itself it fails nothing, and errors in button, select and modal callbacks are only logged.
+An error a command raised is logged by the bot, kept in `app.command_errors` and added to the text of a failed action. By itself it fails nothing.
 
 ### The fakes
 

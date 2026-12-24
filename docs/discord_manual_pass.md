@@ -27,7 +27,7 @@ Do this first and exactly in this order: another pick in between would hide the 
 | Nothing happens | The look-alike is right. The bot has a bug: a refused price cannot be tried again without picking another filter first. It is fixed as its own work. |
 | The window opens | The bot is fine and the look-alike is too strict. One line in `page.js` and one test change. |
 
-If Cena was no longer shown at point 3, say so: the look-alike then has that wrong too. Claude finds the exact places in `agent_docs/discord_client.md`, "Selects".
+If Cena was no longer shown at point 3, say so: the look-alike then has that wrong, and point 4 answers nothing. Claude finds the exact places in `agent_docs/discord_client.md`, "Selects".
 
 Pictures in `test_scrape_with_filters_and_search/`: `01-the-prompt-lists-no-filters-and-offers-the-category-s-fields.png` for the prompt, `02-a-maximum-that-is-no-number-is-refused-the-prompt-unchanged.png` after the refusal. Look at:
 
@@ -41,7 +41,7 @@ Pictures in `test_scrape_with_filters_and_search/`: `01-the-prompt-lists-no-filt
 ## 2. A filtered scrape
 
 1. Close the window if it opened. On the same prompt pick **Stāv.**, then **lietota**. Pick **Cena**, Maximum `300`, submit.
-2. Press **Start**. The prompt turns into `Scrape started: …`. The CSV comes in a minute or two; go on with step 3 meanwhile.
+2. Press **Start**. The prompt turns into `Scrape started: …`. The CSV comes in a minute or two; go on with section 3 meanwhile.
 
 Pictures in `test_scrape_with_filters_and_search/`: `03-Stāv-lietota-and-Cena-max-300-show-in-the-prompt.png` before Start, `04-Start-started-text-channel-message-and-CSV-are-filtered.png` at the end. Look at:
 
@@ -62,9 +62,9 @@ Picture: `test_scrape_to_csv/02-a-detail-a-search-and-a-foreign-URL-are-refused-
 
 This stores a target in your own database, so do not stop before its last step.
 
-1. Send `/overwatch add url:https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/`. Pick **Stāv.**, **lietota**, then **Cena** with Maximum `50`: a low price keeps the scan short. Press **Add**. If the bot answers `That target is already watched.`, that target is yours: add one with another price instead.
+1. Send `/overwatch add url:https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/`. Pick **Stāv.**, **lietota**, then **Cena** with Maximum `50`: a low price keeps the scan short. Press **Add**. If the bot answers `That target is already watched.`, look at it in `/overwatch list`: it is either yours or left from an earlier pass that was not finished. Left over: go on with it at point 2. Yours: add one with another price instead.
 2. Wait for the scan. `/overwatch list` shows the target with `last scan never` until it is done; send it again after a minute or two. A new target is the last one, so with more than five it is on the last page.
-3. Press **CSV** with the target's number. The list stays as it is and a CSV arrives in the channel.
+3. Press **CSV** with the target's number. The list stays as it is and a CSV arrives in the channel. If no ad matched, the list says `products 0` and the bot answers `Target N has no products yet.` instead; that is right too.
 4. Press **Remove** with its number, then **Back**: the list is there again.
 5. Press **Remove** with its number again. Check that the message names the filters `Stāv.: lietota, Cena: max 50`, then press **Remove**. The target is gone from the list. What the scan stored stays in the database, hidden.
 
@@ -75,11 +75,29 @@ Pictures in `test_overwatch_target/`: `02-add-a-filtered-target-confirmation-one
 - The buttons stand in four rows: CSV, Scan, Remove, and Prev beside Next.
 - The Remove button of the question is red.
 
-## 5. When the bot does not answer
+## 5. An optional select (open question)
+
+Nobody knows what Discord does here, and the look-alike refuses to guess. There are no pictures.
+
+1. Send `/scrape url:https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/`
+2. In "Add filter" pick **Istabas**. Two selects take its place: `Istabas: minimum` and `Istabas: maximum`.
+3. In the first pick **2**, then open it and pick **2** again. Does it still show 2, or `Istabas: minimum` as at the start?
+4. Press **Set**, which shows what the bot was told. Does it add `Istabas: min 2`, or answer `Istabas: give a minimum, a maximum or both`?
+5. After that answer press **Back**. Then press **Cancel**.
+
+| 3 | 4 | What it means |
+|---|---|---------------|
+| Empty again | `give a minimum, a maximum or both` | Discord clears the select and sends that nothing is picked. The bot is fine; the look-alike learns to do the same. |
+| Still 2 | `Istabas: min 2` | The second pick changes nothing. The bot is fine; the look-alike's refusal becomes the plain rule. |
+| Empty again | `Istabas: min 2` | Discord clears the select without telling the bot, which then sets a filter you no longer see. The bot has to work around that. |
+
+Anything else, such as an error under the message: write down what you saw.
+
+## 6. When the bot does not answer
 
 Only once the target is removed and nothing is being scanned. There are no pictures.
 
-1. Send `/scrape` with the link of step 1. Pick **Cena** and leave the window open.
+1. Send `/scrape` with the link of section 1. Pick **Cena** and leave the window open.
 2. Stop `make run` with Ctrl+C.
 3. Submit the window with Maximum `300`. The page keeps it open and writes `Something went wrong. Try again.`
 4. Close the window and press **Clear**. The page writes `This interaction failed` under the message.
