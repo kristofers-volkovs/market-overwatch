@@ -47,7 +47,7 @@ socket.onmessage = (event) => {
   drawEntries();
   if (wasAtBottom) log.scrollTop = log.scrollHeight;
   drawModal();
-  composer.hasChildNodes() || showMessageBox();
+  if (!composer.hasChildNodes()) showMessageBox();
   document.body.dataset.revision = state.revision;
 };
 // An error here, and whatever the page cannot draw, is a problem of the scenario. Told
@@ -57,17 +57,16 @@ addEventListener("error", (event) => {
   document.body.dataset.problem = event.message;
   socket.send(JSON.stringify({ problem: event.message }));
 });
-addEventListener("keydown", (event) => event.key === "Escape" && escape());
-addEventListener("click", (event) => event.target.closest(".select") || closeSelect());
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape") escape();
+});
+addEventListener("click", (event) => {
+  if (!event.target.closest(".select")) closeSelect();
+});
 
 function element(tag, properties, ...children) {
   const node = Object.assign(document.createElement(tag), properties);
   node.append(...children.filter((child) => child !== null));
-  return node;
-}
-
-function labelled(node, attributes) {
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   return node;
 }
 
@@ -280,7 +279,7 @@ function drawAttachment({ filename, size, url }) {
 }
 
 function drawFailure(interactionId, text) {
-  const failure = labelled(element("div", { className: "failure" }, text), { role: "alert" });
+  const failure = element("div", { className: "failure", role: "alert" }, text);
   failure.dataset.failedInteraction = interactionId;
   return failure;
 }
@@ -304,10 +303,11 @@ function drawComponents(message) {
       ...row.components.map((component) => drawComponent(component, message.id)),
     ),
   );
-  return labelled(element("div", { className: "components" }, ...rows), {
-    role: "group",
-    "aria-label": "Components",
-  });
+  return element(
+    "div",
+    { className: "components", role: "group", ariaLabel: "Components" },
+    ...rows,
+  );
 }
 
 function drawComponent(component, messageId) {
@@ -346,24 +346,20 @@ function drawSelect(select, messageId) {
     select.options.find((option) => option.default);
   const placeholder = select.placeholder ?? "Make a selection";
   const isOpen = openSelect?.key === key && !select.disabled;
-  const combobox = labelled(
-    element(
-      "button",
-      {
-        type: "button",
-        className: shown ? "combobox" : "combobox empty",
-        disabled: Boolean(select.disabled),
-        onclick: () => (isOpen ? closeSelect() : showOptions({ key, messageId })),
-      },
-      shown?.label ?? placeholder,
-    ),
+  const combobox = element(
+    "button",
     {
+      type: "button",
+      className: shown ? "combobox" : "combobox empty",
+      disabled: Boolean(select.disabled),
+      onclick: () => (isOpen ? closeSelect() : showOptions({ key, messageId })),
       role: "combobox",
-      "aria-label": placeholder,
-      "aria-haspopup": "listbox",
-      "aria-expanded": isOpen,
-      "aria-required": fewestPicks === 1,
+      ariaLabel: placeholder,
+      ariaHasPopup: "listbox",
+      ariaExpanded: isOpen,
+      ariaRequired: fewestPicks === 1,
     },
+    shown?.label ?? placeholder,
   );
   const node = element("div", { className: "select" }, combobox);
   if (isOpen) node.append(drawOptions({ select, placeholder, shown, key, messageId }));
@@ -400,22 +396,22 @@ function drawOptions({ select, placeholder, shown, key, messageId }) {
 /** A list to pick from; each option is found by its exact name. */
 function drawListbox(name, options) {
   const nodes = options.map((option) =>
-    labelled(
-      element(
-        "div",
-        { className: "option", onclick: option.onpick },
-        element("div", { className: "option-name" }, option.name),
-        option.description
-          ? element("div", { className: "option-description" }, option.description)
-          : null,
-      ),
-      { role: "option", "aria-label": option.name, "aria-selected": Boolean(option.selected) },
+    element(
+      "div",
+      {
+        className: "option",
+        onclick: option.onpick,
+        role: "option",
+        ariaLabel: option.name,
+        ariaSelected: Boolean(option.selected),
+      },
+      element("div", { className: "option-name" }, option.name),
+      option.description
+        ? element("div", { className: "option-description" }, option.description)
+        : null,
     ),
   );
-  return labelled(element("div", { className: "listbox" }, ...nodes), {
-    role: "listbox",
-    "aria-label": name,
-  });
+  return element("div", { className: "listbox", role: "listbox", ariaLabel: name }, ...nodes);
 }
 
 function showOptions({ key, messageId }) {
@@ -469,6 +465,9 @@ function drawDialog(modal) {
     "form",
     {
       className: "dialog",
+      role: "dialog",
+      ariaModal: true,
+      ariaLabel: modal.data.title,
       noValidate: true,
       onsubmit: (event) => {
         event.preventDefault();
@@ -485,21 +484,18 @@ function drawDialog(modal) {
       element("button", { type: "submit", className: "button style-1" }, "Submit"),
     ),
   );
-  labelled(form, { role: "dialog", "aria-modal": true, "aria-label": modal.data.title });
   return element("div", { className: "backdrop" }, form);
 }
 
 function drawTextInput(component) {
   if (component.type !== TEXT_INPUT) unsupported(`component type ${component.type} in a modal`);
-  const field = labelled(
-    element(component.style === PARAGRAPH ? "textarea" : "input", {
-      value: component.value ?? "",
-      placeholder: component.placeholder ?? "",
-      autocomplete: "off",
-    }),
-    { "aria-label": component.label },
-  );
-  const problem = labelled(element("div", { className: "input-problem" }), { role: "alert" });
+  const field = element(component.style === PARAGRAPH ? "textarea" : "input", {
+    value: component.value ?? "",
+    placeholder: component.placeholder ?? "",
+    autocomplete: "off",
+    ariaLabel: component.label,
+  });
+  const problem = element("div", { className: "input-problem", role: "alert" });
   const isRequired = component.required ?? true;
   const node = element(
     "label",
@@ -563,56 +559,61 @@ function runnableCommands() {
 
 function showMessageBox() {
   const label = `Message #${state.names.channel}`;
-  const input = labelled(
-    element("input", { placeholder: label, autocomplete: "off", oninput: () => drawMenu(input) }),
-    { "aria-label": label },
-  );
+  const input = element("input", {
+    placeholder: label,
+    autocomplete: "off",
+    oninput: () => drawMenu(input.value),
+    ariaLabel: label,
+  });
   composer.replaceChildren(element("div", { className: "box" }, input));
 }
 
-function drawMenu(input) {
-  composer.querySelector(".popup")?.remove();
-  if (!input.value.startsWith("/")) return;
-  const matching = runnableCommands().filter(({ name }) => `/${name}`.startsWith(input.value));
-  if (!matching.length) return;
-  const listbox = drawListbox(
-    "Commands",
-    matching.map((command) => ({
-      name: `/${command.name}`,
-      description: command.description,
-      onpick: () => showCommandForm(command),
-    })),
-  );
-  composer.prepend(element("div", { className: "popup" }, drawPopupTitle(state.names.bot), listbox));
+function drawMenu(typed) {
+  const matching = typed
+    ? runnableCommands().filter(({ name }) => `/${name}`.startsWith(typed))
+    : [];
+  const options = matching.map((command) => ({
+    name: `/${command.name}`,
+    description: command.description,
+    onpick: () => showCommandForm(command),
+  }));
+  drawPopup({ title: state.names.bot, name: "Commands", options });
 }
 
-function drawPopupTitle(text) {
-  return element("div", { className: "popup-title" }, text);
+/** Replaces the list over the message box; without options there is none. */
+function drawPopup({ title, name, options }) {
+  composer.querySelector(".popup")?.remove();
+  if (!options.length) return;
+  const heading = element("div", { className: "popup-title" }, title);
+  composer.prepend(element("div", { className: "popup" }, heading, drawListbox(name, options)));
 }
 
 function showCommandForm(command) {
   const pills = [];
-  const problem = labelled(element("div", { className: "command-problem" }), { role: "alert" });
+  const problem = element("div", { className: "command-problem", role: "alert" });
   const pillBox = element("span", { className: "pills" });
-  const end = labelled(element("input", { className: "end", autocomplete: "off" }), {
-    "aria-label": "End of the command",
+  const end = element("input", {
+    className: "end",
+    autocomplete: "off",
+    ariaLabel: "End of the command",
   });
-  const form = labelled(
-    element(
-      "div",
-      {
-        className: "box command-form",
-        onkeydown: (event) => event.key === "Enter" && submitCommand({ command, pills, problem }),
+  const form = element(
+    "div",
+    {
+      className: "box command-form",
+      role: "group",
+      ariaLabel: `/${command.name}`,
+      onkeydown: (event) => {
+        if (event.key === "Enter") submitCommand({ command, pills, problem });
       },
-      element("span", { className: "command-chip" }, `/${command.name}`),
-      pillBox,
-      end,
-    ),
-    { role: "group", "aria-label": `/${command.name}` },
+    },
+    element("span", { className: "command-chip" }, `/${command.name}`),
+    pillBox,
+    end,
   );
 
   const addPill = (option) => {
-    const input = labelled(element("input", { autocomplete: "off" }), { "aria-label": option.name });
+    const input = element("input", { autocomplete: "off", ariaLabel: option.name });
     pills.push({ option, input });
     pillBox.append(
       element("label", { className: "pill" }, element("span", {}, option.name), input),
@@ -621,18 +622,13 @@ function showCommandForm(command) {
     input.focus();
   };
   const drawOptionMenu = () => {
-    composer.querySelector(".popup")?.remove();
     const left = command.options.filter((option) => !pills.some((pill) => pill.option === option));
-    if (!left.length) return;
-    const listbox = drawListbox(
-      "Options",
-      left.map((option) => ({
-        name: option.name,
-        description: option.description,
-        onpick: () => addPill(option),
-      })),
-    );
-    composer.prepend(element("div", { className: "popup" }, drawPopupTitle("Options"), listbox));
+    const options = left.map((option) => ({
+      name: option.name,
+      description: option.description,
+      onpick: () => addPill(option),
+    }));
+    drawPopup({ title: "Options", name: "Options", options });
   };
 
   command.options.forEach(requireKnownOption);
