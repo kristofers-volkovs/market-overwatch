@@ -167,6 +167,7 @@ class RealChannel:
         self.__clock = clock
         # While waiting to post what Discord has surely not taken yet.
         self.__nothing_to_delete = False
+        self.__stopping = False
         self.__refused = 0
         self.__posted = 0
         self.__deleted = 0
@@ -194,13 +195,14 @@ class RealChannel:
     async def try_message(self, payload: Payload) -> httpx.Response:
         """Discord's answer to the message, which is gone again by then.
 
-        A cancelled caller too waits until the message is deleted; one not posted yet
-        is not posted any more.
+        A cancelled caller too waits until the message is deleted; one that Discord
+        turned away with a 429 is not posted again.
         """
         exchange = asyncio.create_task(self.__post_and_delete(payload))
         try:
             response = await asyncio.shield(exchange)
         except asyncio.CancelledError:
+            self.__stopping = True
             if self.__nothing_to_delete:
                 exchange.cancel()
             # Its failure has been printed, and the cancellation goes first.
@@ -266,6 +268,8 @@ class RealChannel:
                         f"No answer from Discord to a {method} in time: {problem}"
                     )
                 self.__nothing_to_delete = method == "POST" and finish_by is None
+                if self.__nothing_to_delete and self.__stopping:
+                    raise ContractError(f"Stopped before a {method}: {problem}")
                 await self.__sleep(wait_seconds)
                 self.__nothing_to_delete = False
             wait_seconds = RETRY_SECONDS

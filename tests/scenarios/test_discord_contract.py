@@ -536,16 +536,32 @@ def test_repeated_signals_still_let_the_message_be_deleted(
         assert "Stopped." in output
 
 
-def test_stopped_while_told_to_wait_posts_nothing_more(
+@pytest.mark.parametrize(
+    "stopped_in_the_post",
+    [
+        pytest.param(True, id="before the 429"),
+        pytest.param(False, id="after the 429"),
+    ],
+)
+def test_stopped_around_a_429_posts_nothing_more(
     *,
     discord: RealDiscord,
     settings: ContractSettings,
     artifacts: Path,
     capsys: pytest.CaptureFixture[str],
+    stopped_in_the_post: bool,
 ) -> None:
     async def limit_and_stop() -> httpx.Response:
-        asyncio.get_running_loop().call_later(0.01, signal.raise_signal, signal.SIGTERM)
-        return httpx.Response(429, json={"retry_after": 300.0})
+        if stopped_in_the_post:
+            signal.raise_signal(signal.SIGTERM)
+            # Lets it arrive before the answer does.
+            for _ in range(10):
+                await asyncio.sleep(0)
+        else:
+            asyncio.get_running_loop().call_later(
+                0.01, signal.raise_signal, signal.SIGTERM
+            )
+        return httpx.Response(429, json={"retry_after": 0.5})
 
     discord.interfere = lambda request: (
         limit_and_stop() if request.method == "POST" else None
