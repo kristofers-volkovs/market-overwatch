@@ -117,7 +117,7 @@ In `scenarios/artifacts/<test name>/`, ignored by git and emptied when that scen
 ### What fails a scenario besides its asserts
 
 - **A problem at the fake Discord:** a request Discord would refuse, an interaction not answered within 3 seconds, a second reply, an unknown route, message field, component or callback type, and whatever the page cannot draw. An action under way fails at once and names it; otherwise the teardown does. A scenario that wants one wraps the action in `with app.server.expecting_problem(match="..."):`, a regular expression; no matching problem is an error too.
-- **An error raised in a button, select or modal callback**, before or after it answered: `callback of <view>: <error>`, a problem like those above, so `expecting_problem` takes it too. Left out are a request Discord refused, which is a problem already, and a view with an `on_error` of its own, such as the `/overwatch` list: there the bot answers the owner, with a follow-up if it had answered before (`next_follow_up()`).
+- **An error raised in a button, select or modal callback**, before or after it answered: `callback of <view>: <error>`, a problem like those above, so `expecting_problem` takes it too; for an error after the answer, also `await wait_for_handlers(timeout_seconds=...)` (`harness/app.py`) inside the block, since the action returns at the answer. Left out are a request Discord refused, which is a problem already, and a view with an `on_error` of its own, such as the `/overwatch` list: there the bot answers the owner, with a follow-up if it had answered before (`next_follow_up()`).
 - **An interaction handler still running 5 seconds after the last step.**
 - **A bot that stopped by itself.**
 
