@@ -7,6 +7,7 @@ from scenarios.harness.filter_prompt import (
     PRICE,
     add_price_and_condition,
 )
+from scenarios.harness.redraw import click_to_redraw
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
@@ -109,8 +110,8 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         assert filter_lines == ["  Stāv.: lietota", "  Cena: max 300"]
 
     async with app.step("4. Start: started text, channel message and CSV are filtered"):
-        started = await prompt.click(label=START_LABEL)
-        assert started.content == (
+        await click_to_redraw(app=app, message=prompt, label=START_LABEL)
+        assert prompt.content == (
             f"Scrape started: <{LIST_URL}>, filters {FILTER_LINES}{STARTED_TAIL}"
         )
         message = await app.discord.next_channel_message()
@@ -158,7 +159,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         app.sslv.serve_filter(list_url=LIST_URL, html=LIST_HTML)
         prompt = await run_scrape(app=app, url=LIST_URL)
         prompt = await add_price_and_condition(app=app, prompt=prompt)
-        await prompt.click(label=START_LABEL)
+        await click_to_redraw(app=app, message=prompt, label=START_LABEL)
         message = await app.discord.next_channel_message()
         _, *error_lines = message.content.splitlines()
         assert "| products 0 |" in message.content, message.content

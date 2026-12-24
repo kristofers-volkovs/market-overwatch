@@ -22,6 +22,7 @@ from scenarios.discord_contract import (
     ContractError,
     ContractSettings,
     check_settings,
+    difference_between,
     find_differences,
     run_contract,
 )
@@ -298,7 +299,7 @@ async def test_same_message_is_sent_once(discord: RealDiscord) -> None:
     assert len(posts_of(discord=discord, content="Pick")) == 2
 
 
-async def test_different_answer_names_the_message_and_the_field(
+async def test_different_answer_names_the_message_and_the_path(
     discord: RealDiscord,
 ) -> None:
     def leave_out_style(request: httpx.Request) -> httpx.Response | None:
@@ -309,8 +310,34 @@ async def test_different_answer_names_the_message_and_the_field(
         return httpx.Response(200, json=message)
 
     discord.interfere = leave_out_style
-    [difference] = await discord.differences(sent("Pick\none", row(button())))
-    assert difference.startswith("recorded message 1 'Pick': components: ")
+    assert await discord.differences(sent("Pick\none", row(button()))) == [
+        "recorded message 1 'Pick': components[0].components[0].style:"
+        " Discord has nothing, the fake 2"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("real", "fake", "told"),
+    [
+        pytest.param("a", "b", "content: Discord has 'a', the fake 'b'", id="value"),
+        pytest.param(
+            [{"x": 1}, {"x": 3}, {"y": 4}],
+            [{"x": 1}, {"x": 2}],
+            "content[1].x: Discord has 3, the fake 2 (and 1 more)",
+            id="first of several",
+        ),
+        pytest.param(
+            [1, 2], [1], "content[1]: Discord has 2, the fake nothing", id="longer"
+        ),
+        pytest.param(
+            {"x": None}, {}, "content.x: Discord has None, the fake nothing", id="null"
+        ),
+        pytest.param([], None, "content: Discord has [], the fake None", id="kinds"),
+        pytest.param([{"x": 1}], [{"x": 1}], None, id="equal"),
+    ],
+)
+def test_difference_names_the_path(real: Any, fake: Any, told: str | None) -> None:
+    assert difference_between(path="content", real=real, fake=fake) == told
 
 
 async def test_refused_recorded_message_is_a_difference(discord: RealDiscord) -> None:

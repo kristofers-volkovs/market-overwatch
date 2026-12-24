@@ -34,6 +34,10 @@ from src.discord_bot import OverwatchBot
 from src.scrapers.sslv.list_parser import parse_listing_rows
 
 REAL_DISCORD_BASE = "https://discord.com/api/v10"
+REAL_ON_ERROR = {
+    view_class: view_class.on_error
+    for view_class in (discord.ui.View, discord.ui.Modal)
+}
 # A guard: a failing boot ends within about a second.
 BOOT_FAILURE_TIMEOUT_SECONDS = 10.0
 LOCAL = "127.0.0.1"
@@ -81,6 +85,8 @@ def assert_nothing_is_left_patched() -> None:
         str(discord.gateway.DiscordWebSocket.DEFAULT_GATEWAY)
         == "wss://gateway.discord.gg/"
     )
+    for view_class, on_error in REAL_ON_ERROR.items():
+        assert view_class.on_error is on_error
 
 
 class TestBoot:

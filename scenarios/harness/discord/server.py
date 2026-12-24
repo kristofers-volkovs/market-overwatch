@@ -178,10 +178,10 @@ class FakeDiscordServer:
         self.__runner: web.AppRunner | None = None
         self.__address: str | None = None
         self.__problems = ProblemList()
-        self.__gateway = FakeGateway(report_problem=self.__report_problem)
+        self.__gateway = FakeGateway(report_problem=self.report_problem)
         self.__page = LookAlikePage(
             send_interaction=self.send_interaction,
-            report_problem=self.__report_problem,
+            report_problem=self.report_problem,
         )
         self.__snowflakes = SnowflakeSource()
         self.__commands: list[dict[str, Any]] = []
@@ -268,7 +268,12 @@ class FakeDiscordServer:
 
     @property
     def last_callback_type(self) -> int | None:
-        """How the bot answered the latest interaction, which the page may not show."""
+        """How the bot answered the latest interaction, which the page may not show.
+
+        None when it has not answered, or when there was no interaction yet.
+        """
+        if not self.__interactions:
+            return None
         [*_, latest] = self.__interactions.values()
         return latest.interaction.callback_type
 
@@ -288,6 +293,11 @@ class FakeDiscordServer:
     @property
     def unexpected_problems(self) -> list[str]:
         return self.__problems.unexpected
+
+    def report_problem(self, problem: str) -> None:
+        """Add to the problems; one that is not expected now fails the scenario."""
+        self.__problems.report(problem)
+        self.__page.announce_change()
 
     def expecting_problem(self, *, match: str) -> AbstractContextManager[None]:
         """Expect problems matching the pattern inside the block, at least one."""
@@ -351,10 +361,6 @@ class FakeDiscordServer:
             raise
         return interaction
 
-    def __report_problem(self, problem: str) -> None:
-        self.__problems.report(problem)
-        self.__page.announce_change()
-
     def __started_address(self) -> str:
         if self.__address is None:
             raise ScenarioHarnessError("fake Discord server is not started")
@@ -376,7 +382,7 @@ class FakeDiscordServer:
         # A refused reply is already listed, and is why no reply came in time.
         if not sent.reply_refused:
             name = sent.command_label or f"of type {sent.interaction.type}"
-            self.__report_problem(
+            self.report_problem(
                 f"interaction {name} was not answered"
                 f" within {self.__acknowledge_seconds} seconds"
             )
@@ -392,14 +398,14 @@ class FakeDiscordServer:
         try:
             response = await handler(request)
         except DiscordRefusal as refusal:
-            self.__report_problem(f"{name}: {refusal}")
+            self.report_problem(f"{name}: {refusal}")
             response = json_answer(refusal.body, status=refusal.status)
         except ScenarioHarnessError as error:
-            self.__report_problem(f"{name}: {error}")
+            self.report_problem(f"{name}: {error}")
             response = harness_answer(problem=str(error), status=400)
         except Exception as error:
             logger.exception("the fake Discord failed on %s", name)
-            self.__report_problem(f"{name}: {type(error).__name__}: {error}")
+            self.report_problem(f"{name}: {type(error).__name__}: {error}")
             response = harness_answer(problem=type(error).__name__, status=400)
         if isinstance(response, web.WebSocketResponse):
             return response
@@ -434,7 +440,7 @@ class FakeDiscordServer:
     async def __unknown_route(self, request: web.Request) -> web.Response:
         text = await request.text()
         self.__record(request=request, body=text or None)
-        self.__report_problem(f"unknown Discord route: {request.method} {request.path}")
+        self.report_problem(f"unknown Discord route: {request.method} {request.path}")
         return harness_answer(problem="unknown route", status=404)
 
     async def __current_user(self, request: web.Request) -> web.Response:

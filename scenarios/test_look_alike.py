@@ -338,7 +338,7 @@ async def test_missed_deadlines(
     1. A command.
     2. A command that raised: its error too.
     3. A button.
-    4. A modal, which stays open.
+    4. A modal whose submit raised: its error too. It stays open.
     """
     owner = impatient_app.discord
     server = impatient_app.server
@@ -368,10 +368,14 @@ async def test_missed_deadlines(
         await prompt.click(label="Silent")
 
     await prompt.choose(placeholder="Pick a letter", option="Silent form")
+    mocker.patch.object(SilentModal, "on_submit", side_effect=RuntimeError("boom"))
     with (
+        server.expecting_problem(match="callback of SilentModal"),
         server.expecting_problem(match="was not answered"),
         pytest.raises(
-            ScenarioHarnessError, match=r"'Silent': Something went wrong. Try again"
+            ScenarioHarnessError,
+            match=r"(?s)'Silent': Something went wrong. Try again"
+            r".*callback of SilentModal: RuntimeError: boom",
         ),
     ):
         await owner.submit_modal(values={"Word": "x"})

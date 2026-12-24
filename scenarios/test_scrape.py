@@ -2,6 +2,7 @@ import re
 from decimal import Decimal
 
 from scenarios.harness.app import ScenarioApp
+from scenarios.harness.redraw import click_to_redraw
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
@@ -57,8 +58,8 @@ def summary_line(*, opening: str, errors: int) -> re.Pattern[str]:
 async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
     """Type /scrape on a category, press Start on its filter prompt; the started text."""
     prompt = await run_scrape(app=app, **options)
-    started = await prompt.click(label=START_LABEL)
-    return started.content
+    await click_to_redraw(app=app, message=prompt, label=START_LABEL)
+    return prompt.content
 
 
 async def test_scrape_to_csv(app: ScenarioApp) -> None:
@@ -131,8 +132,8 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         prompt = await run_scrape(app=app, url=PASTED_URL)
         assert prompt.content == NO_FILTERS_PROMPT
         app.sslv.pause()
-        started = await prompt.click(label=START_LABEL)
-        assert started.content == f"Scrape started: <{LIST_URL}>{STARTED_TAIL}"
+        await click_to_redraw(app=app, message=prompt, label=START_LABEL)
+        assert prompt.content == f"Scrape started: <{LIST_URL}>{STARTED_TAIL}"
 
     async with app.step("4. a second /scrape waits while the first runs"):
         # A search reads no filter form, so no handler is held by the pause.

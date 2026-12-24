@@ -1,7 +1,7 @@
 """Boot the real application against the fake Discord, the fake ss.lv and its own database."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -18,6 +18,7 @@ import discord.webhook.async_
 import pytest
 import yarl
 from discord import app_commands
+from discord.ui.view import BaseView
 from playwright.async_api import Browser
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -54,6 +55,7 @@ HANDLER_TASK_NAMES = (
     "discord-ui-view-dispatch-",
     "discord-ui-modal-dispatch-",
 )
+ON_ERROR = "on_error"  # of discord.py's views and modals
 DISCORD_PACKAGE = str(Path(discord.__file__).parent)
 
 
@@ -207,6 +209,38 @@ def record_command_errors(*, bot: OverwatchBot) -> list[Exception]:
     return causes
 
 
+def report_callback_errors(
+    *, report_problem: Callable[[str], None], teardown: AsyncExitStack
+) -> None:
+    """Patch discord.py's `on_error` of views and modals until the teardown.
+
+    By default it only logs what a button, select or modal callback raised. A view with
+    an `on_error` of its own is left alone: there the bot deals with the error.
+    """
+
+    def reporting(log_error: Callable[..., Awaitable[None]]) -> Any:
+        async def report_and_log(
+            view: BaseView,
+            interaction: discord.Interaction[Any],
+            error: Exception,
+            /,
+            *item: discord.ui.Item[Any],
+        ) -> None:
+            # What Discord refused is a problem already.
+            if not isinstance(error, discord.HTTPException):
+                report_problem(
+                    f"callback of {type(view).__name__}: {type(error).__name__}: {error}"
+                )
+            await log_error(view, interaction, error, *item)
+
+        return report_and_log
+
+    for view_class in (BaseView, discord.ui.Modal):
+        real_on_error = view_class.on_error
+        teardown.callback(setattr, view_class, ON_ERROR, real_on_error)
+        setattr(view_class, ON_ERROR, reporting(real_on_error))
+
+
 async def wait_until_connected(
     *, running: asyncio.Task[None], connected: asyncio.Event, timeout_seconds: float
 ) -> None:
@@ -291,8 +325,8 @@ async def run_booted_app(
 ) -> AsyncGenerator[BootedApp]:
     """Fresh database, fake Discord and ss.lv, the real application connected.
 
-    Raises at the end for an interaction handler that hangs, and for problems the fake
-    Discord met and nobody expected.
+    Raises at the end for an interaction handler that hangs, and for problems nobody
+    expected: what the fake Discord met, and errors in callbacks.
     """
     require_scenario_settings(settings=settings)
     server = FakeDiscordServer(acknowledge_seconds=acknowledge_seconds)
@@ -307,6 +341,10 @@ async def run_booted_app(
             send_discord_requests_to(base_url=server.base_url, teardown=teardown)
             connect_discord_gateway_to(
                 gateway_url=server.gateway_url, teardown=teardown
+            )
+
+            report_callback_errors(
+                report_problem=server.report_problem, teardown=teardown
             )
 
             sslv = FakeSslvSite()

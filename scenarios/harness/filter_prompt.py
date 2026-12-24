@@ -1,8 +1,8 @@
 """The filter prompt that /scrape and /overwatch add both show."""
 
 from scenarios.harness.app import ScenarioApp
-from scenarios.harness.discord.owner import ShownMessage, require_edited_in_place
-from scenarios.harness.discord.server import UPDATE_MESSAGE
+from scenarios.harness.discord.owner import ShownMessage
+from scenarios.harness.redraw import require_redrawn
 
 ADD_FILTER = "Add filter"
 PRICE = "Cena"
@@ -18,8 +18,7 @@ async def set_price_maximum(*, app: ScenarioApp, prompt: ShownMessage) -> ShownM
     """Pick Cena and submit only PRICE_MAXIMUM; the prompt, edited in place."""
     await prompt.choose(placeholder=ADD_FILTER, option=PRICE)
     answer = await app.discord.submit_modal(values={MAXIMUM: PRICE_MAXIMUM})
-    require_edited_in_place(message=prompt, answer=answer)
-    assert app.server.last_callback_type == UPDATE_MESSAGE, PRICE
+    require_redrawn(app=app, message=prompt, answer=answer, action=PRICE)
     return prompt
 
 
@@ -27,8 +26,7 @@ async def set_condition_used(*, app: ScenarioApp, prompt: ShownMessage) -> Shown
     """Pick Stāv. and choose lietota; the prompt, edited in place."""
     for placeholder, option in ((ADD_FILTER, CONDITION), (CONDITION, USED)):
         answer = await prompt.choose(placeholder=placeholder, option=option)
-        require_edited_in_place(message=prompt, answer=answer)
-        assert app.server.last_callback_type == UPDATE_MESSAGE, option
+        require_redrawn(app=app, message=prompt, answer=answer, action=option)
     return prompt
 
 

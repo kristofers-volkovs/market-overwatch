@@ -12,7 +12,7 @@ import pytest
 from discord import app_commands
 from discord.ext import commands
 
-from scenarios.harness.app import BootedApp, run_booted_app
+from scenarios.harness.app import BootedApp, run_booted_app, wait_for_handlers
 from scenarios.harness.discord import server as server_module
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message
@@ -192,6 +192,12 @@ async def running_server(
 async def lone_server() -> AsyncIterator[FakeDiscordServer]:
     async with running_server() as server:
         yield server
+
+
+async def test_last_callback_type_before_any_interaction(
+    lone_server: FakeDiscordServer,
+) -> None:
+    assert lone_server.last_callback_type is None
 
 
 async def test_command_arrives_over_the_gateway(booted_app: BootedApp) -> None:
@@ -738,6 +744,51 @@ async def test_command_error_is_kept_by_its_cause(booted_app: BootedApp) -> None
     await run_command(app=booted_app, act=fail_after_replying)
     [error] = booted_app.command_errors
     assert isinstance(error, RuntimeError)
+
+
+async def test_error_in_a_callback_that_answered_is_a_problem(
+    booted_app: BootedApp,
+) -> None:
+    async def edit_and_fail(interaction: BotInteraction) -> None:
+        await interaction.response.edit_message(content="submitted")
+        raise RuntimeError("modal boom")
+
+    async def open_modal_and_fail(interaction: BotInteraction) -> None:
+        await interaction.response.send_modal(NameModal(act=edit_and_fail))
+        raise RuntimeError("button boom")
+
+    server = booted_app.server
+    with server.expecting_problem(match="^callback of ActView: .*button boom"):
+        prompt, _ = await press_button(app=booted_app, act=open_modal_and_fail)
+    with server.expecting_problem(match="^callback of NameModal: .*modal boom"):
+        await submit_name(app=booted_app, prompt=prompt)
+        await wait_for_handlers(timeout_seconds=HANDLER_TIMEOUT_SECONDS)
+
+
+async def test_refusal_that_ends_a_callback_is_one_problem(
+    booted_app: BootedApp,
+) -> None:
+    async def edit_too_long(interaction: BotInteraction) -> None:
+        await interaction.response.defer()
+        await interaction.edit_original_response(content=TOO_LONG)
+
+    with booted_app.server.expecting_problem(match="2000 or fewer"):
+        await press_button(app=booted_app, act=edit_too_long)
+    assert len(booted_app.server.problems) == 1
+
+
+async def test_unexpected_callback_error_fails_the_scenario(
+    scenario_settings: Settings,
+) -> None:
+    async def answer_and_fail(interaction: BotInteraction) -> None:
+        await interaction.response.defer()
+        raise RuntimeError("boom")
+
+    with pytest.raises(
+        ScenarioHarnessError, match="callback of ActView: RuntimeError: boom"
+    ):
+        async with run_booted_app(settings=scenario_settings) as app:
+            await press_button(app=app, act=answer_and_fail)
 
 
 async def test_handlers_that_answer_and_hang_fail_the_scenario(

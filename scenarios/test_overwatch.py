@@ -20,11 +20,11 @@ from scenarios.harness.overwatch_command import (
     DUPLICATE_TARGET_MESSAGE,
     EMPTY_LIST_MESSAGE,
     OVERWATCH_VIDEO_CSV_FILENAME,
-    click_to_redraw,
     run_overwatch_add,
     run_overwatch_list,
     table_counts,
 )
+from scenarios.harness.redraw import click_to_redraw
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     SEARCH_CSV_FILENAME,

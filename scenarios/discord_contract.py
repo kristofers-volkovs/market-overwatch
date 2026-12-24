@@ -10,8 +10,9 @@ import secrets
 import signal
 import sys
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,16 @@ INTERRUPTED = 130
 type Payload = dict[str, Any]
 type Sleep = Callable[[float], Awaitable[None]]
 type Clock = Callable[[], float]
+
+
+class Nothing:
+    """In place of a value that only the other side has."""
+
+    def __repr__(self) -> str:
+        return "nothing"
+
+
+NOTHING = Nothing()
 
 
 class ContractError(Exception):
@@ -375,11 +386,45 @@ def message_differences(
         return [f"{name}: Discord refuses it: {described(response)}"]
     real = compared_fields(response.json())
     fake = compared_fields(sent.answer) | {"flags": message_to_send(sent)["flags"]}
-    return [
-        f"{name}: {field}: Discord has {real[field]!r}, the fake {fake[field]!r}"
+    differences = (
+        difference_between(path=field, real=real[field], fake=fake[field])
         for field in fake
-        if real[field] != fake[field]
-    ]
+    )
+    return [f"{name}: {difference}" for difference in differences if difference]
+
+
+def difference_between(*, path: str, real: Any, fake: Any) -> str | None:
+    """The first place under the path where the two differ, with both values there."""
+    found = list(differing_values(path=path, real=real, fake=fake))
+    if not found:
+        return None
+    first_path, first_real, first_fake = found[0]
+    more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
+    return f"{first_path}: Discord has {first_real}, the fake {first_fake}{more}"
+
+
+def differing_values(
+    *, path: str, real: Any, fake: Any
+) -> Iterator[tuple[str, str, str]]:
+    """Path, Discord's value and the fake's, as deep in lists and objects as can be."""
+    if isinstance(real, dict) and isinstance(fake, dict):
+        pairs = [
+            (f"{path}.{name}", real.get(name, NOTHING), fake.get(name, NOTHING))
+            for name in fake | real
+        ]
+    elif isinstance(real, list) and isinstance(fake, list):
+        pairs = [
+            (f"{path}[{index}]", *values)
+            for index, values in enumerate(zip_longest(real, fake, fillvalue=NOTHING))
+        ]
+    else:
+        if real != fake:
+            yield path, repr(real), repr(fake)
+        return
+    for nested_path, nested_real, nested_fake in pairs:
+        yield from differing_values(
+            path=nested_path, real=nested_real, fake=nested_fake
+        )
 
 
 def compared_fields(answer: Mapping[str, Any]) -> Payload:

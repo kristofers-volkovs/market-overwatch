@@ -5,12 +5,8 @@ import re
 from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
-from scenarios.harness.discord.owner import ShownMessage, require_edited_in_place
-from scenarios.harness.discord.server import (
-    DEFER_MESSAGE,
-    SEND_MESSAGE,
-    UPDATE_MESSAGE,
-)
+from scenarios.harness.discord.owner import ShownMessage
+from scenarios.harness.discord.server import DEFER_MESSAGE, SEND_MESSAGE
 
 ADD_LABEL = "Add"
 DUPLICATE_TARGET_MESSAGE = "That target is already watched."
@@ -31,15 +27,6 @@ async def run_overwatch_list(*, app: ScenarioApp) -> ShownMessage:
     reply = await app.discord.command("overwatch list")
     assert (app.server.last_callback_type, reply.ephemeral) == (SEND_MESSAGE, True)
     return reply
-
-
-async def click_to_redraw(
-    *, app: ScenarioApp, message: ShownMessage, label: str
-) -> None:
-    """Click a button whose answer is to edit its own message at once."""
-    answer = await message.click(label=label)
-    require_edited_in_place(message=message, answer=answer)
-    assert app.server.last_callback_type == UPDATE_MESSAGE, label
 
 
 async def table_counts(*, app: ScenarioApp) -> dict[str, int]:
