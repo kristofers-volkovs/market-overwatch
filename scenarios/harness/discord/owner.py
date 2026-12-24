@@ -8,6 +8,7 @@ is there.
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
@@ -269,20 +270,16 @@ class ShownMessage:
         """Click a button; the message the bot answered with, or else this one."""
         await self.__session.clear_the_way()
         buttons = await self.buttons()
-        shown = ", ".join(
-            f"{button.label} (disabled)" if button.disabled else button.label
-            for button in buttons
+        number = position_of(
+            name=label,
+            names=[button.label for button in buttons],
+            place="the message's buttons",
         )
-        numbers = [
-            number for number, button in enumerate(buttons) if button.label == label
-        ]
-        if len(numbers) != 1:
-            count = "no button" if not numbers else f"{len(numbers)} buttons"
-            raise ScenarioHarnessError(
-                f"{count} {label!r}; the message has: {shown or 'none'}"
-            )
-        [number] = numbers
         if buttons[number].disabled:
+            shown = ", ".join(
+                f"{button.label} (disabled)" if button.disabled else button.label
+                for button in buttons
+            )
             raise ScenarioHarnessError(
                 f"button {label!r} is disabled; the message has: {shown}"
             )
@@ -298,8 +295,8 @@ class ShownMessage:
         select = await self.__select(placeholder=placeholder)
         is_optional = await select.get_attribute("aria-required") == "false"
         await select.click()
-        found = await find_option(
-            options=self.__options(placeholder=placeholder),
+        found = await only_named(
+            nodes=self.__options(placeholder=placeholder),
             name=option,
             place=f"select {placeholder!r}",
         )
@@ -326,14 +323,9 @@ class ShownMessage:
     async def __select(self, *, placeholder: str) -> Locator:
         await self.__session.catch_up()
         selects = self.__components.get_by_role("combobox")
-        placeholders = await option_names(selects)
-        if placeholders.count(placeholder) != 1:
-            count = placeholders.count(placeholder) or "no"
-            raise ScenarioHarnessError(
-                f"{count} select {placeholder!r}; the message has:"
-                f" {', '.join(placeholders) or 'none'}"
-            )
-        select = selects.nth(placeholders.index(placeholder))
+        select = await only_named(
+            nodes=selects, name=placeholder, place="the message's selects"
+        )
         if await select.is_disabled():
             raise ScenarioHarnessError(f"select {placeholder!r} is disabled")
         return select
@@ -385,8 +377,8 @@ class DiscordOwner:
         shown_name = f"/{name}"
         # Only the slash: the menu lists every command, also when this one is not there.
         await self.__type_in_message_box("/")
-        entry = await find_option(
-            options=self.__menu("Commands"), name=shown_name, place="the command menu"
+        entry = await only_named(
+            nodes=self.__menu("Commands"), name=shown_name, place="the command menu"
         )
         await entry.click()
         form = self.__page.get_by_role("group", name=shown_name, exact=True)
@@ -395,12 +387,9 @@ class DiscordOwner:
                 form=form, command=shown_name, option=option, value=str(value)
             )
 
-        async def submit() -> None:
-            await self.__page.keyboard.press("Enter")
-
         interaction = await self.__session.interact(
             name=shown_name,
-            act=submit,
+            act=partial(self.__page.keyboard.press, "Enter"),
             why_nothing_sent=self.__page.locator(".command-problem").inner_text,
         )
         return shown_message(
@@ -419,13 +408,9 @@ class DiscordOwner:
         name = f"modal {title!r}"
         dialog = self.__page.get_by_role("dialog")
         inputs = dialog.get_by_role("textbox")
-        labels = await option_names(inputs)
         for label, value in values.items():
-            if label not in labels:
-                raise ScenarioHarnessError(
-                    f"no input {label!r} in {name}; it has: {', '.join(labels)}"
-                )
-            await inputs.nth(labels.index(label)).fill(value)
+            field = await only_named(nodes=inputs, name=label, place=name)
+            await field.fill(value)
 
         async def input_problems() -> str:
             return "; ".join(
@@ -513,8 +498,8 @@ class DiscordOwner:
         field = form.get_by_role("textbox", name=option, exact=True)
         # A required option's field is there from the start.
         if await field.count() == 0:
-            entry = await find_option(
-                options=self.__menu("Options"),
+            entry = await only_named(
+                nodes=self.__menu("Options"),
                 name=option,
                 place=f"{command}'s options",
             )
@@ -527,13 +512,20 @@ async def option_names(nodes: Locator) -> list[str]:
     return names
 
 
-async def find_option(*, options: Locator, name: str, place: str) -> Locator:
-    names = await option_names(options)
-    if name not in names:
+async def only_named(*, nodes: Locator, name: str, place: str) -> Locator:
+    names = await option_names(nodes)
+    return nodes.nth(position_of(name=name, names=names, place=place))
+
+
+def position_of(*, name: str, names: Sequence[str], place: str) -> int:
+    """Where the only one of that name is; the error lists what is there."""
+    count = names.count(name)
+    if count != 1:
         raise ScenarioHarnessError(
-            f"no {name!r} in {place}; it lists: {', '.join(names) or 'nothing'}"
+            f"{count or 'no'} {name!r} in {place}; it has:"
+            f" {', '.join(names) or 'nothing'}"
         )
-    return options.nth(names.index(name))
+    return names.index(name)
 
 
 def shown_message(

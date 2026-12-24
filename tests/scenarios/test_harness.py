@@ -19,6 +19,7 @@ from scenarios.harness.database import (
     drop_database,
     recreate_database,
 )
+from scenarios.harness.discord.owner import position_of
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_sslv import FakeSslvSite
@@ -299,6 +300,25 @@ class TestFakeSslvSite:
             response = await pending
         assert response.status_code == 200
         assert len(site.requests) == 1
+
+
+class TestPositionOf:
+    def test_finds_the_only_one_of_that_name(self) -> None:
+        assert position_of(name="b", names=["a", "b", "a"], place="the list") == 1
+
+    @pytest.mark.parametrize(
+        ("name", "names", "told"),
+        [
+            ("a", ["a", "b", "a"], "2 'a' in the list; it has: a, b, a"),
+            ("c", ["a", "b"], "no 'c' in the list; it has: a, b"),
+            ("c", [], "no 'c' in the list; it has: nothing"),
+        ],
+    )
+    def test_any_other_count_is_an_error(
+        self, name: str, names: list[str], told: str
+    ) -> None:
+        with pytest.raises(ScenarioHarnessError, match=f"^{told}$"):
+            position_of(name=name, names=names, place="the list")
 
 
 class TestScreenshotName:
