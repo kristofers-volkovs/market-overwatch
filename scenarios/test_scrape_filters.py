@@ -129,9 +129,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
     async with app.step(
         "5. ss.lv saw the form, the filter session, then the detail pages"
     ):
-        assert [
-            (request.method, str(request.url)) for request in app.sslv.requests
-        ] == [
+        assert app.sslv.requested() == [
             ("GET", LIST_URL),
             ("GET", LIST_URL),
             ("GET", FILTER_URL),

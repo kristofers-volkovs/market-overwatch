@@ -96,6 +96,9 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         [scrape] = [
             command for command in app.server.commands if command["name"] == "scrape"
         ]
+        assert scrape["description"] == (
+            "Scrape an ss.lv category or search and post the ads as CSV."
+        )
         assert [
             (
                 option["name"],
@@ -184,15 +187,13 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         await app.wait_for_scans_to_end()
 
     async with app.step("6. ss.lv was used politely"):
-        expected_urls = [
-            LIST_URL,
-            LIST_URL,
-            *(ad.url for ad in FIXTURE_ADS),
-            SITE_WIDE_SEARCH_URL,
+        expected = [
+            ("GET", LIST_URL),
+            ("GET", LIST_URL),
+            *(("GET", ad.url) for ad in FIXTURE_ADS),
+            ("GET", SITE_WIDE_SEARCH_URL),
         ]
-        assert [
-            str(request.url) for request in app.sslv.requests[: len(expected_urls)]
-        ] == expected_urls
+        assert app.sslv.requested()[: len(expected)] == expected
         for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT
@@ -217,13 +218,11 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         assert error_lines[1].startswith(DETAIL_FAILURE_LINE), error_lines
         assert len(csv_rows(message=message)) == ROW_COUNT - 1
         await app.wait_for_scans_to_end()
-        assert [
-            str(request.url) for request in app.sslv.requests[requests_before:]
-        ] == [
-            LIST_URL,
-            LIST_URL,
-            LIST_URL + "page2.html",
-            *(ad.url for ad in FIXTURE_ADS),
+        assert app.sslv.requested(since=requests_before) == [
+            ("GET", LIST_URL),
+            ("GET", LIST_URL),
+            ("GET", LIST_URL + "page2.html"),
+            *(("GET", ad.url) for ad in FIXTURE_ADS),
         ]
 
     async with app.step("9. an unserved category still cannot be read"):
@@ -234,6 +233,4 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         )
         assert await refused.text() == refused.content
         assert not await refused.has_components()
-        assert [
-            str(request.url) for request in app.sslv.requests[requests_before:]
-        ] == [UNSERVED_LIST_URL]
+        assert app.sslv.requested(since=requests_before) == [("GET", UNSERVED_LIST_URL)]

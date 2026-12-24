@@ -77,14 +77,10 @@ CHANGED_PRICE = Decimal(999)
 STORED_FILTERS = {("topt[8]", None, "300", None), ("opt[352]", None, None, "6752")}
 
 
-def sslv_requests_since(*, app: ScenarioApp, start: int) -> list[tuple[str, str]]:
-    return [(request.method, str(request.url)) for request in app.sslv.requests[start:]]
-
-
-def detail_requests_since(*, app: ScenarioApp, start: int) -> list[str]:
+def detail_requests(*, app: ScenarioApp, since: int) -> list[str]:
     return [
         url
-        for _, url in sslv_requests_since(app=app, start=start)
+        for _, url in app.sslv.requested(since=since)
         if url.startswith(DETAIL_URL_PREFIX)
     ]
 
@@ -195,7 +191,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         assert await query_rows(
             app=app, sql="SELECT DISTINCT category_path FROM products"
         ) == [(VIDEO_CATEGORY_PATH,)]
-        assert sslv_requests_since(app=app, start=requests_before) == [
+        assert app.sslv.requested(since=requests_before) == [
             ("GET", LIST_URL),
             ("GET", FILTER_URL),
             ("POST", FILTER_URL),
@@ -216,9 +212,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         assert await prompt.text() == DUPLICATE_TARGET_MESSAGE
         await app.wait_for_scans_to_end()
         assert await table_counts(app=app) == counts_before
-        assert sslv_requests_since(app=app, start=requests_before) == [
-            ("GET", LIST_URL)
-        ]
+        assert app.sslv.requested(since=requests_before) == [("GET", LIST_URL)]
 
     async with app.step(
         "4. /overwatch list shows the target with its scan and products"
@@ -290,7 +284,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             app=app,
             sql="SELECT stats->>'seen_products' FROM scans ORDER BY id DESC LIMIT 1",
         ) == [(str(AD_COUNT),)]
-        assert detail_requests_since(app=app, start=requests_before) == []
+        assert detail_requests(app=app, since=requests_before) == []
 
     async with app.step(
         "7. a changed price makes one new snapshot from one detail page"
@@ -321,7 +315,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             AD_COUNT + 1,
             3 * AD_COUNT,
         )
-        assert detail_requests_since(app=app, start=requests_before) == [changed_ad.url]
+        assert detail_requests(app=app, since=requests_before) == [changed_ad.url]
         snapshots = await query_rows(
             app=app,
             sql="SELECT s.id, s.price FROM snapshots s"

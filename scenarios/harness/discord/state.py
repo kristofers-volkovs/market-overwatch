@@ -2,12 +2,13 @@
 
 import asyncio
 import itertools
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum, auto
 from typing import Any
+
+import discord
 
 from scenarios.harness.discord.rules import (
     CHANNEL_MESSAGE_FLAGS,
@@ -26,10 +27,6 @@ from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
 # Documented: resources/message (Message Types).
 DEFAULT_MESSAGE = 0
 CHAT_INPUT_COMMAND_MESSAGE = 20
-
-# Documented: reference (Snowflakes).
-DISCORD_EPOCH_MILLISECONDS = 1420070400000
-SNOWFLAKE_COUNTER_BITS = 22
 
 HANDLED_MESSAGE_FIELDS = {"content", "components", "flags", "attachments"}
 # discord.py sends these; they change nothing a scenario can see.
@@ -117,8 +114,7 @@ class SnowflakeSource:
         self.__counter = itertools.count()
 
     def next(self) -> int:
-        milliseconds = int(time.time() * 1000) - DISCORD_EPOCH_MILLISECONDS
-        return milliseconds << SNOWFLAKE_COUNTER_BITS | next(self.__counter)
+        return discord.utils.time_snowflake(datetime.now(UTC)) | next(self.__counter)
 
 
 def kept_content(content: str) -> str:

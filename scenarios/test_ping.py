@@ -25,25 +25,9 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
             "scrape",
             "overwatch",
         ]
-        ping, scrape, _ = commands
+        ping = commands[0]
         assert ping["description"] == "Check the bot, database and migration state."
         assert ping.get("options", []) == []
-        assert scrape["description"] == (
-            "Scrape an ss.lv category or search and post the ads as CSV."
-        )
-        assert [
-            (
-                option["name"],
-                option["required"],
-                option.get("min_value"),
-                option.get("max_value"),
-            )
-            for option in scrape["options"]
-        ] == [
-            ("url", False, None, None),
-            ("search", False, None, None),
-            ("pages", False, 1, 20),
-        ]
 
     async with app.step("2. /ping replies with health"):
         reply = await app.discord.command("ping")
