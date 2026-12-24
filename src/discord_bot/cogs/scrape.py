@@ -10,7 +10,7 @@ from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
     target_error_reply,
-    target_parts,
+    target_text,
 )
 from src.discord_bot.permissions import missing_posting_permissions_reply
 from src.products import FilterValue
@@ -19,7 +19,7 @@ START_LABEL = "Start"
 
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
-    parts = target_parts(
+    target_description = target_text(
         url=started.target_url,
         search=started.search,
         filter_lines=started.filter_lines,
@@ -28,12 +28,12 @@ def format_scrape_started(*, started: ScrapeStarted) -> str:
         # The estimate counts from the scan's start, unknown while it waits.
         return (
             f"Scrape queued behind {started.scans_ahead} scan(s):"
-            f" {parts}, {started.pages} page(s)."
+            f" {target_description}, {started.pages} page(s)."
             " The CSV will be posted in this channel when its turn comes."
         )
     minutes = max(1, round(started.estimated_seconds / 60))
     return (
-        f"Scrape started: {parts}, {started.pages} page(s),"
+        f"Scrape started: {target_description}, {started.pages} page(s),"
         f" about {minutes} min. The CSV will be posted in this channel."
     )
 
@@ -63,7 +63,7 @@ class ScrapeCog(commands.Cog):
             channel_id = interaction.channel_id
             if channel_id is None:
                 raise RuntimeError("the /scrape interaction has no channel id")
-            form = await self.__scrape_service.describe_filters(url=url, search=search)
+            form = await self.__scrape_service.read_filter_form(url=url, search=search)
         except Exception as exc:
             await interaction.edit_original_response(
                 content=target_error_reply(

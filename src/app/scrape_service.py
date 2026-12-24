@@ -8,7 +8,7 @@ from functools import partial
 
 from src.app.clock import utc_now
 from src.app.csv_export import build_csv_file, csv_filename_stem, products_to_csv
-from src.app.dto import CsvFile, FilterForm, ScanStats, ScrapeStarted
+from src.app.dto import CsvFile, FilterForm, ScrapeStarted, ScrapeStats
 from src.app.filter_input import filter_lines, filters_log_text, search_log_text
 from src.app.listing import MAX_PAGES, error_line, read_listing
 from src.app.protocols import ScrapeNotifierProtocol
@@ -47,11 +47,11 @@ class ScrapeService:
         self.__now = now
         self.__monotonic = monotonic
 
-    async def describe_filters(
+    async def read_filter_form(
         self, *, url: str | None, search: str | None
     ) -> FilterForm:
         """The filters the target offers; none for a search."""
-        return await self.__target_resolver.describe_filters(url=url, search=search)
+        return await self.__target_resolver.read_filter_form(url=url, search=search)
 
     async def start_scrape(
         self,
@@ -99,7 +99,7 @@ class ScrapeService:
         await self.__post_result(channel_id=channel_id, stats=stats, csv_file=csv_file)
 
     async def __post_result(
-        self, *, channel_id: int, stats: ScanStats, csv_file: CsvFile | None
+        self, *, channel_id: int, stats: ScrapeStats, csv_file: CsvFile | None
     ) -> None:
         """Post the result; if that fails with a CSV, post once more without it."""
         csv_filename = csv_file.filename if csv_file is not None else None
@@ -136,7 +136,7 @@ class ScrapeService:
 
     async def __scrape(
         self, *, target: ScanTarget, page_limit: int
-    ) -> tuple[ScanStats, CsvFile | None]:
+    ) -> tuple[ScrapeStats, CsvFile | None]:
         logger.info(
             "Scrape started: target=%s page_limit=%d search=%s filters=%s",
             target.display_url,
@@ -163,7 +163,7 @@ class ScrapeService:
                 errors.append(error_line(exc))
                 continue
             products.append(product)
-        stats = ScanStats(
+        stats = ScrapeStats(
             target_url=target.display_url,
             pages_read=listing.pages_read,
             rows_seen=listing.rows_seen,

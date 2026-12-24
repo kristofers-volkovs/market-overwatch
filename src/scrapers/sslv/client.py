@@ -19,13 +19,13 @@ class SslvClient:
     def __init__(
         self,
         *,
-        client: httpx.AsyncClient,
+        http_client: httpx.AsyncClient,
         min_delay_seconds: float,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.__sender = SpacedRequestSender(
-            http_client=client,
+            http_client=http_client,
             min_delay_seconds=min_delay_seconds,
             sleep=sleep,
             clock=clock,

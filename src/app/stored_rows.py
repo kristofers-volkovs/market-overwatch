@@ -5,7 +5,7 @@ from src.products import FilterValue, RawField, ScrapedProduct
 from src.scrapers.protocols import ScanTarget
 
 
-def scan_target_from_row(*, target: OverwatchTarget) -> ScanTarget:
+def scan_target_from_stored(*, target: OverwatchTarget) -> ScanTarget:
     """The stored target as the scraper takes it; filters are not checked here."""
     return ScanTarget(
         source=target.source,
@@ -19,7 +19,9 @@ def scan_target_from_row(*, target: OverwatchTarget) -> ScanTarget:
     )
 
 
-def scraped_from_rows(*, product: StoredProduct, snapshot: Snapshot) -> ScrapedProduct:
+def scraped_from_stored(
+    *, product: StoredProduct, snapshot: Snapshot
+) -> ScrapedProduct:
     """The product as scraped when its snapshot was written."""
     return ScrapedProduct(
         source=product.source,

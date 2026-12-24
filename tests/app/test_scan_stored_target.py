@@ -85,12 +85,12 @@ def fail_details_of(*, scraper_mock: MagicMock, source_ids: Sequence[str]) -> No
 
 
 async def scan(*, service: TargetScanService, target: OverwatchTarget) -> None:
-    await service.scan_target(
+    await service.scan_stored_target(
         target_id=target.id, kind=ScanKind.DEEP, page_limit=PAGE_LIMIT
     )
 
 
-class TestScanTarget:
+class TestScanStoredTarget:
     async def test_new_product(
         self,
         target_scan_service: TargetScanService,
@@ -510,7 +510,7 @@ class TestScanTarget:
         scraper_mock: MagicMock,
         session: AsyncSession,
     ) -> None:
-        await target_scan_service.scan_target(
+        await target_scan_service.scan_stored_target(
             target_id=999_999, kind=ScanKind.DEEP, page_limit=PAGE_LIMIT
         )
 

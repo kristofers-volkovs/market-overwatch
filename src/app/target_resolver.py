@@ -28,7 +28,7 @@ class TargetResolver:
         except ScraperError as exc:
             raise FilterFormError("the filters could not be applied") from exc
 
-    async def describe_filters(
+    async def read_filter_form(
         self, *, url: str | None, search: str | None
     ) -> FilterForm:
         """The filters the target offers; none for a search."""
@@ -37,7 +37,7 @@ class TargetResolver:
             with error_context(
                 "reading the filter form", target_url=target.display_url
             ):
-                fields = await self.__scraper.describe_filters(target=target)
+                fields = await self.__scraper.read_filter_fields(target=target)
         except ScraperError as exc:
             raise FilterFormError("could not read the filter form") from exc
         return FilterForm(target_url=target.display_url, fields=tuple(fields))

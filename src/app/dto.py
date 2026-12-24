@@ -23,7 +23,7 @@ class CsvFile(BaseModel):
     content: bytes
 
 
-class ScanStats(BaseModel):
+class ScrapeStats(BaseModel):
     """Outcome of one finished scrape."""
 
     model_config = ConfigDict(frozen=True)
@@ -129,7 +129,7 @@ class OverwatchTargetPage(BaseModel):
 
     targets: tuple[OverwatchTargetSummary, ...]
     # From 1; 1 when there are no targets.
-    page: int
+    page_number: int
     # 0 when there are no targets.
     page_count: int
 
@@ -141,5 +141,5 @@ class TargetCsv(BaseModel):
 
     csv_file: CsvFile | None
     product_count: int
-    # Rows that could not be typed, logged.
-    rows_left_out: int
+    # Products that could not be typed, logged.
+    products_left_out: int

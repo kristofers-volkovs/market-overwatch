@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from src.app.dto import CsvFile, ScanStats
+from src.app.dto import CsvFile, ScrapeStats
 
 
 class ScrapeNotifierProtocol(Protocol):
@@ -10,7 +10,7 @@ class ScrapeNotifierProtocol(Protocol):
         self,
         *,
         channel_id: int,
-        stats: ScanStats,
+        stats: ScrapeStats,
         csv_file: CsvFile | None,
         csv_attach_failed: bool = False,
     ) -> None:

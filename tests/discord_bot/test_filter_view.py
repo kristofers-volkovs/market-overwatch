@@ -229,7 +229,7 @@ class TestLayout:
         assert all(len(label or "") <= 80 for label in button_labels(view=prompt))
 
 
-class TestFieldPicked:
+class TestOpenFieldInput:
     async def test_add_filter_pick_opens_the_picked_fields_input(
         self,
         prompt: FilterPrompt,
@@ -249,7 +249,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Cena"],
         )
@@ -266,7 +266,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Modelis"],
         )
@@ -281,7 +281,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Sērija"],
         )
@@ -302,7 +302,7 @@ class TestFieldPicked:
     ) -> None:
         assert len(fields_by_label["Iela"].choices) == 114
 
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Iela"],
         )
@@ -317,7 +317,7 @@ class TestFieldPicked:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Istabas"],
         )
@@ -502,7 +502,7 @@ class TestSetting:
         fields_by_label: dict[str, FilterField],
     ) -> None:
         rooms_field = fields_by_label["Istabas"]
-        await prompt.field_picked(interaction=interaction, field=rooms_field)
+        await prompt.open_field_input(interaction=interaction, field=rooms_field)
         view = swapped_view(interaction=interaction)
         minimum, maximum = selects(view=view)
         pick(select=minimum, values=["2"])
@@ -529,7 +529,7 @@ class TestSetting:
         fields_by_label: dict[str, FilterField],
     ) -> None:
         rooms_field = fields_by_label["Istabas"]
-        await prompt.field_picked(interaction=interaction, field=rooms_field)
+        await prompt.open_field_input(interaction=interaction, field=rooms_field)
         view = swapped_view(interaction=interaction)
         minimum, _ = selects(view=view)
         pick(select=minimum, values=["3"])
@@ -552,13 +552,13 @@ class TestButtons:
         interaction: MagicMock,
         fields_by_label: dict[str, FilterField],
     ) -> None:
-        await prompt.field_picked(
+        await prompt.open_field_input(
             interaction=interaction,
             field=fields_by_label["Sērija"],
         )
         interaction.response.reset_mock()
 
-        await prompt.back(interaction=interaction)
+        await prompt.show_filters(interaction=interaction)
 
         assert prompt.chosen == ()
         assert_redrawn(interaction=interaction, prompt=prompt)

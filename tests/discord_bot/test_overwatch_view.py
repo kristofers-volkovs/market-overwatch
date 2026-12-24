@@ -46,17 +46,17 @@ SEARCH_TARGET = OverwatchTargetSummary(
     product_count=0,
 )
 PAGE_ONE = OverwatchTargetPage(
-    targets=(VIDEO_TARGET, SEARCH_TARGET), page=1, page_count=2
+    targets=(VIDEO_TARGET, SEARCH_TARGET), page_number=1, page_count=2
 )
 PAGE_TWO = OverwatchTargetPage(
     targets=(
         VIDEO_TARGET.model_copy(update={"target_id": 21, "number": 6}),
         SEARCH_TARGET.model_copy(update={"target_id": 22, "number": 7}),
     ),
-    page=2,
+    page_number=2,
     page_count=2,
 )
-EMPTY_PAGE = OverwatchTargetPage(targets=(), page=1, page_count=0)
+EMPTY_PAGE = OverwatchTargetPage(targets=(), page_number=1, page_count=0)
 PAGE_ONE_TEXT = (
     "Overwatch targets, page 1/2\n"
     f"1. video_card · electronics · <{URL}> · search 3060\n"
@@ -166,7 +166,7 @@ class TestRender:
                 long_target.model_copy(update={"target_id": number, "number": number})
                 for number in range(1, 6)
             ),
-            page=1,
+            page_number=1,
             page_count=1,
         )
 
@@ -205,7 +205,7 @@ class TestPaging:
 
         await click(view=view, label="Next ▶", interaction=press)
 
-        overwatch_service_mock.list_targets.assert_awaited_once_with(page=2)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=2)
         press.response.edit_message.assert_awaited_once_with(
             content=view.render(), view=view
         )
@@ -222,7 +222,7 @@ class TestPaging:
 
         await click(view=view, label="◀ Prev", interaction=press)
 
-        overwatch_service_mock.list_targets.assert_awaited_once_with(page=1)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
         assert edited_content(interaction=press) == PAGE_ONE_TEXT
 
     async def test_failed_redraw_raises_and_answers_nothing(
@@ -344,7 +344,7 @@ class TestRemove:
 
         await click(view=view, label="Back", interaction=back_press)
 
-        overwatch_service_mock.list_targets.assert_awaited_once_with(page=1)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
         assert edited_content(interaction=back_press) == PAGE_ONE_TEXT
         assert "Scan 1" in [button.label for button in buttons(view=view)]
         overwatch_service_mock.remove_target.assert_not_awaited()
@@ -357,14 +357,16 @@ class TestRemove:
         press: MagicMock,
     ) -> None:
         await click(view=view, label="Remove 2", interaction=press)
-        remaining = OverwatchTargetPage(targets=(VIDEO_TARGET,), page=1, page_count=1)
+        remaining = OverwatchTargetPage(
+            targets=(VIDEO_TARGET,), page_number=1, page_count=1
+        )
         overwatch_service_mock.list_targets.return_value = remaining
         confirm_press = new_interaction()
 
         await click(view=view, label="Remove", interaction=confirm_press)
 
         overwatch_service_mock.remove_target.assert_awaited_once_with(target_id=12)
-        overwatch_service_mock.list_targets.assert_awaited_once_with(page=1)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
         confirm_press.response.edit_message.assert_awaited_once_with(
             content=view.render(), view=view
         )
@@ -378,7 +380,9 @@ class TestRemove:
     ) -> None:
         view = OverwatchListView(
             overwatch_service=overwatch_service_mock,
-            page=OverwatchTargetPage(targets=(VIDEO_TARGET,), page=1, page_count=1),
+            page=OverwatchTargetPage(
+                targets=(VIDEO_TARGET,), page_number=1, page_count=1
+            ),
         )
         await click(view=view, label="Remove 1", interaction=press)
         overwatch_service_mock.list_targets.return_value = EMPTY_PAGE
@@ -402,14 +406,14 @@ class TestRemove:
         )
         await click(view=view, label="Remove 6", interaction=press)
         overwatch_service_mock.list_targets.return_value = OverwatchTargetPage(
-            targets=(VIDEO_TARGET,), page=1, page_count=1
+            targets=(VIDEO_TARGET,), page_number=1, page_count=1
         )
         confirm_press = new_interaction()
 
         await click(view=view, label="Remove", interaction=confirm_press)
 
         overwatch_service_mock.remove_target.assert_awaited_once_with(target_id=21)
-        overwatch_service_mock.list_targets.assert_awaited_once_with(page=2)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=2)
         assert edited_content(interaction=confirm_press).startswith(
             "Overwatch targets, page 1/1\n1. "
         )
@@ -447,12 +451,12 @@ class TestCsv:
         press: MagicMock,
     ) -> None:
         overwatch_service_mock.build_csv.return_value = TargetCsv(
-            csv_file=CSV, product_count=37, rows_left_out=0
+            csv_file=CSV, product_count=37, products_left_out=0
         )
 
         await click(view=view, label="CSV 1", interaction=press)
 
-        overwatch_service_mock.list_targets.assert_awaited_once_with(page=1)
+        overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
         press.response.edit_message.assert_awaited_once_with(
             content=PAGE_ONE_TEXT, view=view
         )
@@ -472,14 +476,14 @@ class TestCsv:
         assert attachment.fp.read() == CSV.content
         press.followup.send.assert_not_awaited()
 
-    async def test_rows_left_out_are_reported(
+    async def test_products_left_out_are_reported(
         self,
         view: OverwatchListView,
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
         overwatch_service_mock.build_csv.return_value = TargetCsv(
-            csv_file=CSV, product_count=34, rows_left_out=3
+            csv_file=CSV, product_count=34, products_left_out=3
         )
 
         await click(view=view, label="CSV 2", interaction=press)
@@ -497,7 +501,7 @@ class TestCsv:
         press: MagicMock,
     ) -> None:
         overwatch_service_mock.build_csv.return_value = TargetCsv(
-            csv_file=None, product_count=0, rows_left_out=0
+            csv_file=None, product_count=0, products_left_out=0
         )
 
         await click(view=view, label="CSV 2", interaction=press)

@@ -13,7 +13,7 @@ from src.app.dto import TargetScanStats
 from src.app.filter_input import filters_log_text, search_log_text
 from src.app.listing import ListingResult, error_line, read_listing
 from src.app.row_change import row_changed
-from src.app.stored_rows import scan_target_from_row
+from src.app.stored_rows import scan_target_from_stored
 from src.configs import error_context, handle_error
 from src.db import (
     OverwatchTarget,
@@ -88,7 +88,7 @@ class TargetScanService:
         self.__now = now
         self.__monotonic = monotonic
 
-    async def scan_target(
+    async def scan_stored_target(
         self, *, target_id: int, kind: ScanKind, page_limit: int
     ) -> None:
         """One scan of one stored target, start to finish.
@@ -110,7 +110,7 @@ class TargetScanService:
         counts = ScanCounts()
         started_at = self.__monotonic()
         try:
-            scan_target = scan_target_from_row(target=target)
+            scan_target = scan_target_from_stored(target=target)
             logger.info(
                 "Target scan started: target_id=%d scan_id=%d kind=%s page_limit=%d"
                 " target=%s search=%s filters=%s",

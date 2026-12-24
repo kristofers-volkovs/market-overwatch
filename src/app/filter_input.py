@@ -72,9 +72,10 @@ def build_matched_choice_value(*, field: FilterField, text: str) -> FilterValue:
     trimmed_text = text.strip()
     if not trimmed_text:
         raise FilterInputError(f"{field.label}: give some text")
-    folded_text = fold(text=trimmed_text)
+    folded_text = fold_case_and_diacritics(text=trimmed_text)
     folded_labels_and_choices = [
-        (fold(text=choice.label), choice) for choice in field.choices
+        (fold_case_and_diacritics(text=choice.label), choice)
+        for choice in field.choices
     ]
     first_choice_by_folded_label: dict[str, FilterChoice] = {}
     for folded_label, choice in folded_labels_and_choices:
@@ -126,7 +127,7 @@ def search_log_text(*, target: ScanTarget) -> str:
     return repr(target.search) if target.search else "none"
 
 
-def fold(*, text: str) -> str:
+def fold_case_and_diacritics(*, text: str) -> str:
     """Casefolded, diacritics removed: 'Brīvības' becomes 'brivibas'."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return "".join(

@@ -106,7 +106,7 @@ class FilterPrompt(discord.ui.View):
         ]
         return "\n".join([heading, *lines])
 
-    async def field_picked(
+    async def open_field_input(
         self, *, interaction: discord.Interaction[discord.Client], field: FilterField
     ) -> None:
         match field.kind:
@@ -177,7 +177,9 @@ class FilterPrompt(discord.ui.View):
             build=partial(build_choice_value, field=field, choice_value=choice_value),
         )
 
-    async def back(self, *, interaction: discord.Interaction[discord.Client]) -> None:
+    async def show_filters(
+        self, *, interaction: discord.Interaction[discord.Client]
+    ) -> None:
         await self.__redraw(interaction=interaction)
 
     async def clear(self, *, interaction: discord.Interaction[discord.Client]) -> None:
@@ -286,7 +288,7 @@ class AddFilterSelect(discord.ui.Select[discord.ui.View]):
         self.__fields_by_key = {field.key: field for field in fields}
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:
-        await self.__prompt.field_picked(
+        await self.__prompt.open_field_input(
             interaction=interaction, field=self.__fields_by_key[self.values[0]]
         )
 
@@ -348,7 +350,7 @@ class ChoicePicker(discord.ui.View):
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(timeout=prompt.timeout)
         self.add_item(ChoiceSelect(prompt=prompt, field=field))
-        self.add_item(CallbackButton(label="Back", on_click=prompt.back))
+        self.add_item(CallbackButton(label="Back", on_click=prompt.show_filters))
 
 
 class ChoiceSelect(discord.ui.Select[discord.ui.View]):
@@ -395,7 +397,7 @@ class RangeChoicePicker(discord.ui.View):
                 style=discord.ButtonStyle.primary,
             )
         )
-        self.add_item(CallbackButton(label="Back", on_click=prompt.back))
+        self.add_item(CallbackButton(label="Back", on_click=prompt.show_filters))
 
     async def __submit_picked_range(
         self, *, interaction: discord.Interaction[discord.Client]

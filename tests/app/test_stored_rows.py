@@ -1,13 +1,13 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app import scan_target_from_row
+from src.app import scan_target_from_stored
 from src.products import FilterValue
 from src.scrapers.protocols import ScanTarget
 from tests.conftest import AddStoredTarget
 
 
 class TestScanTargetFromRow:
-    async def test_scan_target_from_row(
+    async def test_scan_target_from_stored(
         self, add_stored_target: AddStoredTarget, session: AsyncSession
     ) -> None:
         original = ScanTarget(
@@ -30,4 +30,4 @@ class TestScanTargetFromRow:
         stored = await add_stored_target(target=original)
         await session.refresh(stored)
 
-        assert scan_target_from_row(target=stored) == original
+        assert scan_target_from_stored(target=stored) == original

@@ -12,7 +12,7 @@ from src.discord_bot.formatting import (
     FILTERS_NOT_READ_MESSAGE,
     UNEXPECTED_ERROR_MESSAGE,
     target_error_reply,
-    target_parts,
+    target_text,
 )
 from src.discord_bot.overwatch_view import EMPTY_LIST_MESSAGE, OverwatchListView
 from src.products import FilterValue
@@ -22,11 +22,11 @@ ALREADY_ADDED_MESSAGE = "Already added."
 
 
 def format_target_added(*, added: OverwatchTargetAdded) -> str:
-    parts = target_parts(
+    target_description = target_text(
         url=added.target_url, search=added.search, filter_lines=added.filter_lines
     )
     return (
-        f"Target added: {parts}. A deep scan of up to {MAX_PAGES} pages"
+        f"Target added: {target_description}. A deep scan of up to {MAX_PAGES} pages"
         " is queued; its data will be under /overwatch list."
     )
 
@@ -52,7 +52,7 @@ class OverwatchCog(commands.Cog):
     ) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            form = await self.__overwatch_service.describe_filters(
+            form = await self.__overwatch_service.read_filter_form(
                 url=url, search=search
             )
         except Exception as exc:
@@ -91,7 +91,7 @@ class OverwatchCog(commands.Cog):
         self, interaction: discord.Interaction[discord.Client]
     ) -> None:
         try:
-            page = await self.__overwatch_service.list_targets(page=1)
+            page = await self.__overwatch_service.list_targets(page_number=1)
         except Exception as exc:
             handle_error(exc)
             await interaction.response.send_message(

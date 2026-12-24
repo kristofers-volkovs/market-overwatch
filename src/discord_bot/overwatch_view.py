@@ -19,7 +19,7 @@ from src.discord_bot.formatting import (
     UNEXPECTED_ERROR_MESSAGE,
     link_without_preview,
     shorten,
-    target_parts,
+    target_text,
 )
 from src.discord_bot.permissions import missing_posting_permissions_reply
 
@@ -72,7 +72,10 @@ class OverwatchListView(discord.ui.View):
         self.__set_page(page=page)
 
     def render(self) -> str:
-        heading = f"Overwatch targets, page {self.__page.page}/{self.__page.page_count}"
+        heading = (
+            f"Overwatch targets, page {self.__page.page_number}"
+            f"/{self.__page.page_count}"
+        )
         return "\n".join(
             [heading, *(target_lines(target=target) for target in self.__page.targets)]
         )
@@ -115,23 +118,25 @@ class OverwatchListView(discord.ui.View):
                 )
         previous_button = CallbackButton(
             label="◀ Prev",
-            on_click=partial(self.__redraw_list, page=page.page - 1),
+            on_click=partial(self.__redraw_list, page_number=page.page_number - 1),
             row=PAGING_ROW,
         )
-        previous_button.disabled = page.page <= 1
+        previous_button.disabled = page.page_number <= 1
         next_button = CallbackButton(
             label="Next ▶",
-            on_click=partial(self.__redraw_list, page=page.page + 1),
+            on_click=partial(self.__redraw_list, page_number=page.page_number + 1),
             row=PAGING_ROW,
         )
-        next_button.disabled = page.page >= page.page_count
+        next_button.disabled = page.page_number >= page.page_count
         self.add_item(previous_button)
         self.add_item(next_button)
 
     async def __redraw_list(
-        self, *, interaction: discord.Interaction[discord.Client], page: int
+        self, *, interaction: discord.Interaction[discord.Client], page_number: int
     ) -> None:
-        fresh_page = await self.__overwatch_service.list_targets(page=page)
+        fresh_page = await self.__overwatch_service.list_targets(
+            page_number=page_number
+        )
         if not fresh_page.targets:
             self.stop()
             await interaction.response.edit_message(
@@ -175,7 +180,9 @@ class OverwatchListView(discord.ui.View):
         self.add_item(
             CallbackButton(
                 label="Back",
-                on_click=partial(self.__redraw_list, page=self.__page.page),
+                on_click=partial(
+                    self.__redraw_list, page_number=self.__page.page_number
+                ),
             )
         )
         await interaction.response.edit_message(
@@ -191,7 +198,9 @@ class OverwatchListView(discord.ui.View):
     ) -> None:
         await self.__overwatch_service.remove_target(target_id=target.target_id)
         # The service clamps the page, so a page emptied by this removal shows the one before.
-        await self.__redraw_list(interaction=interaction, page=self.__page.page)
+        await self.__redraw_list(
+            interaction=interaction, page_number=self.__page.page_number
+        )
 
     async def __send_csv(
         self,
@@ -204,7 +213,9 @@ class OverwatchListView(discord.ui.View):
             await interaction.response.send_message(refusal, ephemeral=True)
             return
         # Redrawing answers the press at once; building the CSV may take longer.
-        await self.__redraw_list(interaction=interaction, page=self.__page.page)
+        await self.__redraw_list(
+            interaction=interaction, page_number=self.__page.page_number
+        )
         channel_id = interaction.channel_id
         if channel_id is None:
             raise RuntimeError("the CSV button interaction has no channel id")
@@ -216,18 +227,19 @@ class OverwatchListView(discord.ui.View):
                 f"Target {target.number} has no products yet.", ephemeral=True
             )
             return
-        parts = target_parts(
+        target_description = target_text(
             url=target.target_url,
             search=target.search,
             filter_lines=target.filter_lines,
         )
         text = (
-            f"Overwatch CSV, target {target.number}: {parts}"
+            f"Overwatch CSV, target {target.number}: {target_description}"
             f" | products {target_csv.product_count}"
         )
-        if target_csv.rows_left_out:
+        if target_csv.products_left_out:
             text += (
-                f"\n{target_csv.rows_left_out} row(s) could not be built. See the log."
+                f"\n{target_csv.products_left_out} row(s) could not be built."
+                " See the log."
             )
         attachment = discord.File(
             io.BytesIO(target_csv.csv_file.content),

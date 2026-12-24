@@ -101,7 +101,7 @@ class SslvScraper:
     def resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget:
         return resolve_target(url=url, search=search)
 
-    async def describe_filters(self, *, target: ScanTarget) -> list[FilterField]:
+    async def read_filter_fields(self, *, target: ScanTarget) -> list[FilterField]:
         """Read the category page's filter form; search results are not filtered by ss.lv."""
         if target.search:
             return []

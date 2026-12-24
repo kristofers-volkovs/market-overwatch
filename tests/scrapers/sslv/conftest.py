@@ -93,7 +93,7 @@ async def sslv_client_over(
         transport=httpx.MockTransport(respond), follow_redirects=False
     ) as http_client:
         yield SslvClient(
-            client=http_client,
+            http_client=http_client,
             min_delay_seconds=MIN_DELAY_SECONDS,
             sleep=clock.sleep if sleep is None else sleep,
             clock=clock.monotonic,

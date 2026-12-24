@@ -14,8 +14,8 @@ from src.app import (
     FilterFormError,
     InvalidScrapeTargetError,
     ScanQueue,
-    ScanStats,
     ScrapeService,
+    ScrapeStats,
 )
 from src.products import FilterValue, ListingRow, Product, ScrapedProduct
 from src.scrapers import ScraperError
@@ -37,11 +37,11 @@ CHANNEL_ID = 4242
 PRICE_MAXIMUM = FilterValue(key="price", label="Cena", maximum="300", display="max 300")
 
 
-def finished_call(notifier_mock: AsyncMock) -> tuple[ScanStats, CsvFile | None]:
+def finished_call(notifier_mock: AsyncMock) -> tuple[ScrapeStats, CsvFile | None]:
     notifier_mock.scrape_finished.assert_awaited_once()
     arguments = notifier_mock.scrape_finished.await_args.kwargs
     assert arguments["channel_id"] == CHANNEL_ID
-    stats: ScanStats = arguments["stats"]
+    stats: ScrapeStats = arguments["stats"]
     csv_file: CsvFile | None = arguments["csv_file"]
     return stats, csv_file
 
@@ -136,7 +136,7 @@ class TestStartScrape:
         await wait_for_notification()
 
         stats, csv_file = finished_call(notifier_mock)
-        assert stats == ScanStats(
+        assert stats == ScrapeStats(
             target_url=TARGET.display_url,
             pages_read=2,
             rows_seen=4,
@@ -420,10 +420,10 @@ class TestStartScrape:
         )
         await asyncio.wait_for(fetch_started.wait(), timeout=1)
 
-        form = await scrape_service.describe_filters(url=URL, search=None)
+        form = await scrape_service.read_filter_form(url=URL, search=None)
 
         assert form.target_url == TARGET.display_url
-        scraper_mock.describe_filters.assert_awaited_once_with(target=TARGET)
+        scraper_mock.read_filter_fields.assert_awaited_once_with(target=TARGET)
         release.set()
         await wait_for_notification()
 

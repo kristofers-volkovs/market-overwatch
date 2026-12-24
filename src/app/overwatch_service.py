@@ -27,7 +27,7 @@ from src.app.filter_input import filter_lines
 from src.app.listing import MAX_PAGES
 from src.app.scan_queue import ScanQueue
 from src.app.scraper_registry import ScraperRegistry
-from src.app.stored_rows import scan_target_from_row, scraped_from_rows
+from src.app.stored_rows import scan_target_from_stored, scraped_from_stored
 from src.app.target_resolver import TargetResolver
 from src.app.target_scan_service import TargetScanService
 from src.configs import error_context, handle_error
@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 TARGETS_PER_PAGE = 5
 
 
-def filter_values(
+def comparable_filters(
     *, target: ScanTarget
 ) -> set[tuple[str, str | None, str | None, str | None]]:
     return {
@@ -66,7 +66,7 @@ def is_same_target(*, first: ScanTarget, second: ScanTarget) -> bool:
         first.source == second.source
         and first.payload == second.payload
         and first.search == second.search
-        and filter_values(target=first) == filter_values(target=second)
+        and comparable_filters(target=first) == comparable_filters(target=second)
     )
 
 
@@ -96,11 +96,11 @@ class OverwatchService:
         self.__scan_repository = scan_repository
         self.__now = now
 
-    async def describe_filters(
+    async def read_filter_form(
         self, *, url: str | None, search: str | None
     ) -> FilterForm:
         """The filters the target offers; none for a search."""
-        return await self.__target_resolver.describe_filters(url=url, search=search)
+        return await self.__target_resolver.read_filter_form(url=url, search=search)
 
     async def add_target(
         self,
@@ -114,7 +114,9 @@ class OverwatchService:
         async with self.__session_factory() as session:
             active_targets = await self.__target_repository.list_active(session=session)
             if any(
-                is_same_target(first=target, second=scan_target_from_row(target=stored))
+                is_same_target(
+                    first=target, second=scan_target_from_stored(target=stored)
+                )
                 for stored in active_targets
             ):
                 raise DuplicateTargetError(
@@ -151,13 +153,13 @@ class OverwatchService:
             filter_lines=filter_lines(target=target),
         )
 
-    async def list_targets(self, *, page: int) -> OverwatchTargetPage:
-        """The targets not removed, oldest first; `page` clamped into 1..page_count."""
+    async def list_targets(self, *, page_number: int) -> OverwatchTargetPage:
+        """The targets not removed, oldest first; `page_number` clamped into 1..page_count."""
         async with self.__session_factory() as session:
             active_targets = await self.__target_repository.list_active(session=session)
             page_count = math.ceil(len(active_targets) / TARGETS_PER_PAGE)
-            shown_page = max(1, min(page, page_count))
-            first_index = (shown_page - 1) * TARGETS_PER_PAGE
+            shown_page_number = max(1, min(page_number, page_count))
+            first_index = (shown_page_number - 1) * TARGETS_PER_PAGE
             page_targets = active_targets[first_index : first_index + TARGETS_PER_PAGE]
             page_target_ids = [target.id for target in page_targets]
             product_counts = await self.__product_repository.count_by_target(
@@ -180,14 +182,16 @@ class OverwatchService:
                     target_url=target.display_url,
                     search=target.search,
                     filter_lines=filter_lines(
-                        target=scan_target_from_row(target=target)
+                        target=scan_target_from_stored(target=target)
                     ),
                     last_scan_at=last_scan_times.get(target.id),
                     product_count=product_counts.get(target.id, 0),
                 )
             )
         return OverwatchTargetPage(
-            targets=tuple(summaries), page=shown_page, page_count=page_count
+            targets=tuple(summaries),
+            page_number=shown_page_number,
+            page_count=page_count,
         )
 
     async def request_scan(self, *, target_id: int) -> int:
@@ -222,7 +226,7 @@ class OverwatchService:
                 session=session, target_id=target_id
             )
         products: list[Product] = []
-        rows_left_out = 0
+        products_left_out = 0
         for stored_product, snapshot in stored_rows:
             try:
                 with error_context(
@@ -233,14 +237,14 @@ class OverwatchService:
                 ):
                     products.append(
                         self.__scraper_registry.to_product(
-                            scraped=scraped_from_rows(
+                            scraped=scraped_from_stored(
                                 product=stored_product, snapshot=snapshot
                             )
                         )
                     )
             except Exception as exc:
                 handle_error(exc)
-                rows_left_out += 1
+                products_left_out += 1
         csv_file: CsvFile | None = None
         if products:
             csv_file = build_csv_file(
@@ -255,7 +259,7 @@ class OverwatchService:
         return TargetCsv(
             csv_file=csv_file,
             product_count=len(products),
-            rows_left_out=rows_left_out,
+            products_left_out=products_left_out,
         )
 
     async def __get_active_target(
@@ -271,7 +275,7 @@ class OverwatchService:
     def __queue_deep_scan(self, *, target_id: int) -> int:
         return self.__scan_queue.submit(
             job=partial(
-                self.__target_scan_service.scan_target,
+                self.__target_scan_service.scan_stored_target,
                 target_id=target_id,
                 kind=ScanKind.DEEP,
                 page_limit=MAX_PAGES,
