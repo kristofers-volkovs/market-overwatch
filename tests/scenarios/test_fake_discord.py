@@ -144,7 +144,9 @@ async def submit_name(*, app: BootedApp, prompt: Message) -> Interaction:
     )
 
 
-async def press_button(*, app: BootedApp, act: Act) -> tuple[Message, Interaction]:
+async def send_prompt_and_press(
+    *, app: BootedApp, act: Act
+) -> tuple[Message, Interaction]:
     """Send a prompt whose button acts, and press it."""
     prompt = await send_prompt(app=app, act=act)
     return prompt, await press(app=app, prompt=prompt)
@@ -324,7 +326,7 @@ async def test_over_long_text_is_refused_on_every_route(
             await interaction.response.defer()
 
     with booted_app.server.expecting_problem(match="Must be 2000 or fewer in length"):
-        prompt, _ = await press_button(app=booted_app, act=send_too_long)
+        prompt, _ = await send_prompt_and_press(app=booted_app, act=send_too_long)
     [error] = errors
     assert (error.status, error.code) == (400, 50035)
     assert f"In {error_place}: Must be 2000 or fewer in length." in str(error)
@@ -342,7 +344,7 @@ async def test_refused_modal_names_the_field_under_data(booted_app: BootedApp) -
         await interaction.response.defer()
 
     with booted_app.server.expecting_problem(match="50035"):
-        await press_button(app=booted_app, act=open_untitled_modal)
+        await send_prompt_and_press(app=booted_app, act=open_untitled_modal)
     [error] = errors
     assert (error.status, error.code) == (400, 50035)
     assert "In data.title: Must be between 1 and 45 in length." in str(error)
@@ -397,7 +399,7 @@ async def test_deferred_update_leaves_the_message_as_it_was(
     async def acknowledge(interaction: BotInteraction) -> None:
         await interaction.response.defer()
 
-    prompt, interaction = await press_button(app=booted_app, act=acknowledge)
+    prompt, interaction = await send_prompt_and_press(app=booted_app, act=acknowledge)
     assert interaction.callback_type == DEFER_UPDATE
     assert interaction.original_response is prompt
     assert booted_app.server.messages == [prompt]
@@ -415,7 +417,7 @@ async def test_modal_opens_and_its_submit_edits_the_message(
     async def open_modal(interaction: BotInteraction) -> None:
         await interaction.response.send_modal(NameModal(act=edit))
 
-    prompt, opening = await press_button(app=booted_app, act=open_modal)
+    prompt, opening = await send_prompt_and_press(app=booted_app, act=open_modal)
     assert opening.callback_type == OPEN_MODAL
     submitting = await submit_name(app=booted_app, prompt=prompt)
     await wait_for_handlers()
@@ -468,7 +470,7 @@ async def test_edit_that_would_leave_nothing_is_refused(booted_app: BootedApp) -
         await interaction.response.edit_message(content="")
 
     with booted_app.server.expecting_problem(match=r": 400 .*50006"):
-        prompt, _ = await press_button(app=booted_app, act=blank)
+        prompt, _ = await send_prompt_and_press(app=booted_app, act=blank)
     # The buttons alone are enough.
     assert prompt.content == ""
     assert len(prompt.components) == 1
@@ -784,7 +786,7 @@ async def test_error_in_a_callback_that_answered_is_a_problem(
 
     server = booted_app.server
     with server.expecting_problem(match="^callback of ActView: .*button boom"):
-        prompt, _ = await press_button(app=booted_app, act=open_modal_and_fail)
+        prompt, _ = await send_prompt_and_press(app=booted_app, act=open_modal_and_fail)
     with server.expecting_problem(match="^callback of NameModal: .*modal boom"):
         await submit_name(app=booted_app, prompt=prompt)
         await wait_for_handlers()
@@ -798,7 +800,7 @@ async def test_refusal_that_ends_a_callback_is_one_problem(
         await interaction.edit_original_response(content=TOO_LONG)
 
     with booted_app.server.expecting_problem(match="2000 or fewer"):
-        await press_button(app=booted_app, act=edit_too_long)
+        await send_prompt_and_press(app=booted_app, act=edit_too_long)
     assert len(booted_app.server.problems) == 1
 
 
@@ -813,7 +815,7 @@ async def test_unexpected_callback_error_fails_the_scenario(
         ScenarioHarnessError, match="callback of ActView: RuntimeError: boom"
     ):
         async with run_booted_app(settings=scenario_settings) as app:
-            await press_button(app=app, act=answer_and_fail)
+            await send_prompt_and_press(app=app, act=answer_and_fail)
 
 
 async def test_handlers_that_answer_and_hang_fail_the_scenario(

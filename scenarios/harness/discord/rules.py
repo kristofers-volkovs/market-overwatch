@@ -134,8 +134,10 @@ def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
     refuse_field_errors(
         errors=without_empty(
             {
-                "content": at_most(length=len(content), limit=MAX_CONTENT_LENGTH),
-                "components": message_row_errors(rows),
+                "content": max_length_errors(
+                    length=len(content), limit=MAX_CONTENT_LENGTH
+                ),
+                "components": message_rows_errors(rows),
             }
         )
     )
@@ -177,13 +179,13 @@ def check_modal(*, data: Mapping[str, Any]) -> None:
     refuse_field_errors(
         errors=without_empty(
             {
-                "custom_id": between(
+                "custom_id": bad_length_errors(
                     length=len(required_text(source=data, field="custom_id")),
-                    high=MAX_CUSTOM_ID_LENGTH,
+                    limit=MAX_CUSTOM_ID_LENGTH,
                 ),
-                "title": between(
+                "title": bad_length_errors(
                     length=len(required_text(source=data, field="title")),
-                    high=MAX_MODAL_TITLE_LENGTH,
+                    limit=MAX_MODAL_TITLE_LENGTH,
                 ),
                 "components": by_index(
                     modal_row_errors(row=row, seen_custom_ids=seen_custom_ids)
@@ -236,7 +238,7 @@ def field_error(*, code: str, message: str) -> FieldErrors:
 # Observed 2026-12-23: which code a limit answers with. A text that may be empty gives
 # BASE_TYPE_MAX_LENGTH, one that may not gives BASE_TYPE_BAD_LENGTH.
 # Assumed: length is counted in code points.
-def at_most(*, length: int, limit: int) -> FieldErrors:
+def max_length_errors(*, length: int, limit: int) -> FieldErrors:
     if length <= limit:
         return {}
     return field_error(
@@ -244,12 +246,12 @@ def at_most(*, length: int, limit: int) -> FieldErrors:
     )
 
 
-def between(*, length: int, high: int) -> FieldErrors:
-    if 1 <= length <= high:
+def bad_length_errors(*, length: int, limit: int) -> FieldErrors:
+    if 1 <= length <= limit:
         return {}
     return field_error(
         code="BASE_TYPE_BAD_LENGTH",
-        message=f"Must be between 1 and {high} in length.",
+        message=f"Must be between 1 and {limit} in length.",
     )
 
 
@@ -296,16 +298,15 @@ def require_component_type(
 # Observed 2026-12-23: the error codes, a row and a select needing one entry, option
 # values not repeating.
 # Assumed: a list of a wrong length is reported without the errors inside it.
-def message_row_errors(rows: Sequence[Mapping[str, Any]]) -> FieldErrors:
+def message_rows_errors(rows: Sequence[Mapping[str, Any]]) -> FieldErrors:
     seen_custom_ids: set[str] = set()
     errors = by_index(
-        message_row_component_errors(row=row, seen_custom_ids=seen_custom_ids)
-        for row in rows
+        message_row_errors(row=row, seen_custom_ids=seen_custom_ids) for row in rows
     )
-    return at_most(length=len(rows), limit=MAX_ROWS) or errors
+    return max_length_errors(length=len(rows), limit=MAX_ROWS) or errors
 
 
-def message_row_component_errors(
+def message_row_errors(
     *, row: Mapping[str, Any], seen_custom_ids: set[str]
 ) -> FieldErrors:
     require_component_type(component=row, known_types=[ACTION_ROW])
@@ -319,7 +320,9 @@ def message_row_component_errors(
     )
     return without_empty(
         {
-            "components": between(length=len(components), high=MAX_ROW_COMPONENTS)
+            "components": bad_length_errors(
+                length=len(components), limit=MAX_ROW_COMPONENTS
+            )
             or errors
         }
     )
@@ -335,15 +338,15 @@ def message_component_errors(
         )
     }
     if component["type"] == BUTTON:
-        errors["label"] = at_most(
+        errors["label"] = max_length_errors(
             length=len(component.get("label") or ""), limit=MAX_BUTTON_LABEL_LENGTH
         )
     else:
-        errors["placeholder"] = at_most(
+        errors["placeholder"] = max_length_errors(
             length=len(component.get("placeholder") or ""),
             limit=MAX_SELECT_PLACEHOLDER_LENGTH,
         )
-        errors["options"] = select_option_errors(component.get("options") or [])
+        errors["options"] = select_options_errors(component.get("options") or [])
         require_at_most(
             name="a select's max_values",
             number=component.get("max_values") or 0,
@@ -363,18 +366,21 @@ def custom_id_errors(
             message="Component custom id cannot be duplicated",
         )
     seen_custom_ids.add(custom_id)
-    return between(length=len(custom_id), high=MAX_CUSTOM_ID_LENGTH)
+    return bad_length_errors(length=len(custom_id), limit=MAX_CUSTOM_ID_LENGTH)
 
 
-def select_option_errors(options: Sequence[Mapping[str, Any]]) -> FieldErrors:
+def select_options_errors(options: Sequence[Mapping[str, Any]]) -> FieldErrors:
     seen_values: set[str] = set()
     errors = by_index(
-        option_errors(option=option, seen_values=seen_values) for option in options
+        select_option_errors(option=option, seen_values=seen_values)
+        for option in options
     )
-    return between(length=len(options), high=MAX_SELECT_OPTIONS) or errors
+    return bad_length_errors(length=len(options), limit=MAX_SELECT_OPTIONS) or errors
 
 
-def option_errors(*, option: Mapping[str, Any], seen_values: set[str]) -> FieldErrors:
+def select_option_errors(
+    *, option: Mapping[str, Any], seen_values: set[str]
+) -> FieldErrors:
     label = required_text(source=option, field="label")
     value = required_text(source=option, field="value")
     if value in seen_values:
@@ -391,8 +397,8 @@ def option_errors(*, option: Mapping[str, Any], seen_values: set[str]) -> FieldE
     # Observed 2026-12-24: an empty or over-long value answers as such a label does.
     return without_empty(
         {
-            "label": between(length=len(label), high=MAX_OPTION_TEXT_LENGTH),
-            "value": between(length=len(value), high=MAX_OPTION_TEXT_LENGTH),
+            "label": bad_length_errors(length=len(label), limit=MAX_OPTION_TEXT_LENGTH),
+            "value": bad_length_errors(length=len(value), limit=MAX_OPTION_TEXT_LENGTH),
         }
     )
 
@@ -423,11 +429,11 @@ def modal_row_errors(
             "custom_id": custom_id_errors(
                 component=text_input, seen_custom_ids=seen_custom_ids
             ),
-            "label": between(
+            "label": bad_length_errors(
                 length=len(required_text(source=text_input, field="label")),
-                high=MAX_INPUT_LABEL_LENGTH,
+                limit=MAX_INPUT_LABEL_LENGTH,
             ),
-            "placeholder": at_most(
+            "placeholder": max_length_errors(
                 length=len(text_input.get("placeholder") or ""),
                 limit=MAX_INPUT_PLACEHOLDER_LENGTH,
             ),

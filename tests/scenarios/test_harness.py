@@ -75,14 +75,14 @@ async def create_leftover_scenario_database(*, scenario_settings: Settings) -> N
 
 async def stop_the_bot_from_outside(*, app: BootedApp) -> None:
     """End its connection with a close code discord.py gives up on."""
-    [running] = [
+    [bot_task] = [
         task
         for task in asyncio.all_tasks()
         if getattr(task.get_coro(), "__qualname__", "") == "Client.start"
     ]
     await app.bot.ws.close(code=AUTHENTICATION_FAILED)
-    await asyncio.wait({running}, timeout=BOOT_FAILURE_TIMEOUT_SECONDS)
-    assert running.done()
+    await asyncio.wait({bot_task}, timeout=BOOT_FAILURE_TIMEOUT_SECONDS)
+    assert bot_task.done()
 
 
 def assert_nothing_is_left_patched() -> None:

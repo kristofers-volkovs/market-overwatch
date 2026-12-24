@@ -26,7 +26,7 @@ HANDLER_TASK_NAMES = (
 DISCORD_PACKAGE = str(Path(discord.__file__).parent)
 
 
-def connect_discord_py_to(
+def patch_discord_addresses(
     *, base_url: str, gateway_url: str, patches: pytest.MonkeyPatch
 ) -> None:
     """Patch discord.py's REST and gateway addresses."""
@@ -98,14 +98,14 @@ async def cancel_discord_tasks(*, except_for: asyncio.Task[None]) -> None:
 
     That is the wait before `on_ready` (2 seconds) and unfinished handlers.
     """
-    left_running = {
+    leftover_tasks = {
         task
         for task in asyncio.all_tasks()
         if task is not except_for and is_discord_task(task)
     }
-    for task in left_running:
+    for task in leftover_tasks:
         task.cancel()
-    await asyncio.gather(*left_running, return_exceptions=True)
+    await asyncio.gather(*leftover_tasks, return_exceptions=True)
 
 
 def is_discord_task(task: asyncio.Task[Any]) -> bool:

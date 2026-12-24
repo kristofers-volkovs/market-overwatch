@@ -66,10 +66,10 @@ NOT_ALLOWED_STATUSES = (401, 403, 404)
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
-AGREES = 0
-DIFFERS = 1
-NO_CHANNEL = 2
-INTERRUPTED = 130
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_NO_CHANNEL = 2
+EXIT_INTERRUPTED = 130
 
 type Payload = dict[str, Any]
 type Sleep = Callable[[float], Awaitable[None]]
@@ -283,19 +283,19 @@ class RealChannel:
         finish_by = self.__finish_by() if method == "DELETE" else None
         for attempt in range(1, MAX_ATTEMPTS + 1):
             wait_seconds = RETRY_SECONDS
-            was_turned_away = False
+            is_rate_limited = False
             try:
                 response = await self.__client.request(method, path, json=body)
             except httpx.RequestError as error:
                 problem = type(error).__name__
             else:
-                was_turned_away = response.status_code == 429
-                if not was_turned_away and not response.is_server_error:
+                is_rate_limited = response.status_code == 429
+                if not is_rate_limited and not response.is_server_error:
                     return response
                 problem = f"status {response.status_code}"
-                if was_turned_away:
+                if is_rate_limited:
                     wait_seconds = seconds_to_wait(response)
-            if method == "POST" and finish_by is None and not was_turned_away:
+            if method == "POST" and finish_by is None and not is_rate_limited:
                 # The message may have been made all the same.
                 finish_by = self.__finish_by()
             if attempt == MAX_ATTEMPTS:
@@ -586,9 +586,9 @@ async def compare_with_discord(
 def check_settings(*, settings: ContractSettings) -> int:
     """The exit code; `make discord-contract` asks before it runs the scenarios."""
     if settings.DISCORD_CONTRACT_CHANNEL_ID is not None:
-        return AGREES
+        return EXIT_OK
     say("Set DISCORD_CONTRACT_CHANNEL_ID in .env to a channel the bot may post in.")
-    return NO_CHANNEL
+    return EXIT_NO_CHANNEL
 
 
 def run_contract(
@@ -612,14 +612,14 @@ def run_contract(
         )
     except ContractError as error:
         say(str(error))
-        return DIFFERS
+        return EXIT_FAILED
     except KeyboardInterrupt, StoppedError:
         say("Stopped.")
-        return INTERRUPTED
+        return EXIT_INTERRUPTED
     if differences:
-        return DIFFERS
+        return EXIT_FAILED
     say("No difference between Discord and the fake.")
-    return AGREES
+    return EXIT_OK
 
 
 if __name__ == "__main__":

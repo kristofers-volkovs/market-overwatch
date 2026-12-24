@@ -22,7 +22,7 @@ from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord_py import (
     HANDLER_TASK_NAMES,
     cancel_discord_tasks,
-    connect_discord_py_to,
+    patch_discord_addresses,
     record_command_errors,
     report_callback_errors,
 )
@@ -55,10 +55,11 @@ class BootedApp:
 
     async def wait_for_scans_to_end(self) -> None:
         """Wait until the scan queue is done, past its last channel message."""
-        if await names_still_running(
-            name_starts=(SCAN_QUEUE_TASK_NAME,),
+        unfinished = await wait_for_tasks(
+            name_prefixes=(SCAN_QUEUE_TASK_NAME,),
             timeout_seconds=SCANS_END_TIMEOUT_SECONDS,
-        ):
+        )
+        if unfinished:
             raise ScenarioHarnessError(
                 f"the scans did not end within {SCANS_END_TIMEOUT_SECONDS} seconds"
             )
@@ -89,19 +90,19 @@ def require_scenario_settings(*, settings: Settings) -> None:
 
 
 async def wait_until_connected(
-    *, running: asyncio.Task[None], connected: asyncio.Event, timeout_seconds: float
+    *, bot_task: asyncio.Task[None], connected: asyncio.Event, timeout_seconds: float
 ) -> None:
     """Wait for the running bot to connect; raise what stopped it, if anything did."""
     connecting = asyncio.create_task(connected.wait())
     try:
         await asyncio.wait(
-            {running, connecting},
+            {bot_task, connecting},
             timeout=timeout_seconds,
             return_when=asyncio.FIRST_COMPLETED,
         )
     finally:
         connecting.cancel()
-    require_running(running)
+    require_bot_running(bot_task)
     if not connected.is_set():
         raise ScenarioHarnessError(
             "the bot did not connect to the fake gateway"
@@ -109,9 +110,9 @@ async def wait_until_connected(
         )
 
 
-def require_running(running: asyncio.Task[None]) -> None:
-    if running.done():
-        running.result()
+def require_bot_running(bot_task: asyncio.Task[None]) -> None:
+    if bot_task.done():
+        bot_task.result()
         raise ScenarioHarnessError("the bot stopped on its own")
 
 
@@ -119,22 +120,24 @@ async def wait_for_handlers(
     *, timeout_seconds: float = HANDLERS_END_TIMEOUT_SECONDS
 ) -> None:
     """Wait until every interaction is handled; one that hangs is an error."""
-    names = await names_still_running(
-        name_starts=HANDLER_TASK_NAMES, timeout_seconds=timeout_seconds
+    unfinished = await wait_for_tasks(
+        name_prefixes=HANDLER_TASK_NAMES, timeout_seconds=timeout_seconds
     )
-    if names:
+    if unfinished:
         raise ScenarioHarnessError(
             f"the bot was still handling interactions after {timeout_seconds}"
-            f" seconds: {', '.join(names)}"
+            f" seconds: {', '.join(unfinished)}"
         )
 
 
-async def names_still_running(
-    *, name_starts: tuple[str, ...], timeout_seconds: float
+async def wait_for_tasks(
+    *, name_prefixes: tuple[str, ...], timeout_seconds: float
 ) -> list[str]:
-    """Wait for the tasks whose names start so; the names of those that did not end."""
+    """Wait for the tasks named so; the names of those that did not end."""
     tasks = [
-        task for task in asyncio.all_tasks() if task.get_name().startswith(name_starts)
+        task
+        for task in asyncio.all_tasks()
+        if task.get_name().startswith(name_prefixes)
     ]
     if not tasks:
         return []
@@ -142,20 +145,20 @@ async def names_still_running(
     return sorted(task.get_name() for task in still_running)
 
 
-async def stop_bot(*, bot: OverwatchBot, running: asyncio.Task[None]) -> None:
+async def stop_bot(*, bot: OverwatchBot, bot_task: asyncio.Task[None]) -> None:
     """Close the bot, connected or not, and end what discord.py left running."""
-    await cancel_discord_tasks(except_for=running)
+    await cancel_discord_tasks(except_for=bot_task)
     await bot.close()
     # A bot that never connected sleeps between attempts, closed or not.
-    running.cancel()
-    await asyncio.wait({running})
+    bot_task.cancel()
+    await asyncio.wait({bot_task})
 
 
-def own_error(running: asyncio.Task[None]) -> BaseException | None:
+def error_that_stopped(bot_task: asyncio.Task[None]) -> BaseException | None:
     """What ended the bot's task, when that was not the teardown."""
-    if not running.done() or running.cancelled():
+    if not bot_task.done() or bot_task.cancelled():
         return None
-    return running.exception()
+    return bot_task.exception()
 
 
 @asynccontextmanager
@@ -173,7 +176,7 @@ async def run_booted_app(
     """
     require_scenario_settings(settings=settings)
     server = FakeDiscordServer(reply_deadline_seconds=reply_deadline_seconds)
-    running: asyncio.Task[None] | None = None
+    bot_task: asyncio.Task[None] | None = None
     try:
         async with AsyncExitStack() as teardown:
             await recreate_database(settings=settings)
@@ -182,7 +185,7 @@ async def run_booted_app(
             await server.start()
             teardown.push_async_callback(server.stop)
             patches = teardown.enter_context(pytest.MonkeyPatch.context())
-            connect_discord_py_to(
+            patch_discord_addresses(
                 base_url=server.base_url,
                 gateway_url=server.gateway_url,
                 patches=patches,
@@ -197,12 +200,12 @@ async def run_booted_app(
             )
             bot = await teardown.enter_async_context(application.bot)
             command_errors = record_command_errors(bot=bot)
-            running = asyncio.create_task(
+            bot_task = asyncio.create_task(
                 bot.start(settings.DISCORD_BOT_TOKEN.get_secret_value())
             )
-            teardown.push_async_callback(stop_bot, bot=bot, running=running)
+            teardown.push_async_callback(stop_bot, bot=bot, bot_task=bot_task)
             await wait_until_connected(
-                running=running,
+                bot_task=bot_task,
                 connected=server.connected,
                 timeout_seconds=connect_timeout_seconds,
             )
@@ -218,11 +221,11 @@ async def run_booted_app(
                 session_factory=async_sessionmaker(engine, expire_on_commit=False),
                 command_errors=command_errors,
             )
-            require_running(running)
+            require_bot_running(bot_task)
             await wait_for_handlers(timeout_seconds=handlers_end_timeout_seconds)
     # pytest's own failures (pytest.fail, pytest.raises) are no Exception.
     except (Exception, pytest.fail.Exception) as exc:
-        bot_error = None if running is None else own_error(running)
+        bot_error = None if bot_task is None else error_that_stopped(bot_task)
         if bot_error is not None and bot_error is not exc:
             exc.add_note(f"the bot stopped: {type(bot_error).__name__}: {bot_error}")
         for problem in server.unexpected_problems:
