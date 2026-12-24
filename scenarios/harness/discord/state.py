@@ -82,6 +82,14 @@ class SnowflakeSource:
         return milliseconds << SNOWFLAKE_COUNTER_BITS | counter
 
 
+def kept_content(content: str) -> str:
+    """The content as Discord keeps it.
+
+    Observed 2026-12-24: spaces and line breaks at both ends are cut off.
+    """
+    return content.strip()
+
+
 def kept_components(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Components as Discord keeps them, from what the bot sent.
 

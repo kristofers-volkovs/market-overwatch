@@ -349,7 +349,7 @@ def option_errors(*, option: Mapping[str, Any], seen_values: set[str]) -> FieldE
         number=len(option.get("description") or ""),
         limit=MAX_OPTION_TEXT_LENGTH,
     )
-    # Assumed: an over-long value answers as an over-long label does.
+    # Observed 2026-12-24: an empty or over-long value answers as such a label does.
     return without_empty(
         {
             "label": between(length=len(label), high=MAX_OPTION_TEXT_LENGTH),

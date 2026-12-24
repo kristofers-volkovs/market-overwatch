@@ -4,14 +4,14 @@ How the real Discord client behaves, as the look-alike page of the scenario test
 
 | Status | Means |
 |--------|-------|
-| **confirmed** | seen in the real client; date and how are given |
+| **confirmed** | seen in the real client, or in what real Discord answers; date and how are given |
 | **documented** | `docs.discord.com/developers` says so; the page is named, read 2026-12-24 |
 | **ASSUMED** | neither; nobody has checked it |
 | **UNKNOWN** | not even assumed: a scenario that needs it fails |
 
-Nothing is confirmed yet. Found a difference in the real client: correct the row, then the page to match, and the bot if it needs it, in one piece of work.
+Nothing is confirmed in the real client yet. Found a difference in the real client: correct the row, then the page to match, and the bot if it needs it, in one piece of work.
 
-Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_alike.py`, `server.py` and `owner.py` one level up.
+Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_alike.py`, `server.py`, `state.py` and `owner.py` one level up.
 
 ## Selects
 
@@ -54,7 +54,7 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 | A link in `<>` gets none and is shown without the brackets | ASSUMED | `MARKS` in `page.js` |
 | No link gets one when the message has the flag `SUPPRESS_EMBEDS` | documented: `resources/message` (Message Flags) | `drawBody` in `page.js` |
 | Spaces at the start of a line are kept (the filter lines of `/scrape`, the second lines of `/overwatch list`) | ASSUMED | `.content` in `page.css` |
-| Spaces and line breaks around the whole text are cut off | ASSUMED | `__keep` in `server.py` |
+| Spaces and line breaks around the whole text are cut off | confirmed 2026-12-24: Discord's API answered so to `make discord-contract` | `kept_content` in `state.py` |
 | `<t:N>` and `<t:N:f>` show a long date and a short time in the reader's zone | documented: `reference` (Message Formatting) | `drawTimestamp` in `page.js` |
 | Bold, italic, underline, strikethrough and inline code; where exactly each starts and ends | ASSUMED | `MARKS` in `page.js` |
 | Markup such as `<b>` is shown as typed | ASSUMED of Discord, held by tests here | `drawText` in `page.js` |

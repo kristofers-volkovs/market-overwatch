@@ -43,6 +43,7 @@ from scenarios.harness.discord.state import (
     Message,
     SnowflakeSource,
     kept_components,
+    kept_content,
     message_object,
 )
 from scenarios.harness.errors import ScenarioHarnessError
@@ -693,8 +694,7 @@ class FakeDiscordServer:
     ) -> Message:
         message = Message(
             id=self.__snowflakes.next(),
-            # Assumed: Discord strips the content at both ends.
-            content=content.strip(),
+            content=kept_content(content),
             components=kept_components(components),
             flags=flags,
             files=files,
@@ -732,7 +732,7 @@ class FakeDiscordServer:
             flags: int = payload["flags"] or 0
             check_flags(flags=flags & ~message.flags, allowed=EDIT_FLAGS)
             message.flags = message.flags & ~SUPPRESS_EMBEDS | flags
-        message.content = (left["content"] or "").strip()
+        message.content = kept_content(left["content"] or "")
         if "components" in payload:
             message.components = kept_components(left["components"] or [])
         message.files = left_files

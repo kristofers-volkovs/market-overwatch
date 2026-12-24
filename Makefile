@@ -1,4 +1,4 @@
-.PHONY: run run-db stop-db check lint test browser scenarios migrations build prod stop
+.PHONY: run run-db stop-db check lint test browser scenarios discord-contract migrations build prod stop
 
 MIGRATION_VERSIONS := src/db/migrations/versions
 
@@ -31,6 +31,12 @@ browser:
 
 scenarios: run-db
 	uv run pytest scenarios
+
+# Emptied first: messages of a renamed scenario would be sent too.
+discord-contract:
+	rm -rf scenarios/artifacts
+	$(MAKE) scenarios
+	uv run python -m scenarios.discord_contract
 
 migrations: run-db
 	@test -n "$(title)" || { echo 'title is required: make migrations title="add listings table"' >&2; exit 1; }
