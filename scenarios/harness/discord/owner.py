@@ -355,7 +355,7 @@ class DiscordOwner:
         self.__session = PageSession(
             page=page, server=server, command_errors=command_errors
         )
-        self.__returned_ids: set[int] = set()  # of posts and follow-ups
+        self.__returned_ids: set[int] = set()  # of channel messages and follow-ups
 
     async def open(self) -> None:
         await self.__page.goto(self.__address)
@@ -427,11 +427,10 @@ class DiscordOwner:
     async def next_channel_message(
         self, *, timeout_seconds: float = 5.0
     ) -> ShownMessage:
-        """The next message the bot posted by itself, each returned once."""
+        """The next message the bot sent by itself, each returned once."""
         return await self.__next_message(
             is_wanted=lambda message: not message.from_interaction,
             name="channel message",
-            missing="none was posted",
             timeout_seconds=timeout_seconds,
         )
 
@@ -443,7 +442,6 @@ class DiscordOwner:
         return await self.__next_message(
             is_wanted=lambda message: message.origin is MessageOrigin.FOLLOW_UP,
             name="follow-up",
-            missing="none was sent",
             timeout_seconds=timeout_seconds,
         )
 
@@ -468,7 +466,6 @@ class DiscordOwner:
         *,
         is_wanted: Callable[[Message], bool],
         name: str,
-        missing: str,
         timeout_seconds: float,
     ) -> ShownMessage:
         def next_wanted() -> Message | None:
@@ -478,7 +475,10 @@ class DiscordOwner:
             return None
 
         found = await self.__session.wait_for(
-            next_wanted, name=name, missing=missing, timeout_seconds=timeout_seconds
+            next_wanted,
+            name=name,
+            missing="none was sent",
+            timeout_seconds=timeout_seconds,
         )
         self.__returned_ids.add(found.id)
         await self.__session.catch_up()

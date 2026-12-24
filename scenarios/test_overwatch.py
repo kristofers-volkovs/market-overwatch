@@ -9,7 +9,7 @@ from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownButton
 from scenarios.harness.discord.rules import SEND_MESSAGE, SUBCOMMAND
 from scenarios.harness.filter_prompt import (
-    FILTER_LINES,
+    FILTER_SUMMARY,
     add_price_and_condition,
     set_condition_used,
     set_price_maximum,
@@ -48,7 +48,7 @@ from scenarios.harness.sslv_pages import (
 )
 
 AD_COUNT = len(FILTERED_ADS)
-TARGET_PARTS = f"<{LIST_URL}>, filters {FILTER_LINES}"
+TARGET_PARTS = f"<{LIST_URL}>, filters {FILTER_SUMMARY}"
 TARGET_ADDED_MESSAGE = (
     f"Target added: {TARGET_PARTS}. A deep scan of up to 20 pages is queued;"
     " its data will be under /overwatch list."
@@ -57,7 +57,7 @@ NO_FILTERS_ADD_PROMPT = f"Filters for <{LIST_URL}>\nNo filters yet."
 LIST_HEADING = "Overwatch targets, page 1/1"
 TARGET_FIRST_LINE = f"1. video_card · electronics · <{LIST_URL}>"
 TARGET_SECOND_LINE_PATTERN = re.compile(
-    rf"   filters {re.escape(FILTER_LINES)} · last scan <t:(\d+):f>"
+    rf"   filters {re.escape(FILTER_SUMMARY)} · last scan <t:(\d+):f>"
     rf" · products {AD_COUNT}"
 )
 LIST_BUTTONS = [
@@ -159,7 +159,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         await click_to_redraw(message=prompt, label=ADD_LABEL)
         assert prompt.content == TARGET_ADDED_MESSAGE
         await app.wait_for_scans_to_end()
-        assert len(app.server.channel_posts) == 0
+        assert len(app.server.channel_messages) == 0
 
         [(filters, payload)] = await query_rows(
             app=app, sql="SELECT filters, payload FROM overwatch_targets"
@@ -228,7 +228,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         )
         assert int(second_line_match.group(1)) == int(finished_at.timestamp())
         *_, shown_second_line = (await listing.text()).splitlines()
-        assert shown_second_line.startswith(f"   filters {FILTER_LINES} · last scan ")
+        assert shown_second_line.startswith(f"   filters {FILTER_SUMMARY} · last scan ")
         assert await listing.buttons() == LIST_BUTTONS
 
     async with app.step(
@@ -238,14 +238,14 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         await click_to_redraw(message=listing, label="CSV 1")
         assert listing.content == listed
         assert await listing.buttons() == LIST_BUTTONS
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         assert message.content == (
             f"Overwatch CSV, target 1: {TARGET_PARTS} | products {AD_COUNT}"
         )
         [filename] = message.files
         assert OVERWATCH_VIDEO_CSV_FILENAME.fullmatch(filename), filename
         assert filename in await message.text()
-        assert len(app.server.channel_posts) == 1
+        assert len(app.server.channel_messages) == 1
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
         rows = csv_rows(message=message)
         assert [row["source_id"] for row in rows] == [
@@ -337,7 +337,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     async with app.step("8. /scrape search posts its CSV and writes nothing"):
         counts_before = await table_counts(app=app)
         await run_scrape(app=app, search="rtx 3060")
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         [filename] = message.files
         assert SEARCH_CSV_FILENAME.fullmatch(filename), filename
         await app.wait_for_scans_to_end()

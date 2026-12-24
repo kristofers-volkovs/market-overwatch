@@ -208,7 +208,7 @@ async def test_command_arrives_over_the_gateway(booted_app: BootedApp) -> None:
     assert message.ephemeral
     assert message.command_label == "/ping"
     assert message.from_interaction
-    assert booted_app.server.channel_posts == []
+    assert booted_app.server.channel_messages == []
 
 
 async def test_edit_changes_the_same_message(booted_app: BootedApp) -> None:
@@ -298,7 +298,7 @@ async def follow_up(interaction: BotInteraction, text: str) -> None:
     await interaction.followup.send(text)
 
 
-async def post_in_channel(interaction: BotInteraction, text: str) -> None:
+async def send_in_channel(interaction: BotInteraction, text: str) -> None:
     await interaction.response.defer()
     await interaction.client.get_partial_messageable(CHANNEL_ID).send(text)
 
@@ -310,7 +310,7 @@ async def post_in_channel(interaction: BotInteraction, text: str) -> None:
         pytest.param(edit_message, "data.content", id="edit_message"),
         pytest.param(edit_original_response, "content", id="edit_original_response"),
         pytest.param(follow_up, "content", id="followup.send"),
-        pytest.param(post_in_channel, "content", id="channel.send"),
+        pytest.param(send_in_channel, "content", id="channel.send"),
     ],
 )
 async def test_over_long_text_is_refused_on_every_route(
@@ -517,22 +517,22 @@ async def test_edit_sets_and_clears_suppress_embeds(booted_app: BootedApp) -> No
     assert prompt.flags == EPHEMERAL
 
 
-async def test_channel_post_with_a_file(booted_app: BootedApp) -> None:
+async def test_channel_message_with_a_file(booted_app: BootedApp) -> None:
     channel = booted_app.bot.get_partial_messageable(CHANNEL_ID)
     sent = await channel.send(
         "hello", file=discord.File(io.BytesIO(b"a,b\n"), filename="x.csv")
     )
-    [post] = booted_app.server.channel_posts
-    assert (post.id, post.content) == (sent.id, "hello")
-    assert post.files == {"x.csv": b"a,b\n"}
-    assert not post.from_interaction
+    [message] = booted_app.server.channel_messages
+    assert (message.id, message.content) == (sent.id, "hello")
+    assert message.files == {"x.csv": b"a,b\n"}
+    assert not message.from_interaction
     assert [attachment.filename for attachment in sent.attachments] == ["x.csv"]
 
 
-async def test_channel_post_without_a_file(booted_app: BootedApp) -> None:
+async def test_channel_message_without_a_file(booted_app: BootedApp) -> None:
     await booted_app.bot.get_partial_messageable(CHANNEL_ID).send("  plain\n")
-    [post] = booted_app.server.channel_posts
-    assert (post.content, post.files) == ("plain", {})
+    [message] = booted_app.server.channel_messages
+    assert (message.content, message.files) == ("plain", {})
 
 
 async def test_what_the_fake_does_not_know_is_a_problem(booted_app: BootedApp) -> None:

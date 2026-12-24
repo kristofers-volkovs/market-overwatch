@@ -74,7 +74,7 @@ One test function per scenario in `scenarios/test_*.py`, taking the fixture `app
 ```python
 async with app.step("2. a maximum that is no number is refused, the prompt unchanged"):
     await prompt.choose(placeholder="Add filter", option="Cena")
-    refused = await app.discord.submit_modal(values={"Maximum": "abc"})
+    refused = await app.owner.submit_modal(values={"Maximum": "abc"})
     assert refused.ephemeral
     assert await refused.text() == "Cena: whole numbers only"
 ```
@@ -83,7 +83,7 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 - No fixed sleeps. Every action waits for the bot's answer and for the page to show it.
 - Import shared helpers from `scenarios/harness/`, never from `tests` or from another scenario.
 
-`app.discord` is the owner at the page (`DiscordOwner`, `harness/discord/owner.py`). What cannot be done raises `ScenarioHarnessError` at once and lists what is there.
+`app.owner` is the owner at the page (`DiscordOwner`, `harness/discord/owner.py`). What cannot be done raises `ScenarioHarnessError` at once and lists what is there.
 
 | Call | Does |
 |------|------|
@@ -91,7 +91,7 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 | `command_menu(typed="/")` | the commands offered: name → description |
 | `submit_modal(values={label: text})` | fills the open modal and submits it; returns the message answered with |
 | `modal_title()` | title of the open modal, `None` without one |
-| `next_channel_message()` | the next message the bot posted by itself, each returned once |
+| `next_channel_message()` | the next message the bot sent by itself, each returned once |
 | `next_follow_up()` | the next message sent as a follow-up to an interaction, each returned once; one that fills a deferred reply is that reply |
 
 `ShownMessage` is one message; every read gives its latest state.
@@ -106,7 +106,7 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 
 - An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)`, or `click_to_redraw(message=, label=)`, which clicks and also checks that the callback was type 7 (both in `redraw.py`). The returned message's `callback_type` is how the bot answered that action.
 - Picking the option a select still shows is an error: Discord is assumed to send nothing then (`discord_client.md` "Selects"). Pick another one first, as `add_price_and_condition` does.
-- A scan that posts nothing (`/overwatch add`, `Scan N`): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the queue is done.
+- A scan that sends no channel message (`/overwatch add`, `Scan N`): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the queue is done.
 - Shared helpers: `scrape_command.py` (`run_scrape`, texts, CSV columns, `csv_rows`, `csv_header`), `overwatch_command.py` (`run_overwatch_add`, `run_overwatch_list`, `table_counts`), and for both commands `filter_prompt.py` (the filter picks) and `redraw.py` (`click_to_redraw`; `require_redrawn` for an answer you already have).
 
 ### What a scenario leaves

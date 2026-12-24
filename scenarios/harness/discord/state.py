@@ -48,7 +48,7 @@ OWNER_USER = user_object(user_id=USER_ID, username="scenario-owner")
 
 
 class MessageOrigin(Enum):
-    CHANNEL_MESSAGE = auto()  # posted by the bot itself, not for an interaction
+    CHANNEL_MESSAGE = auto()  # sent by the bot itself, not for an interaction
     REPLY = auto()
     FOLLOW_UP = auto()  # sent after the reply; not one that fills a deferred reply
 
@@ -60,7 +60,7 @@ class Message:
     components: list[dict[str, Any]]
     flags: int
     files: dict[str, bytes]
-    posted_at: datetime
+    sent_at: datetime
     command_label: str | None  # "/overwatch add" when a command's reply
     origin: MessageOrigin
 
@@ -268,7 +268,7 @@ class MessageStore:
             components=kept_components(components),
             flags=flags,
             files=files,
-            posted_at=datetime.now(UTC),
+            sent_at=datetime.now(UTC),
             command_label=command_label,
             origin=origin,
         )
@@ -305,7 +305,7 @@ def message_object(*, message: Message, attachments_url: str) -> dict[str, Any]:
         "mention_everyone": False,
         "pinned": False,
         "tts": False,
-        "timestamp": message.posted_at.isoformat(),
+        "timestamp": message.sent_at.isoformat(),
         "edited_timestamp": None,
         "flags": message.flags,
         "components": message.components,

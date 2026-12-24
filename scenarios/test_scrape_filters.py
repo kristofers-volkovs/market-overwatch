@@ -2,7 +2,7 @@ from scenarios.harness.app import ScenarioApp
 from scenarios.harness.fake_sslv import SESSION_COOKIE_NAME, request_cookies
 from scenarios.harness.filter_prompt import (
     ADD_FILTER,
-    FILTER_LINES,
+    FILTER_SUMMARY,
     MAXIMUM,
     PRICE,
     add_price_and_condition,
@@ -96,7 +96,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         "2. a maximum that is no number is refused, the prompt unchanged"
     ):
         await prompt.choose(placeholder=ADD_FILTER, option=PRICE)
-        refused = await app.discord.submit_modal(values={MAXIMUM: "abc"})
+        refused = await app.owner.submit_modal(values={MAXIMUM: "abc"})
         assert refused.ephemeral is True
         assert refused.content == "Cena: whole numbers only"
         assert await refused.text() == refused.content
@@ -112,12 +112,12 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
     async with app.step("4. Start: started text, channel message and CSV are filtered"):
         await click_to_redraw(message=prompt, label=START_LABEL)
         assert prompt.content == (
-            f"Scrape started: <{LIST_URL}>, filters {FILTER_LINES}{STARTED_TAIL}"
+            f"Scrape started: <{LIST_URL}>, filters {FILTER_SUMMARY}{STARTED_TAIL}"
         )
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         first_line = message.content.splitlines()[0]
         assert first_line.startswith(
-            f"Scrape finished: {LIST_URL} | filters {FILTER_LINES} | pages 1 |"
+            f"Scrape finished: {LIST_URL} | filters {FILTER_SUMMARY} | pages 1 |"
         ), first_line
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
@@ -158,7 +158,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         prompt = await run_scrape(app=app, url=LIST_URL)
         prompt = await add_price_and_condition(app=app, prompt=prompt)
         await click_to_redraw(message=prompt, label=START_LABEL)
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         _, *error_lines = message.content.splitlines()
         assert "| products 0 |" in message.content, message.content
         assert len(error_lines) == 1, error_lines
@@ -177,7 +177,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
             f"Scrape started: <{SITE_WIDE_SEARCH_URL}>, search rtx 3060{STARTED_TAIL}"
         )
         assert not await started_message.has_components()
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         [filename] = message.files
         assert SEARCH_CSV_FILENAME.fullmatch(filename), filename
         assert csv_header(message=message) == COMMON_COLUMNS
@@ -197,7 +197,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
         assert started_message.content.startswith(
             f"Scrape started: <{CATEGORY_SEARCH_URL}>, search 3060, "
         ), started_message.content
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS

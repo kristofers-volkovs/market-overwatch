@@ -189,7 +189,7 @@ class ThrowawayCog(commands.Cog):
 async def run_act(*, app: ScenarioApp, act: Act) -> ShownMessage:
     """Sync an /act command that does this, and type it."""
     await sync_cog(bot=app.bot, cog=ActCog(act=act))
-    return await app.discord.command("act")
+    return await app.owner.command("act")
 
 
 async def send_text(*, app: ScenarioApp, text: str, suppress_embeds: bool) -> str:
@@ -197,7 +197,7 @@ async def send_text(*, app: ScenarioApp, text: str, suppress_embeds: bool) -> st
     await app.bot.get_partial_messageable(CHANNEL_ID).send(
         text, suppress_embeds=suppress_embeds
     )
-    message = await app.discord.next_channel_message()
+    message = await app.owner.next_channel_message()
     return await message.text()
 
 
@@ -242,7 +242,7 @@ async def impatient_app(
 
 async def test_commands_of_the_bot(app: ScenarioApp) -> None:
     """The bot's own commands, in the menu and typed."""
-    owner = app.discord
+    owner = app.owner
     with named_step("1. the menu lists the synced commands, narrowed by the text"):
         menu = await owner.command_menu(typed="/")
         assert list(menu) == ["/ping", "/scrape", "/overwatch add", "/overwatch list"]
@@ -268,7 +268,7 @@ async def test_commands_of_the_bot(app: ScenarioApp) -> None:
 async def test_typing_a_command(components_app: ScenarioApp) -> None:
     """Names, options and their values; what cannot be sent is refused."""
     app = components_app
-    owner = app.discord
+    owner = app.owner
     with named_step("1. an unknown command is refused, listing the synced ones"):
         with pytest.raises(ScenarioHarnessError, match=r"'/nope'.*/ping, /scrape"):
             await owner.command("nope")
@@ -317,7 +317,7 @@ async def test_missed_deadlines(
 ) -> None:
     """What the owner is told when the bot does not answer in time."""
     app = impatient_app
-    owner = app.discord
+    owner = app.owner
     server = app.server
     with (
         named_step("1. a command"),
@@ -386,7 +386,7 @@ async def test_refused_edit_is_named(
                 ScenarioHarnessError,
                 match=r"/act\n.*'content'.*Must be 2000 or fewer in length\.",
             ):
-                await app.discord.command("act")
+                await app.owner.command("act")
             assert time.monotonic() - started < AT_ONCE_SECONDS
 
 
@@ -457,7 +457,7 @@ async def test_buttons(components_app: ScenarioApp) -> None:
     """What a click returns, and what cannot be clicked."""
     app = components_app
     with named_step("1. a deferred reply becomes the prompt with its components"):
-        prompt = await app.discord.command("components")
+        prompt = await app.owner.command("components")
         assert prompt.ephemeral
         assert await prompt.text() == PROMPT_CONTENT
         assert [button.label for button in await prompt.buttons()] == [
@@ -513,7 +513,7 @@ async def test_selects(components_app: ScenarioApp) -> None:
     """What a pick sends, and when it sends nothing."""
     app = components_app
     with named_step("1. a pick that is only acknowledged changes nothing"):
-        prompt = await app.discord.command("components")
+        prompt = await app.owner.command("components")
         same = await prompt.choose(
             placeholder="Pick a letter", option="Only acknowledge"
         )
@@ -552,7 +552,7 @@ async def test_selects(components_app: ScenarioApp) -> None:
 async def test_modals(components_app: ScenarioApp) -> None:
     """Opening a modal, and submitting it."""
     app = components_app
-    owner = app.discord
+    owner = app.owner
     typed = {"First": "one", "Second": "two"}
     with named_step("1. with no modal open there is nothing to submit"):
         prompt = await owner.command("components")
@@ -587,7 +587,7 @@ async def test_modals(components_app: ScenarioApp) -> None:
 
 async def test_acting_after_a_failed_action(components_app: ScenarioApp) -> None:
     """What a failed action, or a look at the menu, left open is not in the way."""
-    owner = components_app.discord
+    owner = components_app.owner
     prompt = await owner.command("components")
 
     async def absent_option() -> None:
@@ -643,18 +643,18 @@ async def test_messages_besides_the_reply(app: ScenarioApp, browser: Browser) ->
     """Channel messages and follow-ups, each returned once and in order."""
     channel = app.bot.get_partial_messageable(CHANNEL_ID)
     with (
-        named_step("1. waiting for a channel message ends when none is posted"),
+        named_step("1. waiting for a channel message ends when none is sent"),
         pytest.raises(
             ScenarioHarnessError, match=r"channel message: none .* within 0\.05 seconds"
         ),
     ):
-        await app.discord.next_channel_message(timeout_seconds=0.05)
+        await app.owner.next_channel_message(timeout_seconds=0.05)
 
     with named_step("2. a channel message with a file"):
         await channel.send(
             "hello", file=discord.File(io.BytesIO(b"a,b\n"), filename="x.csv")
         )
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         assert message.content == "hello"
         assert message.files == {"x.csv": b"a,b\n"}
         assert not message.ephemeral
@@ -664,7 +664,7 @@ async def test_messages_besides_the_reply(app: ScenarioApp, browser: Browser) ->
         await channel.send("first")
         await channel.send("second")
         for text in ("first", "second"):
-            assert await (await app.discord.next_channel_message()).text() == text
+            assert await (await app.owner.next_channel_message()).text() == text
 
     async def reply_and_follow_up(interaction: BotInteraction) -> None:
         await interaction.response.send_message("reply")
@@ -676,8 +676,8 @@ async def test_messages_besides_the_reply(app: ScenarioApp, browser: Browser) ->
 
     with named_step("4. follow-ups after a reply, each as private as it was sent"):
         reply = await run_act(app=app, act=reply_and_follow_up)
-        private = await app.discord.next_follow_up()
-        public = await app.discord.next_follow_up()
+        private = await app.owner.next_follow_up()
+        public = await app.owner.next_follow_up()
         assert await shown(reply) == ("reply", False)
         assert await shown(private) == ("only for you", True)
         assert await shown(public) == ("for all", False)
@@ -685,11 +685,11 @@ async def test_messages_besides_the_reply(app: ScenarioApp, browser: Browser) ->
         assert await marked.locator(".body").all_inner_texts() == ["only for you"]
 
     with named_step("5. waiting for a follow-up ends when there is only a reply"):
-        await app.discord.command("ping")
+        await app.owner.command("ping")
         with pytest.raises(
             ScenarioHarnessError, match=r"follow-up: none .* within 0\.05 seconds"
         ):
-            await app.discord.next_follow_up(timeout_seconds=0.05)
+            await app.owner.next_follow_up(timeout_seconds=0.05)
 
 
 async def test_broken_page(
@@ -737,7 +737,7 @@ async def test_broken_page(
 
     with pytest.raises(ScenarioHarnessError, match=r"the page broke.*emoji") as told:
         # A directory is no picture's path.
-        await app.discord.screenshot(path=artifacts_directory)
+        await app.owner.screenshot(path=artifacts_directory)
     [note] = told.value.__notes__
     assert note.startswith("no picture: ")
 
@@ -755,12 +755,12 @@ async def test_failed_scenario_leaves_its_screenshots_and_messages(
             page = open_page(browser)
             async with app.step("1. more messages than fit"):
                 await channel.send("\n".join(["first"] * 50))
-                await app.discord.next_channel_message()
+                await app.owner.next_channel_message()
                 # As after a click on an old message.
                 await page.locator("#log").evaluate("log => { log.scrollTop = 0; }")
                 await channel.send("newest")
                 newest = page.locator("article", has_text="newest")
-                await app.discord.next_channel_message()
+                await app.owner.next_channel_message()
                 await expect(newest).not_to_be_in_viewport()
             await expect(newest).to_be_in_viewport(ratio=1)
             async with app.step("2. fails"):

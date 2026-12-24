@@ -132,7 +132,8 @@ class FakeDiscordServer:
             self.__reply_to_interaction,
         )
         router.add_post(
-            f"{API_PREFIX}/channels/{{channel_id}}/messages", self.__post_message
+            f"{API_PREFIX}/channels/{{channel_id}}/messages",
+            self.__create_channel_message,
         )
         webhook = f"{API_PREFIX}/webhooks/{APPLICATION_ID}/{{token}}"
         router.add_post(webhook, self.__follow_up)
@@ -190,7 +191,7 @@ class FakeDiscordServer:
         return self.__messages.all
 
     @property
-    def channel_posts(self) -> list[Message]:
+    def channel_messages(self) -> list[Message]:
         return [message for message in self.messages if not message.from_interaction]
 
     @property
@@ -349,7 +350,7 @@ class FakeDiscordServer:
         self.__page.show_commands(self.__commands)
         return response
 
-    async def __post_message(self, request: web.Request) -> web.Response:
+    async def __create_channel_message(self, request: web.Request) -> web.Response:
         payload, files = await read_payload(request)
         if request.match_info["channel_id"] != str(CHANNEL_ID):
             raise DiscordRefusal(

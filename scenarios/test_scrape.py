@@ -149,7 +149,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
 
     async with app.step("5. the summary and CSV arrive as a channel message"):
         app.sslv.resume()
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         first_line, *error_lines = message.content.splitlines()
         assert summary_line(opening="Scrape finished:", errors=1).fullmatch(
             first_line
@@ -177,7 +177,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         ]
         assert [row["url"] for row in rows] == [ad.url for ad in FETCHED_ADS]
         assert rows[0]["title"] == FIXTURE_ADS[0].title
-        search_message = await app.discord.next_channel_message()
+        search_message = await app.owner.next_channel_message()
         assert search_message.content.startswith(
             f"Scrape finished: {SITE_WIDE_SEARCH_URL} | search rtx 3060 | pages 1 | "
         ), search_message.content
@@ -207,7 +207,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         requests_before = len(app.sslv.requests)
         started_text = await start_scrape(app=app, url=LIST_URL, pages=20)
         assert ", 20 page(s), " in started_text, started_text
-        message = await app.discord.next_channel_message()
+        message = await app.owner.next_channel_message()
         first_line, *error_lines = message.content.splitlines()
         assert summary_line(
             opening="Scrape stopped early (a list page failed):", errors=2

@@ -184,7 +184,7 @@ function redrawEntry(entryId) {
   drawEntries();
 }
 
-/** Channel posts shortly after one another share one header. */
+/** Channel messages shortly after one another share one header. */
 function continuesGroup(entry, previous) {
   return Boolean(
     entry.message &&

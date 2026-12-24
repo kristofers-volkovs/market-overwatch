@@ -64,7 +64,7 @@ class BootedApp:
 class ScenarioApp(BootedApp):
     """The booted application with the owner at the look-alike page."""
 
-    discord: DiscordOwner
+    owner: DiscordOwner
     steps: ScenarioSteps
 
     def step(self, title: str) -> AbstractAsyncContextManager[None]:
@@ -261,7 +261,7 @@ async def run_scenario_app(
                 settings=booted.settings,
                 session_factory=booted.session_factory,
                 command_errors=booted.command_errors,
-                discord=owner,
+                owner=owner,
                 steps=ScenarioSteps(
                     directory=artifacts_directory, take_screenshot=owner.screenshot
                 ),

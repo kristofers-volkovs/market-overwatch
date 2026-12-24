@@ -17,14 +17,14 @@ OVERWATCH_TABLES = ("overwatch_targets", "products", "snapshots", "reads", "scan
 
 async def run_overwatch_add(*, app: ScenarioApp, **options: str) -> ShownMessage:
     """Type /overwatch add; the ephemeral message its deferred reply became."""
-    reply = await app.discord.command("overwatch add", **options)
+    reply = await app.owner.command("overwatch add", **options)
     assert (reply.callback_type, reply.ephemeral) == (DEFER_MESSAGE, True)
     return reply
 
 
 async def run_overwatch_list(*, app: ScenarioApp) -> ShownMessage:
     """Type /overwatch list; the ephemeral message it sent."""
-    reply = await app.discord.command("overwatch list")
+    reply = await app.owner.command("overwatch list")
     assert (reply.callback_type, reply.ephemeral) == (SEND_MESSAGE, True)
     return reply
 

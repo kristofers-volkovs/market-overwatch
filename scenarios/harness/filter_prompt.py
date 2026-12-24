@@ -11,13 +11,13 @@ USED = "lietota"
 MAXIMUM = "Maximum"
 PRICE_MAXIMUM = "300"
 # The two filters add_price_and_condition picks, as the bot writes them.
-FILTER_LINES = f"{CONDITION}: {USED}, {PRICE}: max {PRICE_MAXIMUM}"
+FILTER_SUMMARY = f"{CONDITION}: {USED}, {PRICE}: max {PRICE_MAXIMUM}"
 
 
 async def set_price_maximum(*, app: ScenarioApp, prompt: ShownMessage) -> ShownMessage:
     """Pick Cena and submit only PRICE_MAXIMUM; the prompt, edited in place."""
     await prompt.choose(placeholder=ADD_FILTER, option=PRICE)
-    answer = await app.discord.submit_modal(values={MAXIMUM: PRICE_MAXIMUM})
+    answer = await app.owner.submit_modal(values={MAXIMUM: PRICE_MAXIMUM})
     require_redrawn(message=prompt, answer=answer, action=PRICE)
     return prompt
 
