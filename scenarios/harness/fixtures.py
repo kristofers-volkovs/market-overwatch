@@ -23,8 +23,6 @@ from scenarios.harness.ids import (
     SCENARIO_DATABASE_NAME,
     SCENARIO_TOKEN,
 )
-from scenarios.harness.legacy.app import ScenarioApp as LegacyScenarioApp
-from scenarios.harness.legacy.app import run_scenario_app as run_legacy_scenario_app
 from scenarios.harness.steps import ARTIFACTS_DIRECTORY
 from src.configs import Settings
 
@@ -74,11 +72,4 @@ async def app(
         browser=browser,
         artifacts_directory=artifacts_directory,
     ) as scenario_app:
-        yield scenario_app
-
-
-@pytest.fixture
-async def legacy_app(scenario_settings: Settings) -> AsyncIterator[LegacyScenarioApp]:
-    """The real application behind the old Discord driver, booted fresh for one scenario."""
-    async with run_legacy_scenario_app(settings=scenario_settings) as scenario_app:
         yield scenario_app

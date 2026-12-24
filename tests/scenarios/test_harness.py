@@ -22,7 +22,6 @@ from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import SCENARIO_DATABASE_NAME
-from scenarios.harness.legacy.steps import step
 from scenarios.harness.sslv_pages import (
     LIST_URL,
     fixture_list_rows,
@@ -275,17 +274,6 @@ class TestFakeSslvSite:
             response = await pending
         assert response.status_code == 200
         assert len(site.requests) == 1
-
-
-class TestStep:
-    def test_failure_carries_the_step_title(self) -> None:
-        with pytest.raises(AssertionError) as raised, step("2. /ping replies"):
-            raise AssertionError("wrong content")
-        assert "scenario step failed: 2. /ping replies" in raised.value.__notes__
-
-    def test_passing_step_is_silent(self) -> None:
-        with step("1. boot"):
-            pass
 
 
 class TestScreenshotName:
