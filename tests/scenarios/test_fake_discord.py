@@ -569,9 +569,12 @@ async def test_unknown_callback_type_is_a_problem(
         with lone_server.expecting_problem(match="type 7 cannot answer"):
             async with client.post(callback, json={"type": 7}) as response:
                 assert response.status == 400
+        without_response = callback.removesuffix("?with_response=1")
+        with lone_server.expecting_problem(match="without with_response"):
+            async with client.post(without_response, json={"type": 5}) as response:
+                assert response.status == 400
         async with client.post(callback, json={"type": 5}) as response:
-            # discord.py asks for the callback object; without that there is none.
-            assert response.status == 204
+            assert response.status == 200
         assert (await interacting).callback_type == 5
         await gateway.close()
 
@@ -602,7 +605,7 @@ async def receive_interaction(
     event = (await gateway.receive_json())["d"]
     token = event["token"]
     return (
-        f"{server.base_url}/interactions/{event['id']}/{token}/callback",
+        f"{server.base_url}/interactions/{event['id']}/{token}/callback?with_response=1",
         f"{server.base_url}/webhooks/{APPLICATION_ID}/{token}/messages/@original",
     )
 

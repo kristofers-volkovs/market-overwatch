@@ -13,6 +13,7 @@ from typing import Any, Protocol
 from aiohttp import web
 
 from scenarios.harness.discord.gateway import CHANNEL, GUILD
+from scenarios.harness.discord.rules import MODAL_INTERACTION
 from scenarios.harness.discord.state import (
     BOT_USER,
     OWNER_USER,
@@ -63,12 +64,6 @@ class OpenModal:
     failed_interaction_id: int | None = None
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class FailedCommand:
-    interaction_id: int
-    label: str | None
-
-
 def page_handler(*, body: bytes, content_type: str) -> Any:
     async def serve(_request: web.Request) -> web.Response:
         return web.Response(
@@ -97,7 +92,7 @@ class LookAlikePage:
         self.__sockets: set[web.WebSocketResponse] = set()
         self.__commands: list[dict[str, Any]] = []
         self.__messages: dict[int, Message] = {}
-        self.__failed_commands: list[FailedCommand] = []
+        self.__failed_commands: list[Interaction] = []
         self.__failures: dict[int, int] = {}  # message id -> interaction id
         self.__modal: OpenModal | None = None
         self.__interactions: dict[int, Interaction] = {}  # by the page's own number
@@ -159,18 +154,14 @@ class LookAlikePage:
         )
         self.announce_change()
 
-    def show_failure(
-        self, *, interaction: Interaction, command_label: str | None, in_modal: bool
-    ) -> None:
+    def show_failure(self, interaction: Interaction) -> None:
         """Show that the bot did not answer, where the owner started the interaction."""
-        if in_modal and self.__modal is not None:
+        if interaction.type == MODAL_INTERACTION and self.__modal is not None:
             self.__modal.failed_interaction_id = interaction.id
         elif interaction.message is not None:
             self.__failures[interaction.message.id] = interaction.id
         else:
-            self.__failed_commands.append(
-                FailedCommand(interaction_id=interaction.id, label=command_label)
-            )
+            self.__failed_commands.append(interaction)
         self.announce_change()
 
     async def __serve_attachment(self, request: web.Request) -> web.Response:
@@ -237,13 +228,13 @@ class LookAlikePage:
             message.id: self.__message_entry(message)
             for message in self.__messages.values()
         } | {
-            failed.interaction_id: {
-                "id": str(failed.interaction_id),
-                "command": failed.label,
+            interaction.id: {
+                "id": str(interaction.id),
+                "command": interaction.command_label,
                 "message": None,
-                "failed_interaction": str(failed.interaction_id),
+                "failed_interaction": str(interaction.id),
             }
-            for failed in self.__failed_commands
+            for interaction in self.__failed_commands
         }
         return {
             "revision": self.__revision,

@@ -61,10 +61,20 @@ class Interaction:
     token: str
     type: int
     message: Message | None  # the message it is on, then the one it made
+    command_label: str | None  # "/overwatch add" when a command
     callback_type: int | None = None
-    # Set once the bot has been sent the answer to its reply; never when `expired`.
-    answered: asyncio.Event = field(default_factory=asyncio.Event)
     expired: bool = False
+    # Whatever came of it: a reply without success is one problem, not two.
+    reply_attempted: bool = False
+    # Set once the bot has been sent the answer to its reply, the interaction has
+    # expired, or the server stops.
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+    # Runs until a reply is accepted, whether or not anyone waits for one.
+    deadline: asyncio.TimerHandle | None = None
+
+    def stop_deadline(self) -> None:
+        if self.deadline is not None:
+            self.deadline.cancel()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

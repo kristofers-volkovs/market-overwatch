@@ -107,10 +107,9 @@ class PageSession:
 
         def settled() -> Interaction | None:
             interaction = self.shown.interaction(number)
-            if interaction is None:
+            if interaction is None or not interaction.settled.is_set():
                 return None
-            is_settled = interaction.expired or interaction.answered.is_set()
-            return interaction if is_settled else None
+            return interaction
 
         interaction = await self.wait_for(
             settled,
