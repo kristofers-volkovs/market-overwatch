@@ -2,6 +2,10 @@
 
 Posts silent messages to one channel over the REST API and deletes each at once. It
 cannot reach modals, reply deadlines or double replies, which need a real interaction.
+
+No message is left behind because nothing interrupts a post or its delete: a stop signal
+only sets an event, looked at where no message can be in the channel. When Discord itself
+does not let a message be deleted, the output says so.
 """
 
 import asyncio
@@ -21,6 +25,8 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from scenarios.harness.discord.rules import (
+    ACTION_ROW,
+    BUTTON,
     EPHEMERAL,
     LOADING,
     MAX_BUTTON_LABEL_LENGTH,
@@ -31,6 +37,7 @@ from scenarios.harness.discord.rules import (
     MAX_ROWS,
     MAX_SELECT_OPTIONS,
     MAX_SELECT_PLACEHOLDER_LENGTH,
+    STRING_SELECT,
     SUPPRESS_NOTIFICATIONS,
     DiscordRefusal,
     check_message,
@@ -80,6 +87,10 @@ class ContractError(Exception):
     Authorization header."""
 
 
+class StoppedError(Exception):
+    """The check was stopped, and no message of it is in the channel."""
+
+
 def say(text: str) -> None:
     """Print, or not: a closed terminal must never keep a message from its delete."""
     with suppress(OSError):
@@ -100,7 +111,7 @@ class ContractSettings(BaseSettings):
 
 def button(number: int = 0, **changes: Any) -> Payload:
     return {
-        "type": 2,
+        "type": BUTTON,
         "style": 2,
         "label": f"button {number}",
         "custom_id": f"button-{number}",
@@ -108,7 +119,11 @@ def button(number: int = 0, **changes: Any) -> Payload:
 
 
 def select(*options: Payload, **changes: Any) -> Payload:
-    return {"type": 3, "custom_id": "select", "options": list(options)} | changes
+    return {
+        "type": STRING_SELECT,
+        "custom_id": "select",
+        "options": list(options),
+    } | changes
 
 
 def option(number: int = 0, **changes: Any) -> Payload:
@@ -118,7 +133,7 @@ def option(number: int = 0, **changes: Any) -> Payload:
 def message(*rows: Sequence[Payload]) -> Payload:
     return {
         "content": "text",
-        "components": [{"type": 1, "components": list(row)} for row in rows],
+        "components": [{"type": ACTION_ROW, "components": list(row)} for row in rows],
     }
 
 
@@ -169,16 +184,20 @@ class RealChannel:
     """Posts to one channel, and deletes only what it has just posted."""
 
     def __init__(
-        self, *, client: httpx.AsyncClient, channel_id: int, sleep: Sleep, clock: Clock
+        self,
+        *,
+        client: httpx.AsyncClient,
+        channel_id: int,
+        stop_requested: asyncio.Event,
+        sleep: Sleep,
+        clock: Clock,
     ) -> None:
         self.__client = client
         self.__channel_path = f"channels/{channel_id}"
         self.__messages_path = f"{self.__channel_path}/messages"
         self.__sleep = sleep
         self.__clock = clock
-        # While waiting to post what Discord has surely not taken yet.
-        self.__nothing_to_delete = False
-        self.__stopping = False
+        self.__stop_requested = stop_requested
         self.__refused = 0
         self.__posted = 0
         self.__deleted = 0
@@ -202,31 +221,10 @@ class RealChannel:
                 f"Nothing is posted in the channel {name!r}:"
                 f" its name does not end in {APPROVED_CHANNEL_ENDING}."
             )
+        self.__raise_if_stopped()
 
     async def try_message(self, payload: Payload) -> httpx.Response:
-        """Discord's answer to the message, which is gone again by then.
-
-        A cancelled caller too waits until the message is deleted; one that Discord
-        turned away with a 429 is not posted again.
-        """
-        exchange = asyncio.create_task(self.__post_and_delete(payload))
-        try:
-            response = await asyncio.shield(exchange)
-        except asyncio.CancelledError:
-            self.__stopping = True
-            if self.__nothing_to_delete:
-                exchange.cancel()
-            # Its failure has been printed, and the cancellation goes first.
-            with suppress(ContractError):
-                await exchange
-            raise
-        if response.status_code in NOT_ALLOWED_STATUSES:
-            raise ContractError(
-                f"Discord does not let the bot post there: {described(response)}"
-            )
-        return response
-
-    async def __post_and_delete(self, payload: Payload) -> httpx.Response:
+        """Discord's answer to the message, which is gone again by then."""
         silent_payload = payload | {
             "flags": payload.get("flags", 0) | SUPPRESS_NOTIFICATIONS,
             "allowed_mentions": {"parse": []},
@@ -240,15 +238,21 @@ class RealChannel:
                 method="POST", path=self.__messages_path, body=silent_payload
             )
             message_id = response.json()["id"] if response.is_success else None
-        except BaseException:
-            if not self.__nothing_to_delete:
-                say("A message without a known id may be left: look at the channel.")
+        except StoppedError:
+            raise
+        except Exception:
+            say("A message without a known id may be left: look at the channel.")
             raise
         if message_id is None:
             self.__refused += 1
         else:
             self.__posted += 1
             await self.__delete(message_id)
+        if response.status_code in NOT_ALLOWED_STATUSES:
+            raise ContractError(
+                f"Discord does not let the bot post there: {described(response)}"
+            )
+        self.__raise_if_stopped()
         return response
 
     async def __delete(self, message_id: str) -> None:
@@ -259,7 +263,7 @@ class RealChannel:
             # 404: already gone, as after a delete whose answer was lost.
             if not response.is_success and response.status_code != 404:
                 raise ContractError(f"Discord refused a delete: {described(response)}")
-        except BaseException:
+        except Exception:
             say(f"Message {message_id} may still be in the channel: delete it by hand.")
             raise
         self.__deleted += 1
@@ -267,40 +271,51 @@ class RealChannel:
     async def __request(
         self, *, method: str, path: str, body: Payload | None = None
     ) -> httpx.Response:
-        """Ask until Discord answers; not at all, too busy and 5xx are no answers."""
-        problem = ""
-        wait_seconds = 0.0
-        # None while asking again later does no harm.
+        """Ask until Discord answers; not at all, too busy and 5xx are no answers.
+
+        A stop ends the asking while no message can be in the channel. Once one can, only
+        time does.
+        """
         finish_by = self.__finish_by() if method == "DELETE" else None
-        for attempt in range(MAX_ATTEMPTS):
-            if attempt:
-                if finish_by is not None and self.__clock() + wait_seconds > finish_by:
-                    raise ContractError(
-                        f"No answer from Discord to a {method} in time: {problem}"
-                    )
-                self.__nothing_to_delete = method == "POST" and finish_by is None
-                if self.__nothing_to_delete and self.__stopping:
-                    raise ContractError(f"Stopped before a {method}: {problem}")
-                await self.__sleep(wait_seconds)
-                self.__nothing_to_delete = False
+        for attempt in range(1, MAX_ATTEMPTS + 1):
             wait_seconds = RETRY_SECONDS
+            was_turned_away = False
             try:
                 response = await self.__client.request(method, path, json=body)
             except httpx.RequestError as error:
                 problem = type(error).__name__
             else:
-                problem = f"status {response.status_code}"
-                if response.status_code == 429:
-                    wait_seconds = seconds_to_wait(response)
-                    continue
-                if not response.is_server_error:
+                was_turned_away = response.status_code == 429
+                if not was_turned_away and not response.is_server_error:
                     return response
-            # The message may have been made all the same.
-            if method == "POST" and finish_by is None:
+                problem = f"status {response.status_code}"
+                if was_turned_away:
+                    wait_seconds = seconds_to_wait(response)
+            if method == "POST" and finish_by is None and not was_turned_away:
+                # The message may have been made all the same.
                 finish_by = self.__finish_by()
-        raise ContractError(
-            f"No answer from Discord to a {method} in {MAX_ATTEMPTS} tries: {problem}"
-        )
+            if attempt == MAX_ATTEMPTS:
+                break
+            if finish_by is None:
+                await self.__wait_unless_stopped(wait_seconds)
+            elif self.__clock() + wait_seconds > finish_by:
+                break
+            else:
+                await self.__sleep(wait_seconds)
+        raise ContractError(f"No answer from Discord to a {method}: {problem}")
+
+    async def __wait_unless_stopped(self, seconds: float) -> None:
+        """Wait, or raise as soon as a stop is requested."""
+        waiting = asyncio.ensure_future(self.__sleep(seconds))
+        stopping = asyncio.ensure_future(self.__stop_requested.wait())
+        await asyncio.wait({waiting, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        waiting.cancel()
+        stopping.cancel()
+        self.__raise_if_stopped()
+
+    def __raise_if_stopped(self) -> None:
+        if self.__stop_requested.is_set():
+            raise StoppedError
 
     def __finish_by(self) -> float:
         return self.__clock() + MAX_SECONDS_TO_FINISH
@@ -332,6 +347,7 @@ async def find_differences(
     client: httpx.AsyncClient,
     channel_id: int,
     recorded: Sequence[SentMessage],
+    stop_requested: asyncio.Event,
     sleep: Sleep = asyncio.sleep,
     clock: Clock = time.monotonic,
 ) -> list[str]:
@@ -340,7 +356,11 @@ async def find_differences(
     Printed as they are found: a run that stops early still shows them.
     """
     channel = RealChannel(
-        client=client, channel_id=channel_id, sleep=sleep, clock=clock
+        client=client,
+        channel_id=channel_id,
+        stop_requested=stop_requested,
+        sleep=sleep,
+        clock=clock,
     )
     await channel.require_approved()
     differences: list[str] = []
@@ -513,22 +533,18 @@ def read_recorded_messages(directory: Path) -> list[SentMessage]:
     return recorded
 
 
-def stop_on_signals() -> None:
-    """Let the first signal cancel the running task, and ignore the others.
-
-    Below `make` and `uv run` one stop arrives several times. What is left to do ends
-    by itself: see `MAX_SECONDS_TO_FINISH`.
-    """
-    task = asyncio.current_task()
-    assert task is not None
+def stop_on_signals() -> asyncio.Event:
+    """Set at the first signal. Below `make` and `uv run` one stop arrives several times."""
+    stop_requested = asyncio.Event()
 
     def stop() -> None:
-        if not task.cancelling():
-            task.cancel()
+        if not stop_requested.is_set():
+            stop_requested.set()
             say("Stopping: a message under way is deleted first.")
 
     for stop_signal in STOP_SIGNALS:
         asyncio.get_running_loop().add_signal_handler(stop_signal, stop)
+    return stop_requested
 
 
 async def compare_with_discord(
@@ -538,7 +554,7 @@ async def compare_with_discord(
     recorded: Sequence[SentMessage],
     transport: httpx.AsyncBaseTransport | None,
 ) -> list[str]:
-    stop_on_signals()
+    stop_requested = stop_on_signals()
     async with httpx.AsyncClient(
         base_url=API_URL,
         headers={
@@ -549,7 +565,10 @@ async def compare_with_discord(
         transport=transport,
     ) as client:
         return await find_differences(
-            client=client, channel_id=channel_id, recorded=recorded
+            client=client,
+            channel_id=channel_id,
+            recorded=recorded,
+            stop_requested=stop_requested,
         )
 
 
@@ -583,7 +602,7 @@ def run_contract(
     except ContractError as error:
         say(str(error))
         return DIFFERS
-    except KeyboardInterrupt, asyncio.CancelledError:
+    except KeyboardInterrupt, StoppedError:
         say("Stopped.")
         return INTERRUPTED
     if differences:

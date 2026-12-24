@@ -68,6 +68,7 @@ class RealDiscord:
                 client=client,
                 channel_id=CHANNEL_ID,
                 recorded=recorded,
+                stop_requested=asyncio.Event(),
                 sleep=self.sleep,
                 clock=self.clock,
             )
