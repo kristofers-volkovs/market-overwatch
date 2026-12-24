@@ -119,9 +119,9 @@ class PageSession:
             await self.catch_up()
             failure = self.page.locator(f'[data-failed-interaction="{interaction.id}"]')
             raise self.__failure(f"{name}: {await failure.inner_text()}")
-        if interaction.message is not None:
+        if interaction.original_response is not None:
             await self.__wait_until_no_longer_thinking(
-                message_id=interaction.message.id, name=name
+                message_id=interaction.original_response.id, name=name
             )
         await self.catch_up()
         self.__raise_new_problem(name)
@@ -531,10 +531,12 @@ def position_of(*, name: str, names: Sequence[str], place: str) -> int:
 def shown_message(
     *, session: PageSession, interaction: Interaction, name: str
 ) -> ShownMessage:
-    if interaction.message is None:
+    # A modal is no message: the owner goes on with the one it was opened from.
+    message = interaction.original_response or interaction.message
+    if message is None:
         raise ScenarioHarnessError(f"{name} was answered with a modal, not a message")
     return ShownMessage(
         session=session,
-        message_id=interaction.message.id,
+        message_id=message.id,
         callback_type=interaction.callback_type,
     )

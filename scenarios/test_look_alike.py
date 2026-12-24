@@ -234,7 +234,7 @@ async def impatient_app(
         settings=scenario_settings,
         browser=browser,
         artifacts_directory=artifacts_directory,
-        acknowledge_seconds=SHORT_DEADLINE_SECONDS,
+        reply_deadline_seconds=SHORT_DEADLINE_SECONDS,
     ) as app:
         await sync_cog(bot=app.bot, cog=ThrowawayCog())
         yield app

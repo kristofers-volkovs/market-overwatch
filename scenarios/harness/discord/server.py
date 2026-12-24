@@ -23,7 +23,6 @@ from scenarios.harness.discord.look_alike import ATTACHMENTS_PATH, LookAlikePage
 from scenarios.harness.discord.problems import ProblemList
 from scenarios.harness.discord.rules import (
     DEFER_MESSAGE,
-    DEFER_UPDATE,
     EPHEMERAL,
     MODAL_INTERACTION,
     OPEN_MODAL,
@@ -42,7 +41,7 @@ from scenarios.harness.discord.state import (
     Message,
     MessageOrigin,
     MessageStore,
-    SentMessage,
+    RecordedMessage,
     SnowflakeSource,
     message_object,
 )
@@ -92,17 +91,13 @@ async def send_now(*, request: web.Request, response: web.Response) -> None:
         await response.write_eof()
 
 
-def message_acted_on(interaction: Interaction) -> Message:
-    if interaction.message is None:
-        raise ScenarioHarnessError("the interaction is on no message to edit")
-    return interaction.message
-
-
 class FakeDiscordServer:
     """aiohttp application on 127.0.0.1 with one server, one channel and one bot."""
 
-    def __init__(self, *, acknowledge_seconds: float = REPLY_DEADLINE_SECONDS) -> None:
-        self.__acknowledge_seconds = acknowledge_seconds
+    def __init__(
+        self, *, reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS
+    ) -> None:
+        self.__reply_deadline_seconds = reply_deadline_seconds
         self.__runner: web.AppRunner | None = None
         self.__address: str | None = None
         self.__problems = ProblemList()
@@ -114,7 +109,7 @@ class FakeDiscordServer:
         self.__snowflakes = SnowflakeSource()
         self.__commands: list[dict[str, Any]] = []
         self.__messages = MessageStore(snowflakes=self.__snowflakes)
-        self.__sent_messages: list[SentMessage] = []
+        self.__recorded_messages: list[RecordedMessage] = []
         self.__interactions: dict[str, Interaction] = {}  # by token
 
     async def start(self) -> None:
@@ -195,8 +190,8 @@ class FakeDiscordServer:
         return [message for message in self.messages if not message.from_interaction]
 
     @property
-    def sent_messages(self) -> Sequence[SentMessage]:
-        return list(self.__sent_messages)
+    def recorded_messages(self) -> Sequence[RecordedMessage]:
+        return list(self.__recorded_messages)
 
     @property
     def problems(self) -> list[str]:
@@ -261,10 +256,10 @@ class FakeDiscordServer:
         event = interaction_event(
             interaction=interaction,
             data=data,
-            message=None if message is None else self.__object(message),
+            message=None if message is None else self.__message_object(message),
         )
         interaction.deadline = asyncio.get_running_loop().call_later(
-            self.__acknowledge_seconds, self.__expire, interaction
+            self.__reply_deadline_seconds, self.__expire, interaction
         )
         try:
             await self.__gateway.dispatch(event="INTERACTION_CREATE", data=event)
@@ -287,7 +282,7 @@ class FakeDiscordServer:
             name = interaction.command_label or f"of type {interaction.type}"
             self.report_problem(
                 f"interaction {name} was not answered"
-                f" within {self.__acknowledge_seconds} seconds"
+                f" within {self.__reply_deadline_seconds} seconds"
             )
         interaction.settled.set()
 
@@ -356,7 +351,7 @@ class FakeDiscordServer:
             raise DiscordRefusal(
                 status=404, code=UNKNOWN_CHANNEL, message="Unknown Channel"
             )
-        message = self.__messages.send(
+        message = self.__messages.create(
             payload=payload, files=files, origin=MessageOrigin.CHANNEL_MESSAGE
         )
         return await self.__answer_with_message(
@@ -391,7 +386,7 @@ class FakeDiscordServer:
         callback_type: int = body["type"]
         data: dict[str, Any] = body.get("data") or {}
         try:
-            self.__carry_out_callback(
+            interaction.original_response = self.__carry_out_callback(
                 interaction=interaction,
                 callback_type=callback_type,
                 data=data,
@@ -405,12 +400,12 @@ class FakeDiscordServer:
         response = json_answer(
             self.__callback_answer(interaction=interaction, data=data)
         )
-        if callback_type == OPEN_MODAL:
+        if interaction.original_response is None:
             await send_now(request=request, response=response)
             self.__page.open_modal(interaction=interaction, data=data)
         else:
             # A copy: a later edit is not shown before it is answered either.
-            message = replace(message_acted_on(interaction))
+            message = replace(interaction.original_response)
             await send_now(request=request, response=response)
             self.__page.show_message(
                 message=message, closes_modal=interaction.type == MODAL_INTERACTION
@@ -425,29 +420,30 @@ class FakeDiscordServer:
         callback_type: int,
         data: dict[str, Any],
         files: dict[str, bytes],
-    ) -> None:
+    ) -> Message | None:
+        """The original response this makes; None for a modal, which has none."""
         check_callback_type(
             interaction_type=interaction.type, callback_type=callback_type
         )
         if callback_type == SEND_MESSAGE:
-            interaction.message = self.__messages.send(
+            return self.__messages.create(
                 payload=data,
                 files=files,
                 origin=MessageOrigin.REPLY,
                 command_label=interaction.command_label,
             )
-        elif callback_type == DEFER_MESSAGE:
-            interaction.message = self.__messages.defer(
+        if callback_type == DEFER_MESSAGE:
+            return self.__messages.defer(
                 flags=data.get("flags") or 0, command_label=interaction.command_label
             )
-        elif callback_type == DEFER_UPDATE:
-            message_acted_on(interaction)
-        elif callback_type == UPDATE_MESSAGE:
-            self.__messages.edit(
-                message=message_acted_on(interaction), payload=data, files=files
-            )
-        elif callback_type == OPEN_MODAL:
+        if callback_type == OPEN_MODAL:
             check_modal(data=data)
+            return None
+        if interaction.message is None:
+            raise ScenarioHarnessError("the interaction is on no message to edit")
+        if callback_type == UPDATE_MESSAGE:
+            self.__messages.edit(message=interaction.message, payload=data, files=files)
+        return interaction.message
 
     def __callback_answer(
         self, *, interaction: Interaction, data: dict[str, Any]
@@ -459,7 +455,7 @@ class FakeDiscordServer:
             "type": interaction.type,
         }
         resource: dict[str, Any] = {"type": interaction.callback_type}
-        message = interaction.message
+        message = interaction.original_response
         if message is not None:
             if interaction.callback_type in CALLBACKS_MAKING_A_MESSAGE:
                 callback |= {
@@ -468,12 +464,14 @@ class FakeDiscordServer:
                     "response_message_ephemeral": message.ephemeral,
                 }
             if interaction.callback_type in CALLBACKS_WITH_MESSAGE:
-                resource["message"] = self.__record_sent(payload=data, message=message)
+                resource["message"] = self.__record_message(
+                    payload=data, message=message
+                )
         return {"interaction": callback, "resource": resource}
 
     async def __follow_up(self, request: web.Request) -> web.Response:
         payload, files = await read_payload(request)
-        message = self.__original_message(request)
+        message = self.__original_response(request)
         if message.loading:
             # Documented: interactions/receiving-and-responding (Create Followup
             # Message), it fills the deferred reply, whose ephemeral flag stays.
@@ -483,7 +481,7 @@ class FakeDiscordServer:
                 files=files,
             )
         else:
-            message = self.__messages.send(
+            message = self.__messages.create(
                 payload=payload, files=files, origin=MessageOrigin.FOLLOW_UP
             )
         return await self.__answer_with_message(
@@ -492,14 +490,14 @@ class FakeDiscordServer:
 
     async def __edit_original(self, request: web.Request) -> web.Response:
         payload, files = await read_payload(request)
-        message = self.__original_message(request)
+        message = self.__original_response(request)
         self.__messages.edit(message=message, payload=payload, files=files)
         return await self.__answer_with_message(
             request=request, payload=payload, message=message
         )
 
-    def __original_message(self, request: web.Request) -> Message:
-        """The original response of the interaction whose token the route names."""
+    def __original_response(self, request: web.Request) -> Message:
+        """The `@original` message of the interaction whose token the route names."""
         interaction = self.__interactions.get(request.match_info["token"])
         # Assumed: before the first reply there is no webhook yet.
         if interaction is None or interaction.callback_type is None:
@@ -514,30 +512,30 @@ class FakeDiscordServer:
                 code=INVALID_WEBHOOK_TOKEN,
                 message="Invalid Webhook Token",
             )
-        if interaction.message is None or interaction.callback_type == OPEN_MODAL:
+        if interaction.original_response is None:
             raise ScenarioHarnessError(
                 "what Discord does with the webhook of a modal's interaction is unknown"
             )
-        return interaction.message
+        return interaction.original_response
 
-    def __object(self, message: Message) -> dict[str, Any]:
+    def __message_object(self, message: Message) -> dict[str, Any]:
         return message_object(
             message=message,
             attachments_url=f"http://{self.__started_address()}{ATTACHMENTS_PATH}",
         )
 
-    def __record_sent(
+    def __record_message(
         self, *, payload: dict[str, Any], message: Message
     ) -> dict[str, Any]:
         """Record an accepted message request with what it is answered."""
-        answer = self.__object(message)
-        self.__sent_messages.append(SentMessage(payload=payload, answer=answer))
+        answer = self.__message_object(message)
+        self.__recorded_messages.append(RecordedMessage(payload=payload, answer=answer))
         return answer
 
     async def __answer_with_message(
         self, *, request: web.Request, payload: dict[str, Any], message: Message
     ) -> web.Response:
-        response = json_answer(self.__record_sent(payload=payload, message=message))
+        response = json_answer(self.__record_message(payload=payload, message=message))
         # A copy: a later edit is not shown before it is answered either.
         answered_message = replace(message)
         await send_now(request=request, response=response)

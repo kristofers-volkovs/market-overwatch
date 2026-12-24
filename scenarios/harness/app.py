@@ -29,7 +29,11 @@ from scenarios.harness.discord_py import (
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME
-from scenarios.harness.steps import ScenarioSteps, empty_directory, write_messages
+from scenarios.harness.steps import (
+    ScenarioSteps,
+    empty_directory,
+    write_recorded_messages,
+)
 from src.app import SCAN_QUEUE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings
@@ -158,7 +162,7 @@ def own_error(running: asyncio.Task[None]) -> BaseException | None:
 async def run_booted_app(
     *,
     settings: Settings,
-    acknowledge_seconds: float = REPLY_DEADLINE_SECONDS,
+    reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS,
     connect_timeout_seconds: float = CONNECT_TIMEOUT_SECONDS,
     handlers_end_timeout_seconds: float = HANDLERS_END_TIMEOUT_SECONDS,
 ) -> AsyncGenerator[BootedApp]:
@@ -168,7 +172,7 @@ async def run_booted_app(
     expected: what the fake Discord met, and errors in callbacks.
     """
     require_scenario_settings(settings=settings)
-    server = FakeDiscordServer(acknowledge_seconds=acknowledge_seconds)
+    server = FakeDiscordServer(reply_deadline_seconds=reply_deadline_seconds)
     running: asyncio.Task[None] | None = None
     try:
         async with AsyncExitStack() as teardown:
@@ -236,7 +240,7 @@ async def run_scenario_app(
     settings: Settings,
     browser: Browser,
     artifacts_directory: Path,
-    acknowledge_seconds: float = REPLY_DEADLINE_SECONDS,
+    reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS,
 ) -> AsyncGenerator[ScenarioApp]:
     """The booted application, and its look-alike page open in the browser.
 
@@ -245,7 +249,7 @@ async def run_scenario_app(
     empty_directory(artifacts_directory)
     async with (
         run_booted_app(
-            settings=settings, acknowledge_seconds=acknowledge_seconds
+            settings=settings, reply_deadline_seconds=reply_deadline_seconds
         ) as booted,
         open_local_page(browser=browser) as page,
     ):
@@ -267,7 +271,7 @@ async def run_scenario_app(
                 ),
             )
         finally:
-            write_messages(
+            write_recorded_messages(
                 directory=artifacts_directory,
-                sent_messages=booted.server.sent_messages,
+                messages=booted.server.recorded_messages,
             )

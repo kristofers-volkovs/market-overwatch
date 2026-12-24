@@ -1,4 +1,4 @@
-"""What Discord keeps: messages and interactions, and the JSON it answers them with."""
+"""What Discord stores: messages and interactions, and the JSON it answers them with."""
 
 import asyncio
 import itertools
@@ -82,9 +82,12 @@ class Interaction:
     id: int
     token: str
     type: int
-    message: Message | None  # the message it is on, then the one it made
+    message: Message | None  # the one its button, select or modal is on
     command_label: str | None  # "/overwatch add" when a command
     callback_type: int | None = None
+    # The message the reply made, edited or left as it was; None until then, and when
+    # the reply opened a modal.
+    original_response: Message | None = None
     expired: bool = False
     # Whatever came of it: a reply without success is one problem, not two.
     reply_attempted: bool = False
@@ -100,7 +103,7 @@ class Interaction:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class SentMessage:
+class RecordedMessage:
     """One message request the fake accepted."""
 
     payload: dict[str, Any]
@@ -117,39 +120,39 @@ class SnowflakeSource:
         return discord.utils.time_snowflake(datetime.now(UTC)) | next(self.__counter)
 
 
-def kept_content(content: str) -> str:
-    """The content as Discord keeps it.
+def stored_content(content: str) -> str:
+    """The content as Discord stores it.
 
     Observed 2026-12-24: spaces and line breaks at both ends are cut off.
     """
     return content.strip()
 
 
-def kept_components(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Components as Discord keeps them, from what the bot sent.
+def stored_components(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Components as Discord stores them, from what the bot sent.
 
     Documented: components/reference, a component without an `id` gets the next number.
     Observed 2026-12-23: `disabled: false` and `required` are left out.
     Observed 2026-12-24: so is an option's `default: false`.
-    Assumed: `default: true` is kept.
+    Assumed: `default: true` stays.
     """
     numbers = itertools.count(1)
 
-    def kept(component: dict[str, Any]) -> dict[str, Any]:
+    def stored(component: dict[str, Any]) -> dict[str, Any]:
         result = {"id": next(numbers)} | component
         result.pop("required", None)
         if not result.get("disabled"):
             result.pop("disabled", None)
         if "components" in result:
-            result["components"] = [kept(nested) for nested in result["components"]]
+            result["components"] = [stored(nested) for nested in result["components"]]
         if "options" in result:
-            result["options"] = [kept_option(option) for option in result["options"]]
+            result["options"] = [stored_option(option) for option in result["options"]]
         return result
 
-    return [kept(component) for component in components]
+    return [stored(component) for component in components]
 
 
-def kept_option(option: dict[str, Any]) -> dict[str, Any]:
+def stored_option(option: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in option.items() if name != "default" or value}
 
 
@@ -164,7 +167,7 @@ def require_supported_fields(payload: Mapping[str, Any]) -> None:
 
 
 class MessageStore:
-    """The channel's messages; whatever is sent or edited is held to the rules."""
+    """The channel's messages; whatever is created or edited is held to the rules."""
 
     def __init__(self, *, snowflakes: SnowflakeSource) -> None:
         self.__snowflakes = snowflakes
@@ -180,7 +183,7 @@ class MessageStore:
                 return message
         raise ScenarioHarnessError(f"no message {message_id} in the channel")
 
-    def send(
+    def create(
         self,
         *,
         payload: Mapping[str, Any],
@@ -196,7 +199,7 @@ class MessageStore:
             allowed=CHANNEL_MESSAGE_FLAGS if is_channel_message else REPLY_FLAGS,
         )
         check_message(payload=payload, has_files=bool(files))
-        return self.__keep(
+        return self.__store(
             content=payload.get("content") or "",
             components=payload.get("components") or [],
             flags=flags,
@@ -208,7 +211,7 @@ class MessageStore:
     def defer(self, *, flags: int, command_label: str | None) -> Message:
         """A reply that is "thinking" until its first edit."""
         check_flags(flags=flags, allowed=DEFERRED_REPLY_FLAGS)
-        return self.__keep(
+        return self.__store(
             content="",
             components=[],
             flags=flags | LOADING,
@@ -232,8 +235,8 @@ class MessageStore:
             kept_files = {
                 name: content for name, content in kept_files.items() if name in listed
             }
-        left_files = kept_files | files
-        left: dict[str, Any] = {
+        edited_files = kept_files | files
+        edited: dict[str, Any] = {
             "content": message.content,
             "components": message.components,
         } | {
@@ -241,18 +244,18 @@ class MessageStore:
             for field in ("content", "components")
             if field in payload
         }
-        check_message(payload=left, has_files=bool(left_files))
+        check_message(payload=edited, has_files=bool(edited_files))
         if "flags" in payload:
             flags: int = payload["flags"] or 0
             check_flags(flags=flags & ~message.flags, allowed=EDIT_FLAGS)
             message.flags = message.flags & ~SUPPRESS_EMBEDS | flags
-        message.content = kept_content(left["content"] or "")
+        message.content = stored_content(edited["content"] or "")
         if "components" in payload:
-            message.components = kept_components(left["components"] or [])
-        message.files = left_files
+            message.components = stored_components(edited["components"] or [])
+        message.files = edited_files
         message.flags &= ~LOADING
 
-    def __keep(
+    def __store(
         self,
         *,
         content: str,
@@ -264,8 +267,8 @@ class MessageStore:
     ) -> Message:
         message = Message(
             id=self.__snowflakes.next(),
-            content=kept_content(content),
-            components=kept_components(components),
+            content=stored_content(content),
+            components=stored_components(components),
             flags=flags,
             files=files,
             sent_at=datetime.now(UTC),

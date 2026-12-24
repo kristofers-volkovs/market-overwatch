@@ -57,7 +57,7 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 | A link in `<>` gets none and is shown without the brackets | ASSUMED | `MARKS` in `page.js` |
 | No link gets one when the message has the flag `SUPPRESS_EMBEDS` | documented: `resources/message` (Message Flags) | `drawBody` in `page.js` |
 | Spaces at the start of a line are kept (the filter lines of `/scrape`, the second lines of `/overwatch list`) | ASSUMED | `.content` in `page.css` |
-| Spaces and line breaks around the whole text are cut off | confirmed 2026-12-24: Discord's API answered so to `make discord-contract` | `kept_content` in `state.py` |
+| Spaces and line breaks around the whole text are cut off | confirmed 2026-12-24: Discord's API answered so to `make discord-contract` | `stored_content` in `state.py` |
 | `<t:N>` and `<t:N:f>` show a long date and a short time in the reader's zone | documented: `reference` (Message Formatting) | `drawTimestamp` in `page.js` |
 | Bold, italic, underline, strikethrough and inline code; where exactly each starts and ends | ASSUMED | `MARKS` in `page.js` |
 | Markup such as `<b>` is shown as typed | ASSUMED of Discord, held by tests here | `drawText` in `page.js` |

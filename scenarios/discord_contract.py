@@ -42,7 +42,11 @@ from scenarios.harness.discord.rules import (
     DiscordRefusal,
     check_message,
 )
-from scenarios.harness.discord.state import SentMessage, kept_components, kept_content
+from scenarios.harness.discord.state import (
+    RecordedMessage,
+    stored_components,
+    stored_content,
+)
 from scenarios.harness.steps import ARTIFACTS_DIRECTORY
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
@@ -346,7 +350,7 @@ async def find_differences(
     *,
     client: httpx.AsyncClient,
     channel_id: int,
-    recorded: Sequence[SentMessage],
+    recorded_messages: Sequence[RecordedMessage],
     stop_requested: asyncio.Event,
     sleep: Sleep = asyncio.sleep,
     clock: Clock = time.monotonic,
@@ -374,9 +378,9 @@ async def find_differences(
         for rule, payload in REFUSED_MESSAGES.items():
             response = await channel.try_message(payload)
             report(refusal_differences(rule=rule, payload=payload, response=response))
-        for name, sent in named_messages(recorded).items():
-            response = await channel.try_message(message_to_send(sent))
-            report(message_differences(name=name, sent=sent, response=response))
+        for name, recorded in named_messages(recorded_messages).items():
+            response = await channel.try_message(message_to_send(recorded))
+            report(message_differences(name=name, recorded=recorded, response=response))
     finally:
         say(channel.summary)
     return differences
@@ -400,12 +404,14 @@ def refusal_differences(
 
 
 def message_differences(
-    *, name: str, sent: SentMessage, response: httpx.Response
+    *, name: str, recorded: RecordedMessage, response: httpx.Response
 ) -> list[str]:
     if not response.is_success:
         return [f"{name}: Discord refuses it: {described(response)}"]
     real = compared_fields(response.json())
-    fake = compared_fields(sent.answer) | {"flags": message_to_send(sent)["flags"]}
+    fake = compared_fields(recorded.answer) | {
+        "flags": message_to_send(recorded)["flags"]
+    }
     differences = (
         difference_between(path=field, real=real[field], fake=fake[field])
         for field in fake
@@ -469,68 +475,73 @@ def without_field(*, components: Sequence[Payload], field: str) -> list[Payload]
     ]
 
 
-def message_to_send(sent: SentMessage) -> Payload:
+def message_to_send(recorded: RecordedMessage) -> Payload:
     """The whole message a request left, as a new silent one without its files.
 
     What an edit's payload leaves out comes from the answer.
     """
-    left = {
-        "content": sent.answer["content"],
-        "components": without_field(components=sent.answer["components"], field="id"),
+    message = {
+        "content": recorded.answer["content"],
+        "components": without_field(
+            components=recorded.answer["components"], field="id"
+        ),
     } | {
-        field: sent.payload[field]
+        field: recorded.payload[field]
         for field in ("content", "components")
-        if field in sent.payload
+        if field in recorded.payload
     }
     return {
-        "content": left["content"] or "",
-        "components": left["components"] or [],
-        "flags": sent.answer["flags"] & ~(EPHEMERAL | LOADING) | SUPPRESS_NOTIFICATIONS,
+        "content": message["content"] or "",
+        "components": message["components"] or [],
+        "flags": recorded.answer["flags"] & ~(EPHEMERAL | LOADING)
+        | SUPPRESS_NOTIFICATIONS,
     }
 
 
-def named_messages(recorded: Sequence[SentMessage]) -> dict[str, SentMessage]:
+def named_messages(
+    recorded_messages: Sequence[RecordedMessage],
+) -> dict[str, RecordedMessage]:
     """Every message to send and compare, each once.
 
     Recorded ones that differ only in custom ids, which are random, are the same.
     """
     accepted = {
-        name: SentMessage(
+        name: RecordedMessage(
             payload=payload,
             answer={
-                "content": kept_content(payload["content"]),
-                "components": kept_components(payload.get("components") or []),
+                "content": stored_content(payload["content"]),
+                "components": stored_components(payload.get("components") or []),
                 "flags": 0,
             },
         )
         for name, payload in ACCEPTED_MESSAGES.items()
     }
-    distinct: dict[str, SentMessage] = {}
-    for sent in recorded:
-        whole = message_to_send(sent)
+    distinct: dict[str, RecordedMessage] = {}
+    for recorded in recorded_messages:
+        whole = message_to_send(recorded)
         components = without_field(components=whole["components"], field="custom_id")
         key = json.dumps(whole | {"components": components}, sort_keys=True)
-        distinct.setdefault(key, sent)
+        distinct.setdefault(key, recorded)
     return accepted | {
-        f"recorded message {number} {first_line(sent)!r}": sent
-        for number, sent in enumerate(distinct.values(), 1)
+        f"recorded message {number} {first_line(recorded)!r}": recorded
+        for number, recorded in enumerate(distinct.values(), 1)
     }
 
 
-def first_line(sent: SentMessage) -> str:
-    content: str = sent.answer["content"]
+def first_line(recorded: RecordedMessage) -> str:
+    content: str = recorded.answer["content"]
     return content.partition("\n")[0][:60]
 
 
-def read_recorded_messages(directory: Path) -> list[SentMessage]:
-    recorded = [
-        SentMessage(**fields)
+def read_recorded_messages(directory: Path) -> list[RecordedMessage]:
+    recorded_messages = [
+        RecordedMessage(**fields)
         for path in sorted(directory.glob("*/messages.json"))
         for fields in json.loads(path.read_text(encoding="utf-8"))
     ]
-    if not recorded:
+    if not recorded_messages:
         raise ContractError(f"No recorded messages in {directory}: run make scenarios.")
-    return recorded
+    return recorded_messages
 
 
 def stop_on_signals() -> asyncio.Event:
@@ -551,7 +562,7 @@ async def compare_with_discord(
     *,
     token: SecretStr,
     channel_id: int,
-    recorded: Sequence[SentMessage],
+    recorded_messages: Sequence[RecordedMessage],
     transport: httpx.AsyncBaseTransport | None,
 ) -> list[str]:
     stop_requested = stop_on_signals()
@@ -567,7 +578,7 @@ async def compare_with_discord(
         return await find_differences(
             client=client,
             channel_id=channel_id,
-            recorded=recorded,
+            recorded_messages=recorded_messages,
             stop_requested=stop_requested,
         )
 
@@ -595,7 +606,7 @@ def run_contract(
             compare_with_discord(
                 token=settings.DISCORD_BOT_TOKEN,
                 channel_id=channel_id,
-                recorded=read_recorded_messages(artifacts_directory),
+                recorded_messages=read_recorded_messages(artifacts_directory),
                 transport=transport,
             )
         )

@@ -34,8 +34,12 @@ from scenarios.harness.discord.rules import (
     DiscordRefusal,
     check_message,
 )
-from scenarios.harness.discord.state import SentMessage, kept_components, kept_content
-from scenarios.harness.steps import write_messages
+from scenarios.harness.discord.state import (
+    RecordedMessage,
+    stored_components,
+    stored_content,
+)
+from scenarios.harness.steps import write_recorded_messages
 
 CONTRACT_CHANNEL_ID = 700
 TOKEN = "secret-token"
@@ -76,14 +80,14 @@ class MockDiscordApi:
     def clock(self) -> float:
         return sum(self.waits) + self.seconds_in_requests
 
-    async def differences(self, *recorded: SentMessage) -> list[str]:
+    async def differences(self, *recorded_messages: RecordedMessage) -> list[str]:
         async with httpx.AsyncClient(
             base_url=API_URL, transport=self.transport
         ) as client:
             return await find_differences(
                 client=client,
                 channel_id=CONTRACT_CHANNEL_ID,
-                recorded=recorded,
+                recorded_messages=recorded_messages,
                 stop_requested=asyncio.Event(),
                 sleep=self.sleep,
                 clock=self.clock,
@@ -130,13 +134,13 @@ class MockDiscordApi:
             check_message(payload=payload, has_files=False)
         except DiscordRefusal as refusal:
             return httpx.Response(refusal.status, json=refusal.body)
-        return httpx.Response(200, json=self.keep(payload))
+        return httpx.Response(200, json=self.store(payload))
 
-    def keep(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def store(self, payload: dict[str, Any]) -> dict[str, Any]:
         message = {
             "id": str(9000 + len(self.requests)),
-            "content": kept_content(payload["content"]),
-            "components": kept_components(payload.get("components") or []),
+            "content": stored_content(payload["content"]),
+            "components": stored_components(payload.get("components") or []),
             "flags": payload["flags"],
             "nonce": payload["nonce"],
         }
@@ -154,7 +158,7 @@ def artifacts(tmp_path: Path) -> Path:
     """What a run of the scenarios left: one message of one scenario."""
     scenario = tmp_path / "test_ping"
     scenario.mkdir()
-    write_messages(directory=scenario, sent_messages=[sent("Pong!")])
+    write_recorded_messages(directory=scenario, messages=[recorded("Pong!")])
     return tmp_path
 
 
@@ -200,16 +204,16 @@ def answer_of(
     return {
         "id": "1",
         "content": content,
-        "components": kept_components(components),
+        "components": stored_components(components),
         "flags": flags,
     }
 
 
-def sent(
+def recorded(
     content: str, *components: dict[str, Any], flags: int = 0, **payload: Any
-) -> SentMessage:
+) -> RecordedMessage:
     """A new message as the fake recorded it."""
-    return SentMessage(
+    return RecordedMessage(
         payload={"content": content, "components": list(components), "flags": flags}
         | payload,
         answer=answer_of(content=content, components=components, flags=flags),
@@ -218,7 +222,10 @@ def sent(
 
 async def test_agreement_reports_nothing(discord_api: MockDiscordApi) -> None:
     assert (
-        await discord_api.differences(sent("Pong!"), sent("Pick", row(button()))) == []
+        await discord_api.differences(
+            recorded("Pong!"), recorded("Pick", row(button()))
+        )
+        == []
     )
     assert len(discord_api.posts) == len(REFUSED_MESSAGES) + len(ACCEPTED_MESSAGES) + 2
     assert len(discord_api.deleted) == len(ACCEPTED_MESSAGES) + 2
@@ -228,7 +235,7 @@ async def test_agreement_reports_nothing(discord_api: MockDiscordApi) -> None:
 async def test_counts_what_it_posted_and_deleted(
     discord_api: MockDiscordApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    await discord_api.differences(sent("Pong!"))
+    await discord_api.differences(recorded("Pong!"))
     refused = len(REFUSED_MESSAGES)
     posted = len(ACCEPTED_MESSAGES) + 1
     assert capsys.readouterr().out == (
@@ -253,7 +260,7 @@ async def test_accepted_bad_message_is_deleted_and_reported(
     def accept_long_content(request: httpx.Request) -> httpx.Response | None:
         if TOO_LONG not in request.content:
             return None
-        return httpx.Response(200, json=discord_api.keep(json.loads(request.content)))
+        return httpx.Response(200, json=discord_api.store(json.loads(request.content)))
 
     discord_api.interfere = accept_long_content
     assert await discord_api.differences() == ["content over 2000: Discord accepts it"]
@@ -264,13 +271,13 @@ async def test_accepted_bad_message_is_deleted_and_reported(
 async def test_recorded_message_is_sent_silently_and_deleted(
     discord_api: MockDiscordApi,
 ) -> None:
-    recorded = sent(
+    message = recorded(
         "Pong!",
         row(button()),
         flags=SUPPRESS_EMBEDS | EPHEMERAL | LOADING,
         attachments=[{"id": 0, "filename": "ads.csv"}],
     )
-    assert await discord_api.differences(recorded) == []
+    assert await discord_api.differences(message) == []
     [post] = discord_api.posts_with("Pong!")
     del post["nonce"]
     assert post == {
@@ -286,7 +293,7 @@ async def test_recorded_message_is_sent_silently_and_deleted(
 async def test_every_message_is_silent_and_mentions_nobody(
     discord_api: MockDiscordApi,
 ) -> None:
-    await discord_api.differences(sent("Pong!"))
+    await discord_api.differences(recorded("Pong!"))
     assert all(post["flags"] == SUPPRESS_NOTIFICATIONS for post in discord_api.posts)
     assert all(post["allowed_mentions"] == {"parse": []} for post in discord_api.posts)
 
@@ -295,15 +302,15 @@ async def test_what_an_edit_leaves_out_comes_from_its_answer(
     discord_api: MockDiscordApi,
 ) -> None:
     rows = [row(button())]
-    only_components = SentMessage(
+    only_components = RecordedMessage(
         payload={"components": rows},
         answer=answer_of(content="Kept text", components=rows, flags=EPHEMERAL),
     )
-    only_content = SentMessage(
+    only_content = RecordedMessage(
         payload={"content": "New text"},
         answer=answer_of(content="New text", components=rows),
     )
-    cleared = SentMessage(
+    cleared = RecordedMessage(
         payload={"content": "Removed", "components": None},
         answer=answer_of(content="Removed"),
     )
@@ -320,9 +327,9 @@ async def test_what_an_edit_leaves_out_comes_from_its_answer(
 
 async def test_same_message_is_sent_once(discord_api: MockDiscordApi) -> None:
     await discord_api.differences(
-        sent("Pick", row(button(custom_id="a"))),
-        sent("Pick", row(button(custom_id="b"))),
-        sent("Pick", row(button(custom_id="b", label="Stop"))),
+        recorded("Pick", row(button(custom_id="a"))),
+        recorded("Pick", row(button(custom_id="b"))),
+        recorded("Pick", row(button(custom_id="b", label="Stop"))),
     )
     assert len(discord_api.posts_with("Pick")) == 2
 
@@ -333,12 +340,12 @@ async def test_different_answer_names_the_message_and_the_path(
     def leave_out_style(request: httpx.Request) -> httpx.Response | None:
         if b"Pick" not in request.content:
             return None
-        message = discord_api.keep(json.loads(request.content))
+        message = discord_api.store(json.loads(request.content))
         del message["components"][0]["components"][0]["style"]
         return httpx.Response(200, json=message)
 
     discord_api.interfere = leave_out_style
-    assert await discord_api.differences(sent("Pick\none", row(button()))) == [
+    assert await discord_api.differences(recorded("Pick\none", row(button()))) == [
         "recorded message 1 'Pick': components[0].components[0].style:"
         " Discord has nothing, the fake 2"
     ]
@@ -374,7 +381,7 @@ async def test_refused_recorded_message_is_a_difference(
     discord_api.interfere = always(
         httpx.Response(400, json={"code": 7, "message": "No"}), containing=b"Pong!"
     )
-    [difference] = await discord_api.differences(sent("Pong!"))
+    [difference] = await discord_api.differences(recorded("Pong!"))
     assert difference.startswith("recorded message 1 'Pong!': Discord refuses it: 400")
 
 
@@ -386,7 +393,7 @@ async def test_message_is_deleted_when_comparing_raises(
 
     monkeypatch.setattr(discord_contract, "message_differences", fail)
     with pytest.raises(RuntimeError, match="comparing failed"):
-        await discord_api.differences(sent("Pong!"))
+        await discord_api.differences(recorded("Pong!"))
     assert len(discord_api.deleted) == 1
     assert discord_api.in_channel == {}
 
@@ -398,7 +405,7 @@ async def test_failed_delete_prints_the_message_id(
         httpx.Response(403, json={"code": 50013, "message": "Missing"}), method="DELETE"
     )
     with pytest.raises(ContractError, match="403"):
-        await discord_api.differences(sent("Pong!"))
+        await discord_api.differences(recorded("Pong!"))
     # Nothing more is posted once a message could not be deleted.
     [message_id] = discord_api.in_channel
     assert f"Message {message_id} may still be in the channel" in (
@@ -415,18 +422,18 @@ async def test_waits_as_long_as_a_429_says(discord_api: MockDiscordApi) -> None:
         return httpx.Response(429, json={"retry_after": seconds, "global": False})
 
     discord_api.interfere = limit_the_first
-    assert await discord_api.differences(sent("Pong!")) == []
+    assert await discord_api.differences(recorded("Pong!")) == []
     assert discord_api.waits == [1.5, 0.25]
     assert discord_api.in_channel == {}
 
 
 async def test_deletes_only_ids_it_was_given(discord_api: MockDiscordApi) -> None:
-    recorded = sent("Pong!")
+    message = recorded("Pong!")
     # Someone else's, with the id the fake gave the recorded message.
-    foreign_id = recorded.answer["id"]
+    foreign_id = message.answer["id"]
     foreign = {"id": foreign_id, "content": "Pong!", "nonce": "other"}
     discord_api.in_channel[foreign_id] = foreign
-    await discord_api.differences(recorded, sent("Pick", row(button())))
+    await discord_api.differences(message, recorded("Pick", row(button())))
     assert len(discord_api.deleted) == len(ACCEPTED_MESSAGES) + 2
     asked_to_delete = [
         request.url.path.removeprefix(f"{MESSAGES_PATH}/")
@@ -450,7 +457,7 @@ async def test_lost_answer_to_a_post_still_deletes_the_message(
         return None
 
     discord_api.interfere = lose_the_answer
-    assert await discord_api.differences(sent("Pong!")) == []
+    assert await discord_api.differences(recorded("Pong!")) == []
     assert lost[0].json()["id"] in discord_api.deleted
     assert discord_api.in_channel == {}
 
@@ -482,7 +489,7 @@ async def test_network_error_at_the_delete_is_tried_again(
 
     discord_api.interfere = lose_the_answer
     # The second try is answered 404: the first one did delete it.
-    assert await discord_api.differences(sent("Pong!")) == []
+    assert await discord_api.differences(recorded("Pong!")) == []
     assert discord_api.in_channel == {}
 
 

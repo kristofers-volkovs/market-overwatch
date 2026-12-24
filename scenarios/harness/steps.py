@@ -12,7 +12,7 @@ from typing import Protocol
 
 import pytest
 
-from scenarios.harness.discord.state import SentMessage
+from scenarios.harness.discord.state import RecordedMessage
 
 logger = logging.getLogger(__name__)
 
@@ -82,9 +82,13 @@ def empty_directory(directory: Path) -> None:
     directory.mkdir(parents=True)
 
 
-def write_messages(*, directory: Path, sent_messages: Sequence[SentMessage]) -> None:
-    """Keep what the bot sent, for the check against real Discord."""
-    messages = [asdict(sent) for sent in sent_messages]
+def write_recorded_messages(
+    *, directory: Path, messages: Sequence[RecordedMessage]
+) -> None:
+    """Leave what the bot sent, for the check against real Discord."""
     (directory / "messages.json").write_text(
-        json.dumps(messages, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(
+            [asdict(message) for message in messages], ensure_ascii=False, indent=2
+        ),
+        encoding="utf-8",
     )

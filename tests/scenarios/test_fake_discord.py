@@ -107,7 +107,7 @@ async def send_prompt(*, app: BootedApp, act: Act) -> Message:
             "prompt", view=ActView(act=act), ephemeral=True
         )
 
-    prompt = (await run_command(app=app, act=reply_with_view)).message
+    prompt = (await run_command(app=app, act=reply_with_view)).original_response
     assert prompt is not None
     return prompt
 
@@ -159,10 +159,10 @@ async def refused(sending: Awaitable[Any]) -> discord.HTTPException:
 
 @asynccontextmanager
 async def running_server(
-    *, acknowledge_seconds: float = REPLY_DEADLINE_SECONDS
+    *, reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS
 ) -> AsyncGenerator[FakeDiscordServer]:
     """The fake without a bot."""
-    server = FakeDiscordServer(acknowledge_seconds=acknowledge_seconds)
+    server = FakeDiscordServer(reply_deadline_seconds=reply_deadline_seconds)
     await server.start()
     try:
         yield server
@@ -202,7 +202,7 @@ async def test_command_arrives_over_the_gateway(booted_app: BootedApp) -> None:
     interaction = await send_command(app=booted_app, name="ping")
     assert interaction.callback_type == SEND_MESSAGE
     [message] = booted_app.server.messages
-    assert interaction.message is message
+    assert interaction.original_response is message
     assert message.content.startswith("Pong!")
     assert re.search(r"^Gateway latency: \d+ ms$", message.content, re.MULTILINE)
     assert message.ephemeral
@@ -229,7 +229,7 @@ async def test_edit_changes_the_same_message(booted_app: BootedApp) -> None:
         see()
 
     interaction = await run_command(app=booted_app, act=defer_and_edit)
-    message = interaction.message
+    message = interaction.original_response
     assert message is not None
     assert seen == [
         (message.id, "", True),
@@ -249,7 +249,7 @@ async def test_late_reply_is_refused(scenario_settings: Settings) -> None:
         late_errors.append(await refused(interaction.response.send_message("too late")))
 
     async with run_booted_app(
-        settings=scenario_settings, acknowledge_seconds=0.05
+        settings=scenario_settings, reply_deadline_seconds=0.05
     ) as app:
         await sync_cog(bot=app.bot, cog=ActCog(act=reply_late))
         with app.server.expecting_problem(match="/act was not answered within 0.05"):
@@ -355,7 +355,7 @@ async def test_refused_reply_left_unanswered_is_one_problem(
         await refused(interaction.response.send_message(TOO_LONG))
 
     async with run_booted_app(
-        settings=scenario_settings, acknowledge_seconds=0.5
+        settings=scenario_settings, reply_deadline_seconds=0.5
     ) as app:
         with app.server.expecting_problem(match="2000 or fewer"):
             interaction = await run_command(app=app, act=reply_too_long)
@@ -399,7 +399,7 @@ async def test_deferred_update_leaves_the_message_as_it_was(
 
     prompt, interaction = await press_button(app=booted_app, act=acknowledge)
     assert interaction.callback_type == DEFER_UPDATE
-    assert interaction.message is prompt
+    assert interaction.original_response is prompt
     assert booted_app.server.messages == [prompt]
     assert prompt.content == "prompt"
     assert len(prompt.components) == 1
@@ -440,7 +440,7 @@ async def test_answers_components_as_discord_does(booted_app: BootedApp) -> None
         await interaction.response.send_message("components", view=view)
 
     await run_command(app=booted_app, act=send_components)
-    [sent] = booted_app.server.sent_messages
+    [sent] = booted_app.server.recorded_messages
     sent_button = sent.payload["components"][0]["components"][0]
     assert sent_button["disabled"] is False
     sent_select = sent.payload["components"][1]["components"][0]
@@ -482,9 +482,9 @@ async def test_edit_keeps_the_files_it_does_not_name(booted_app: BootedApp) -> N
         await interaction.edit_original_response(content=None)
 
     interaction = await run_command(app=booted_app, act=send_file_and_blank)
-    assert interaction.message is not None
-    assert interaction.message.content == ""
-    assert interaction.message.files == {"x.csv": b"a,b\n"}
+    assert interaction.original_response is not None
+    assert interaction.original_response.content == ""
+    assert interaction.original_response.files == {"x.csv": b"a,b\n"}
 
 
 async def test_edit_removes_the_files_it_leaves_off_its_list(
@@ -499,8 +499,8 @@ async def test_edit_removes_the_files_it_leaves_off_its_list(
         )
 
     interaction = await run_command(app=booted_app, act=replace_file)
-    assert interaction.message is not None
-    assert interaction.message.files == {"new.csv": b"new"}
+    assert interaction.original_response is not None
+    assert interaction.original_response.files == {"new.csv": b"new"}
 
 
 async def test_edit_sets_and_clears_suppress_embeds(booted_app: BootedApp) -> None:
@@ -593,7 +593,7 @@ async def test_gateway_handshake(lone_server: FakeDiscordServer) -> None:
 
 async def test_deadline_outlives_a_cancelled_caller() -> None:
     async with (
-        running_server(acknowledge_seconds=0.05) as server,
+        running_server(reply_deadline_seconds=0.05) as server,
         aiohttp.ClientSession() as client,
     ):
         gateway = await connect_as_a_bot(client=client, server=server)
@@ -621,7 +621,7 @@ async def test_deadline_outlives_a_cancelled_caller() -> None:
 
 async def test_only_the_first_late_reply_is_the_missed_deadline() -> None:
     async with (
-        running_server(acknowledge_seconds=0.05) as server,
+        running_server(reply_deadline_seconds=0.05) as server,
         aiohttp.ClientSession() as client,
     ):
         gateway = await connect_as_a_bot(client=client, server=server)
@@ -650,17 +650,17 @@ async def test_page_is_told_of_a_message_only_once_the_bot_is_answered(
     booted_app: BootedApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server = booted_app.server
-    kept_and_shown: list[tuple[int, int]] = []
+    stored_and_shown: list[tuple[int, int]] = []
     write_eof = web.Response.write_eof
 
     async def count_and_write(response: web.Response, data: bytes = b"") -> None:
-        kept_and_shown.append((len(server.messages), len(server.page.messages)))
+        stored_and_shown.append((len(server.messages), len(server.page.messages)))
         await write_eof(response, data)
 
     monkeypatch.setattr(web.Response, "write_eof", count_and_write)
     await booted_app.bot.get_partial_messageable(CHANNEL_ID).send("hello")
     # Only the first: aiohttp calls it again once the handler has returned.
-    assert kept_and_shown[0] == (1, 0)
+    assert stored_and_shown[0] == (1, 0)
 
 
 async def test_page_state_that_cannot_be_sent_is_a_problem() -> None:
@@ -759,7 +759,7 @@ async def test_webhook_before_the_first_reply_is_refused(
         await run_command(app=booted_app, act=follow_up_first)
 
 
-async def test_command_error_is_kept_by_its_cause(booted_app: BootedApp) -> None:
+async def test_command_error_is_recorded_by_its_cause(booted_app: BootedApp) -> None:
     async def fail_after_replying(interaction: BotInteraction) -> None:
         await interaction.response.send_message("reply")
         raise RuntimeError("boom")
@@ -842,7 +842,7 @@ async def test_handlers_that_answer_and_hang_fail_the_scenario(
             settings=scenario_settings, handlers_end_timeout_seconds=0.05
         ) as app:
             await sync_cog(bot=app.bot, cog=ActCog(act=send_prompt_and_hang))
-            prompt = (await send_command(app=app, name="act")).message
+            prompt = (await send_command(app=app, name="act")).original_response
             assert prompt is not None
             await send_press(app=app, prompt=prompt)
             await submit_name(app=app, prompt=prompt)
