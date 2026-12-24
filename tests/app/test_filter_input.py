@@ -3,10 +3,10 @@ import pytest
 from src.app import (
     FilterInputError,
     build_choice_value,
+    build_matched_choice_value,
     build_range_value,
     build_text_value,
     filter_line,
-    match_choice,
 )
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
@@ -162,53 +162,16 @@ class TestBuildChoiceValue:
         assert "not one of the options" in raised.value.msg
 
 
-class TestMatchChoice:
+class TestBuildMatchedChoiceValue:
     def test_match_ignores_case_and_diacritics(self, street: FilterField) -> None:
-        match = match_choice(field=street, text="BRIVIBAS")
+        value = build_matched_choice_value(field=street, text="BRIVIBAS")
 
-        assert match.filter_value == choice_filter_labelled(
-            field=street, label="Brīvības"
-        )
-        assert match.suggestions == ()
+        assert value == choice_filter_labelled(field=street, label="Brīvības")
 
     def test_single_partial_match_is_the_choice(self, street: FilterField) -> None:
-        match = match_choice(field=street, text="  brivib ")
+        value = build_matched_choice_value(field=street, text="  brivib ")
 
-        assert match.filter_value == choice_filter_labelled(
-            field=street, label="Brīvības"
-        )
-
-    def test_several_matches_are_suggested(self, street: FilterField) -> None:
-        match = match_choice(field=street, text="br")
-
-        assert match.filter_value is None
-        assert set(match.suggestions) == {"Brīvības", "Bruņinieku", "Pulkv. Brieža"}
-        assert match.suggestions_are_near_misses is False
-
-    def test_no_match_gives_no_choice(self, street: FilterField) -> None:
-        match = match_choice(field=street, text="zzzz")
-
-        assert match.filter_value is None
-        assert match.suggestions == ()
-
-    def test_misspelling_gives_close_suggestions(self, street: FilterField) -> None:
-        match = match_choice(field=street, text="brivbas")
-
-        assert match.filter_value is None
-        assert "Brīvības" in match.suggestions
-        assert match.suggestions_are_near_misses is True
-
-    def test_suggestions_are_capped_at_ten(self, street: FilterField) -> None:
-        match = match_choice(field=street, text="a")
-
-        assert match.filter_value is None
-        assert len(match.suggestions) == 10
-
-    def test_blank_text_is_refused(self, street: FilterField) -> None:
-        with pytest.raises(FilterInputError) as raised:
-            match_choice(field=street, text="   ")
-
-        assert raised.value.msg == "Iela: give some text"
+        assert value == choice_filter_labelled(field=street, label="Brīvības")
 
     def test_exact_label_wins_over_longer_labels(self) -> None:
         field = FilterField(
@@ -221,9 +184,44 @@ class TestMatchChoice:
             ),
         )
 
-        match = match_choice(field=field, text="avotu")
+        value = build_matched_choice_value(field=field, text="avotu")
 
-        assert match.filter_value == FilterValue(
+        assert value == FilterValue(
             key="street", label="Iela", value="1", display="Avotu"
         )
-        assert match.suggestions == ()
+
+    @pytest.mark.parametrize(
+        ("text", "reason"),
+        [
+            (
+                "br",
+                "Iela: several options match: Brīvības, Bruņinieku, Pulkv. Brieža",
+            ),
+            (" zzzz ", "Iela: no option matches 'zzzz'"),
+            ("   ", "Iela: give some text"),
+        ],
+    )
+    def test_text_naming_no_single_choice_is_refused(
+        self, street: FilterField, text: str, reason: str
+    ) -> None:
+        with pytest.raises(FilterInputError) as raised:
+            build_matched_choice_value(field=street, text=text)
+
+        assert raised.value.msg == reason
+
+    def test_misspelling_is_refused_with_close_labels(
+        self, street: FilterField
+    ) -> None:
+        with pytest.raises(FilterInputError) as raised:
+            build_matched_choice_value(field=street, text="brivbas")
+
+        reason, _, suggestions = raised.value.msg.partition("; did you mean: ")
+        assert reason == "Iela: no option matches 'brivbas'"
+        assert "Brīvības" in suggestions.split(", ")
+
+    def test_suggestions_are_capped_at_ten(self, street: FilterField) -> None:
+        with pytest.raises(FilterInputError) as raised:
+            build_matched_choice_value(field=street, text="a")
+
+        _, _, suggestions = raised.value.msg.partition("several options match: ")
+        assert len(suggestions.split(", ")) == 10

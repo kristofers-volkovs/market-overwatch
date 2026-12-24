@@ -2,7 +2,7 @@
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
-from src.products import FilterField, FilterValue
+from src.products import FilterField
 
 
 class StatusReport(BaseModel):
@@ -88,20 +88,6 @@ class FilterForm(BaseModel):
 
     target_url: str
     fields: tuple[FilterField, ...]
-
-
-class ChoiceMatch(BaseModel):
-    """Typed text matched against a choice field: the one choice's filter, or labels to suggest.
-
-    `suggestions_are_near_misses` is True when no choice's label contains the text
-    and the suggestions are close spellings.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    filter_value: FilterValue | None
-    suggestions: tuple[str, ...]
-    suggestions_are_near_misses: bool = False
 
 
 class OverwatchTargetAdded(BaseModel):

@@ -8,14 +8,13 @@ from typing import Protocol, assert_never
 import discord
 
 from src.app import (
-    ChoiceMatch,
     FilterForm,
     FilterInputError,
     build_choice_value,
+    build_matched_choice_value,
     build_range_value,
     build_text_value,
     filter_line,
-    match_choice,
 )
 from src.discord_bot.formatting import link_without_preview, shorten
 from src.products import FilterField, FilterKind, FilterValue
@@ -163,9 +162,14 @@ class FilterPrompt(discord.ui.View):
         field: FilterField,
         text: str,
     ) -> None:
+        """A `text` field's value, or text naming an option of a long `choice` field."""
+        build_value = (
+            build_text_value
+            if field.kind == FilterKind.TEXT
+            else build_matched_choice_value
+        )
         await self.__store_or_reject(
-            interaction=interaction,
-            build=partial(typed_filter_value, field=field, text=text),
+            interaction=interaction, build=partial(build_value, field=field, text=text)
         )
 
     async def choice_picked(
@@ -210,17 +214,15 @@ class FilterPrompt(discord.ui.View):
         self,
         *,
         interaction: discord.Interaction[discord.Client],
-        build: Callable[[], FilterValue | str],
+        build: Callable[[], FilterValue],
     ) -> None:
-        """Store the built filter and redraw; a FilterInputError or returned text is an ephemeral reply instead."""
+        """Store the built filter and redraw; a FilterInputError is an ephemeral reply instead."""
         try:
-            built = build()
+            filter_value = build()
         except FilterInputError as error:
-            built = error.msg
-        if isinstance(built, str):
-            await interaction.response.send_message(built, ephemeral=True)
+            await interaction.response.send_message(error.msg, ephemeral=True)
             return
-        self.__chosen[built.key] = built
+        self.__chosen[filter_value.key] = filter_value
         await self.__redraw(interaction=interaction)
 
     async def __redraw(
@@ -263,26 +265,6 @@ async def confirm_or_prompt_for_filters(
         already_confirmed_reply=already_confirmed_reply,
     )
     await interaction.edit_original_response(content=prompt.render(), view=prompt)
-
-
-def typed_filter_value(*, field: FilterField, text: str) -> FilterValue | str:
-    """A `text` field's value, or the long `choice` field's one option the text matches; else the reply why not."""
-    if field.kind == FilterKind.TEXT:
-        return build_text_value(field=field, text=text)
-    match = match_choice(field=field, text=text)
-    if match.filter_value is None:
-        return no_single_match_reply(field=field, text=text, match=match)
-    return match.filter_value
-
-
-def no_single_match_reply(*, field: FilterField, text: str, match: ChoiceMatch) -> str:
-    no_match = f"{field.label}: no option matches {text.strip()!r}"
-    if not match.suggestions:
-        return no_match
-    suggestions = ", ".join(match.suggestions)
-    if match.suggestions_are_near_misses:
-        return f"{no_match}; did you mean: {suggestions}"
-    return f"{field.label}: several options match: {suggestions}"
 
 
 class CallbackButton(discord.ui.Button[discord.ui.View]):
