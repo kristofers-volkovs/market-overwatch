@@ -116,8 +116,12 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert refused.content.startswith("Cannot scrape that URL:"), (
                 refused.content
             )
-            # Not equal: the page marks the preview of the link in the foreign URL's refusal.
-            assert refused.content in await refused.text()
+            shown = await refused.text()
+            if bad_url == FOREIGN_URL:
+                # The page also marks the preview of the link in this refusal.
+                assert refused.content in shown
+            else:
+                assert shown == refused.content
             assert not await refused.has_components(), bad_url
         assert app.sslv.requests == []
 

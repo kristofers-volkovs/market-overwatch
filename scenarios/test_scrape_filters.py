@@ -105,6 +105,8 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
     async with app.step("3. Stāv. lietota and Cena max 300 show in the prompt"):
         prompt = await add_price_and_condition(app=app, prompt=prompt)
         assert prompt.content == FILTERED_PROMPT
+        _, *filter_lines = (await prompt.text()).splitlines()
+        assert filter_lines == ["  Stāv.: lietota", "  Cena: max 300"]
 
     async with app.step("4. Start: started text, channel message and CSV are filtered"):
         started = await prompt.click(label=START_LABEL)

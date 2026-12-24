@@ -39,7 +39,7 @@ class HasFiles(Protocol):
 
 
 async def run_scrape(*, app: ScenarioApp, **options: str | int) -> ShownMessage:
-    """Type /scrape; the ephemeral message its deferred reply became."""
+    """Type /scrape; the ephemeral message it was answered with."""
     reply = await app.discord.command("scrape", **options)
     assert reply.ephemeral is True, options
     return reply

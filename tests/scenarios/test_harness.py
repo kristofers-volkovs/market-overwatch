@@ -311,7 +311,9 @@ async def write_picture(*, path: Path) -> None:
 
 
 async def fail_to_take_a_picture(*, path: Path) -> None:
-    raise OSError(f"no picture at {path.name}")
+    error = OSError(f"no picture at {path.name}")
+    error.add_note("why there is none")
+    raise error
 
 
 class TestScreenshotSteps:
@@ -348,7 +350,7 @@ class TestScreenshotSteps:
                 raise AssertionError("wrong")
         assert raised.value.__notes__ == [
             "scenario step failed: 1. /ping",
-            "at its screenshot: OSError: no picture at 01-ping.png",
+            "at its screenshot: OSError: no picture at 01-ping.png\nwhy there is none",
         ]
 
     async def test_broken_screenshot_fails_a_step_that_passed(
@@ -361,7 +363,8 @@ class TestScreenshotSteps:
             async with steps.step("1. /ping"):
                 pass
         assert raised.value.__notes__ == [
-            "at the screenshot after scenario step: 1. /ping"
+            "why there is none",
+            "at the screenshot after scenario step: 1. /ping",
         ]
 
     async def test_next_run_replaces_the_screenshots(self, tmp_path: Path) -> None:

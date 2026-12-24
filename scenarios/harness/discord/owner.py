@@ -220,6 +220,10 @@ class ShownMessage:
         self.__node = session.page.locator(f'[data-entry-id="{message_id}"]')
 
     @property
+    def id(self) -> int:
+        return self.__id
+
+    @property
     def content(self) -> str:
         """As the bot sent it, from the server."""
         return self.__message.content
@@ -514,6 +518,15 @@ class DiscordOwner:
             )
             await entry.click()
         await field.fill(value)
+
+
+def require_edited_in_place(*, message: ShownMessage, answer: ShownMessage) -> None:
+    """Refuse an answer that is another message than the one acted on."""
+    if answer.id != message.id:
+        raise ScenarioHarnessError(
+            f"the bot sent another message, {answer.content!r},"
+            f" instead of editing {message.content!r}"
+        )
 
 
 async def option_names(nodes: Locator) -> list[str]:

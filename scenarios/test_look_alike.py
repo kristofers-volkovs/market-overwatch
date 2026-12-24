@@ -23,6 +23,7 @@ from scenarios.harness.discord.owner import (
     PageSession,
     ShownButton,
     ShownMessage,
+    require_edited_in_place,
 )
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import CHANNEL_ID, GUILD_ID
@@ -479,6 +480,7 @@ class TestComponents:
     async def test_click_edits_the_message(self, components_app: ScenarioApp) -> None:
         prompt = await components_app.discord.command("components")
         clicked = await prompt.click(label="Press")
+        require_edited_in_place(message=prompt, answer=clicked)
         assert await clicked.text() == "clicked"
         assert await prompt.text() == "clicked"
 
@@ -519,6 +521,10 @@ class TestComponents:
         prompt = await components_app.discord.command("components")
         refused = await prompt.click(label="Refuse")
         assert (await refused.text(), refused.ephemeral) == ("refused", True)
+        with pytest.raises(
+            ScenarioHarnessError, match="sent another message, 'refused', instead"
+        ):
+            require_edited_in_place(message=prompt, answer=refused)
         assert await prompt.text() == PROMPT_CONTENT
 
     async def test_replaced_view_is_clickable(

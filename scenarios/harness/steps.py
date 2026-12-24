@@ -46,10 +46,9 @@ class ScenarioSteps:
             try:
                 await self.__take_screenshot(path=path)
             except Exception as screenshot_error:
-                exc.add_note(
-                    "at its screenshot:"
-                    f" {type(screenshot_error).__name__}: {screenshot_error}"
-                )
+                told = f"{type(screenshot_error).__name__}: {screenshot_error}"
+                notes = getattr(screenshot_error, "__notes__", [])
+                exc.add_note("\n".join([f"at its screenshot: {told}", *notes]))
             raise
         try:
             await self.__take_screenshot(path=path)
