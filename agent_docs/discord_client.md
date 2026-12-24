@@ -9,7 +9,7 @@ How the real Discord client behaves, as the look-alike page of the scenario test
 | **ASSUMED** | neither; nobody has checked it |
 | **UNKNOWN** | not even assumed: a scenario that needs it fails |
 
-Nothing is confirmed in the real client yet. Found a difference in the real client: correct the row, then the page to match, and the bot if it needs it, in one piece of work.
+Nothing is confirmed in the real client yet; the owner's pass through `docs/discord_manual_pass.md` is what confirms or corrects these rows. Found a difference in the real client: correct the row, then the page to match, and the bot if it needs it, in one piece of work.
 
 Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_alike.py`, `server.py`, `state.py` and `owner.py` one level up.
 

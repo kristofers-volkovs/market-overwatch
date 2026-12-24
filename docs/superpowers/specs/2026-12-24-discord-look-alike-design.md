@@ -97,7 +97,7 @@ It does not give the field error codes in the table above, that a select needs a
 One static page served by the fake, plain HTML and JavaScript, no build step. It shows the channel: messages, the "used /command" line, "thinking…", "Only you can see this", attachments, buttons, string selects, modals, "The application did not respond" and "This interaction failed". The message box offers the synced commands and their options, as Discord does. Links are shown the way Discord treats them, and a link that would unfurl into a preview is marked.
 
 Every client behaviour the page imitates is listed in `agent_docs/discord_client.md` as **confirmed** (with the date and how) or **assumed**.
-One behaviour must be confirmed by the owner before the page is built: picking the same option again in a select that still shows it. In real Discord: `/scrape` a category, pick Cena, submit `abc`, pick Cena again.
+One behaviour was to be confirmed by the owner before the page is built (not done, see "Built differently"): picking the same option again in a select that still shows it. In real Discord: `/scrape` a category, pick Cena, submit `abc`, pick Cena again.
 
 - **The price window opens again:** the page does the same.
 - **Nothing happens:** the page does nothing either, and the bot has a bug, since a refused price cannot be retried that way. The bot is fixed as its own work before `test_scrape_filters.py` moves, so that scenario passes when it arrives.
@@ -111,11 +111,11 @@ Playwright for Python (async) with its Chromium, a dev dependency. The browser i
 One test function per scenario, numbered prose steps in the docstring, as today. `app.discord` becomes the owner at the page:
 
 ```python
-async with app.step("3. a maximum that is no number is refused"):
-    await prompt.choose("Add filter", "Cena")
-    await app.discord.fill_modal(Maximum="abc")
-    refused = await app.discord.wait_for_message("Cena: whole numbers only")
+async with app.step("2. a maximum that is no number is refused, the prompt unchanged"):
+    await prompt.choose(placeholder="Add filter", option="Cena")
+    refused = await app.discord.submit_modal(values={"Maximum": "abc"})
     assert refused.ephemeral
+    assert await refused.text() == "Cena: whole numbers only"
 ```
 
 - What the owner would see is asserted on the page. Exact payloads, CSV bytes and synced commands come from the server; database state from SQL, as today.
@@ -166,6 +166,21 @@ Tests that need no page stay in `tests/scenarios/` and run with `make test`, wit
 2. Raise `MAX_BUTTON_LABEL_LENGTH` and lengthen the Start label past 80 characters: the scenario fails and names the rejected label.
 3. `make discord-contract` reports no difference and leaves nothing in the channel.
 4. The manual pass, once.
+
+## Built differently
+
+Built 2026-12-24. Where this section and the text above disagree, this section holds.
+
+- **The select check is still open.** The page was built without the owner's answer and takes the strict reading: picking the option a select still shows sends nothing. A scenario that passes that way also passes if Discord turns out to be lenient. The filter scenario therefore picks Stāv. before it picks Cena again. The check is the first item of `docs/discord_manual_pass.md`; `agent_docs/discord_client.md`, "Selects", says what each answer changes. Until then it is unknown whether a refused price can be tried again directly.
+- **Picking the shown option of an optional select again** (the range picker's minimum and maximum) is not imitated. It fails the scenario, since nobody has seen what Discord does.
+- **Four statuses instead of two** in `agent_docs/discord_client.md`: confirmed, documented, assumed, and unknown, which fails.
+- **An edit is checked as the whole message it would leave,** not by its payload alone. That an edit leaving nothing is refused like an empty new message is assumed.
+- **Components v2 and voice messages** are flags Discord allows but the fake refuses as unsupported: they bring rules of their own that nobody has written down here.
+- **Discord cuts spaces and line breaks off both ends of a text,** which the prototype had not shown. Observed 2026-12-24 through `make discord-contract`; the fake does the same. The same runs showed that an empty or over-long option value is answered like such an option label.
+- **A handler that hangs fails the scenario too:** the teardown waits up to 5 seconds for interactions still being handled. The page alone would not show it.
+- **`make scenarios` takes about 35 seconds, not under 30.** Every scenario and nearly every test of the page boots the whole application with a fresh database. Tests of the page share boots where they can; saving the rest would cost more harness code than it is worth. The owner has been told.
+- **`make discord-contract` guards more than planned.** It asks Discord for the channel's name and posts only if that ends in `spam-1`, the channel the owner approved. A stop (Ctrl+C, SIGTERM, SIGHUP) deletes the message under way before the command ends, and repeated signals are ignored meanwhile. It empties `scenarios/artifacts/` first, so that messages of a renamed scenario are not sent. Files are left out of what it sends.
+- **`messages.json`** beside the screenshots holds what the bot sent in a scenario; the command reads its messages from there.
 
 ## Left to the builder
 
