@@ -7,7 +7,7 @@ not know is a problem too, never a guess; an unexpected problem fails the scenar
 import asyncio
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import AbstractContextManager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -19,27 +19,19 @@ from aiohttp.typedefs import Handler
 
 from scenarios.harness.discord.body import read_payload
 from scenarios.harness.discord.gateway import FakeGateway, interaction_event
-from scenarios.harness.discord.look_alike import LookAlikePage
+from scenarios.harness.discord.look_alike import ATTACHMENTS_PATH, LookAlikePage
 from scenarios.harness.discord.problems import ProblemList
 from scenarios.harness.discord.rules import (
-    CHANNEL_MESSAGE_FLAGS,
     DEFER_MESSAGE,
     DEFER_UPDATE,
-    DEFERRED_REPLY_FLAGS,
-    EDIT_FLAGS,
     EPHEMERAL,
-    LOADING,
     MODAL_INTERACTION,
     OPEN_MODAL,
-    REPLY_FLAGS,
     SEND_MESSAGE,
-    SUPPRESS_EMBEDS,
     UPDATE_MESSAGE,
     DiscordRefusal,
     check_callback_type,
     check_commands,
-    check_flags,
-    check_message,
     check_modal,
 )
 from scenarios.harness.discord.state import (
@@ -47,10 +39,10 @@ from scenarios.harness.discord.state import (
     OWNER_USER,
     Interaction,
     Message,
+    MessageOrigin,
+    MessageStore,
     SentMessage,
     SnowflakeSource,
-    kept_components,
-    kept_content,
     message_object,
 )
 from scenarios.harness.errors import ScenarioHarnessError
@@ -73,10 +65,6 @@ UNKNOWN_WEBHOOK = 10015
 UNKNOWN_INTERACTION = 10062
 ALREADY_ACKNOWLEDGED = 40060
 INVALID_WEBHOOK_TOKEN = 50027
-
-HANDLED_MESSAGE_FIELDS = {"content", "components", "flags", "attachments"}
-# discord.py sends these; they change nothing a scenario can see.
-IGNORED_MESSAGE_FIELDS = {"allowed_mentions", "nonce", "enforce_nonce"}
 
 
 def json_answer(body: Any, *, status: int = 200) -> web.Response:
@@ -103,16 +91,6 @@ async def send_now(*, request: web.Request, response: web.Response) -> None:
         await response.write_eof()
 
 
-def require_supported_fields(*, payload: Mapping[str, Any]) -> None:
-    unsupported = [
-        field
-        for field, value in payload.items()
-        if value and field not in HANDLED_MESSAGE_FIELDS | IGNORED_MESSAGE_FIELDS
-    ]
-    if unsupported:
-        raise ScenarioHarnessError(f"unsupported message fields: {unsupported}")
-
-
 def message_acted_on(interaction: Interaction) -> Message:
     if interaction.message is None:
         raise ScenarioHarnessError("the interaction is on no message to edit")
@@ -134,7 +112,7 @@ class FakeDiscordServer:
         )
         self.__snowflakes = SnowflakeSource()
         self.__commands: list[dict[str, Any]] = []
-        self.__messages: list[Message] = []
+        self.__messages = MessageStore(snowflakes=self.__snowflakes)
         self.__sent_messages: list[SentMessage] = []
         self.__interactions: dict[str, Interaction] = {}  # by token
 
@@ -208,11 +186,11 @@ class FakeDiscordServer:
 
     @property
     def messages(self) -> list[Message]:
-        return list(self.__messages)
+        return self.__messages.all
 
     @property
     def channel_posts(self) -> list[Message]:
-        return [message for message in self.__messages if not message.from_interaction]
+        return [message for message in self.messages if not message.from_interaction]
 
     @property
     def sent_messages(self) -> Sequence[SentMessage]:
@@ -268,7 +246,7 @@ class FakeDiscordServer:
         command_label: str | None,
     ) -> Interaction:
         """Send the bot an interaction, which from now on has to be answered in time."""
-        message = None if message_id is None else self.__find_message(message_id)
+        message = None if message_id is None else self.__messages.find(message_id)
         interaction_id = self.__snowflakes.next()
         interaction = Interaction(
             id=interaction_id,
@@ -298,12 +276,6 @@ class FakeDiscordServer:
         if self.__address is None:
             raise ScenarioHarnessError("fake Discord server is not started")
         return self.__address
-
-    def __find_message(self, message_id: int) -> Message:
-        for message in self.__messages:
-            if message.id == message_id:
-                return message
-        raise ScenarioHarnessError(f"no message {message_id} in the channel")
 
     def __expire(self, interaction: Interaction) -> None:
         interaction.expired = True
@@ -382,11 +354,8 @@ class FakeDiscordServer:
             raise DiscordRefusal(
                 status=404, code=UNKNOWN_CHANNEL, message="Unknown Channel"
             )
-        message = self.__send(
-            payload=payload,
-            files=files,
-            allowed_flags=CHANNEL_MESSAGE_FLAGS,
-            from_interaction=False,
+        message = self.__messages.send(
+            payload=payload, files=files, origin=MessageOrigin.CHANNEL_MESSAGE
         )
         return await self.__answer_with_message(
             request=request, payload=payload, message=message
@@ -459,28 +428,20 @@ class FakeDiscordServer:
             interaction_type=interaction.type, callback_type=callback_type
         )
         if callback_type == SEND_MESSAGE:
-            interaction.message = self.__send(
+            interaction.message = self.__messages.send(
                 payload=data,
                 files=files,
-                allowed_flags=REPLY_FLAGS,
-                from_interaction=True,
+                origin=MessageOrigin.REPLY,
                 command_label=interaction.command_label,
             )
         elif callback_type == DEFER_MESSAGE:
-            flags = data.get("flags") or 0
-            check_flags(flags=flags, allowed=DEFERRED_REPLY_FLAGS)
-            interaction.message = self.__keep(
-                content="",
-                components=[],
-                flags=flags | LOADING,
-                files={},
-                from_interaction=True,
-                command_label=interaction.command_label,
+            interaction.message = self.__messages.defer(
+                flags=data.get("flags") or 0, command_label=interaction.command_label
             )
         elif callback_type == DEFER_UPDATE:
             message_acted_on(interaction)
         elif callback_type == UPDATE_MESSAGE:
-            self.__edit(
+            self.__messages.edit(
                 message=message_acted_on(interaction), payload=data, files=files
             )
         elif callback_type == OPEN_MODAL:
@@ -514,19 +475,14 @@ class FakeDiscordServer:
         if message.loading:
             # Documented: interactions/receiving-and-responding (Create Followup
             # Message), it fills the deferred reply, whose ephemeral flag stays.
-            self.__edit(
+            self.__messages.edit(
                 message=message,
                 payload=payload | {"flags": (payload.get("flags") or 0) & ~EPHEMERAL},
                 files=files,
             )
-            message.flags &= ~LOADING
         else:
-            message = self.__send(
-                payload=payload,
-                files=files,
-                allowed_flags=REPLY_FLAGS,
-                from_interaction=True,
-                is_follow_up=True,
+            message = self.__messages.send(
+                payload=payload, files=files, origin=MessageOrigin.FOLLOW_UP
             )
         return await self.__answer_with_message(
             request=request, payload=payload, message=message
@@ -535,8 +491,7 @@ class FakeDiscordServer:
     async def __edit_original(self, request: web.Request) -> web.Response:
         payload, files = await read_payload(request)
         message = self.__original_message(request)
-        self.__edit(message=message, payload=payload, files=files)
-        message.flags &= ~LOADING
+        self.__messages.edit(message=message, payload=payload, files=files)
         return await self.__answer_with_message(
             request=request, payload=payload, message=message
         )
@@ -563,90 +518,10 @@ class FakeDiscordServer:
             )
         return interaction.message
 
-    def __send(
-        self,
-        *,
-        payload: dict[str, Any],
-        files: dict[str, bytes],
-        allowed_flags: int,
-        from_interaction: bool,
-        command_label: str | None = None,
-        is_follow_up: bool = False,
-    ) -> Message:
-        """Check a new message and keep it."""
-        require_supported_fields(payload=payload)
-        flags = payload.get("flags") or 0
-        check_flags(flags=flags, allowed=allowed_flags)
-        check_message(payload=payload, has_files=bool(files))
-        return self.__keep(
-            content=payload.get("content") or "",
-            components=payload.get("components") or [],
-            flags=flags,
-            files=files,
-            from_interaction=from_interaction,
-            is_follow_up=is_follow_up,
-            command_label=command_label,
-        )
-
-    def __keep(
-        self,
-        *,
-        content: str,
-        components: list[dict[str, Any]],
-        flags: int,
-        files: dict[str, bytes],
-        from_interaction: bool,
-        command_label: str | None,
-        is_follow_up: bool = False,
-    ) -> Message:
-        message = Message(
-            id=self.__snowflakes.next(),
-            content=kept_content(content),
-            components=kept_components(components),
-            flags=flags,
-            files=files,
-            posted_at=datetime.now(UTC),
-            command_label=command_label,
-            from_interaction=from_interaction,
-            is_follow_up=is_follow_up,
-        )
-        self.__messages.append(message)
-        return message
-
-    def __edit(
-        self, *, message: Message, payload: dict[str, Any], files: dict[str, bytes]
-    ) -> None:
-        """Change the message; what the payload leaves out stays as it was."""
-        require_supported_fields(payload=payload)
-        kept_files = message.files
-        if payload.get("attachments") is not None:
-            # Documented: resources/message, an edit lists every file that stays.
-            listed = {attachment["filename"] for attachment in payload["attachments"]}
-            kept_files = {
-                name: content for name, content in kept_files.items() if name in listed
-            }
-        left_files = kept_files | files
-        left: dict[str, Any] = {
-            "content": message.content,
-            "components": message.components,
-        } | {
-            field: payload[field]
-            for field in ("content", "components")
-            if field in payload
-        }
-        check_message(payload=left, has_files=bool(left_files))
-        if "flags" in payload:
-            flags: int = payload["flags"] or 0
-            check_flags(flags=flags & ~message.flags, allowed=EDIT_FLAGS)
-            message.flags = message.flags & ~SUPPRESS_EMBEDS | flags
-        message.content = kept_content(left["content"] or "")
-        if "components" in payload:
-            message.components = kept_components(left["components"] or [])
-        message.files = left_files
-
     def __object(self, message: Message) -> dict[str, Any]:
         return message_object(
-            message=message, attachments_url=f"{self.page_url}attachments"
+            message=message,
+            attachments_url=f"http://{self.__started_address()}{ATTACHMENTS_PATH}",
         )
 
     def __record_sent(

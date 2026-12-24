@@ -15,7 +15,7 @@ from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from scenarios.harness.discord.server import FakeDiscordServer
-from scenarios.harness.discord.state import Interaction, Message
+from scenarios.harness.discord.state import Interaction, Message, MessageOrigin
 from scenarios.harness.errors import ScenarioHarnessError
 
 # Guards: the bot and the page answer within milliseconds.
@@ -456,7 +456,7 @@ class DiscordOwner:
         One that fills a deferred reply is that reply, which the action returned.
         """
         return await self.__next_message(
-            is_wanted=lambda message: message.is_follow_up,
+            is_wanted=lambda message: message.origin is MessageOrigin.FOLLOW_UP,
             name="follow-up",
             missing="none was sent",
             timeout_seconds=timeout_seconds,

@@ -3,12 +3,24 @@
 import asyncio
 import itertools
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
+from enum import Enum, auto
 from typing import Any
 
-from scenarios.harness.discord.rules import EPHEMERAL, LOADING
+from scenarios.harness.discord.rules import (
+    CHANNEL_MESSAGE_FLAGS,
+    DEFERRED_REPLY_FLAGS,
+    EDIT_FLAGS,
+    EPHEMERAL,
+    LOADING,
+    REPLY_FLAGS,
+    SUPPRESS_EMBEDS,
+    check_flags,
+    check_message,
+)
+from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
 
 # Documented: resources/message (Message Types).
@@ -18,6 +30,10 @@ CHAT_INPUT_COMMAND_MESSAGE = 20
 # Documented: reference (Snowflakes).
 DISCORD_EPOCH_MILLISECONDS = 1420070400000
 SNOWFLAKE_COUNTER_BITS = 22
+
+HANDLED_MESSAGE_FIELDS = {"content", "components", "flags", "attachments"}
+# discord.py sends these; they change nothing a scenario can see.
+IGNORED_MESSAGE_FIELDS = {"allowed_mentions", "nonce", "enforce_nonce"}
 
 
 def user_object(*, user_id: int, username: str) -> dict[str, Any]:
@@ -34,6 +50,12 @@ BOT_USER = user_object(user_id=APPLICATION_ID, username="scenario-bot") | {"bot"
 OWNER_USER = user_object(user_id=USER_ID, username="scenario-owner")
 
 
+class MessageOrigin(Enum):
+    CHANNEL_MESSAGE = auto()  # posted by the bot itself, not for an interaction
+    REPLY = auto()
+    FOLLOW_UP = auto()  # sent after the reply; not one that fills a deferred reply
+
+
 @dataclass(slots=True, kw_only=True)
 class Message:
     id: int
@@ -43,8 +65,7 @@ class Message:
     files: dict[str, bytes]
     posted_at: datetime
     command_label: str | None  # "/overwatch add" when a command's reply
-    from_interaction: bool  # False for a channel post
-    is_follow_up: bool  # sent after the reply; not one that fills a deferred reply
+    origin: MessageOrigin
 
     @property
     def ephemeral(self) -> bool:
@@ -53,6 +74,10 @@ class Message:
     @property
     def loading(self) -> bool:
         return bool(self.flags & LOADING)
+
+    @property
+    def from_interaction(self) -> bool:
+        return self.origin is not MessageOrigin.CHANNEL_MESSAGE
 
 
 @dataclass(slots=True, kw_only=True)
@@ -130,6 +155,129 @@ def kept_components(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]
 
 def kept_option(option: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in option.items() if name != "default" or value}
+
+
+def require_supported_fields(payload: Mapping[str, Any]) -> None:
+    unsupported = [
+        field
+        for field, value in payload.items()
+        if value and field not in HANDLED_MESSAGE_FIELDS | IGNORED_MESSAGE_FIELDS
+    ]
+    if unsupported:
+        raise ScenarioHarnessError(f"unsupported message fields: {unsupported}")
+
+
+class MessageStore:
+    """The channel's messages; whatever is sent or edited is held to the rules."""
+
+    def __init__(self, *, snowflakes: SnowflakeSource) -> None:
+        self.__snowflakes = snowflakes
+        self.__messages: list[Message] = []
+
+    @property
+    def all(self) -> list[Message]:
+        return list(self.__messages)
+
+    def find(self, message_id: int) -> Message:
+        for message in self.__messages:
+            if message.id == message_id:
+                return message
+        raise ScenarioHarnessError(f"no message {message_id} in the channel")
+
+    def send(
+        self,
+        *,
+        payload: Mapping[str, Any],
+        files: dict[str, bytes],
+        origin: MessageOrigin,
+        command_label: str | None = None,
+    ) -> Message:
+        require_supported_fields(payload)
+        flags = payload.get("flags") or 0
+        is_channel_message = origin is MessageOrigin.CHANNEL_MESSAGE
+        check_flags(
+            flags=flags,
+            allowed=CHANNEL_MESSAGE_FLAGS if is_channel_message else REPLY_FLAGS,
+        )
+        check_message(payload=payload, has_files=bool(files))
+        return self.__keep(
+            content=payload.get("content") or "",
+            components=payload.get("components") or [],
+            flags=flags,
+            files=files,
+            origin=origin,
+            command_label=command_label,
+        )
+
+    def defer(self, *, flags: int, command_label: str | None) -> Message:
+        """A reply that is "thinking" until its first edit."""
+        check_flags(flags=flags, allowed=DEFERRED_REPLY_FLAGS)
+        return self.__keep(
+            content="",
+            components=[],
+            flags=flags | LOADING,
+            files={},
+            origin=MessageOrigin.REPLY,
+            command_label=command_label,
+        )
+
+    def edit(
+        self, *, message: Message, payload: Mapping[str, Any], files: dict[str, bytes]
+    ) -> None:
+        """Change the message, or fill a deferred reply.
+
+        What the payload leaves out stays as it was.
+        """
+        require_supported_fields(payload)
+        kept_files = message.files
+        if payload.get("attachments") is not None:
+            # Documented: resources/message, an edit lists every file that stays.
+            listed = {attachment["filename"] for attachment in payload["attachments"]}
+            kept_files = {
+                name: content for name, content in kept_files.items() if name in listed
+            }
+        left_files = kept_files | files
+        left: dict[str, Any] = {
+            "content": message.content,
+            "components": message.components,
+        } | {
+            field: payload[field]
+            for field in ("content", "components")
+            if field in payload
+        }
+        check_message(payload=left, has_files=bool(left_files))
+        if "flags" in payload:
+            flags: int = payload["flags"] or 0
+            check_flags(flags=flags & ~message.flags, allowed=EDIT_FLAGS)
+            message.flags = message.flags & ~SUPPRESS_EMBEDS | flags
+        message.content = kept_content(left["content"] or "")
+        if "components" in payload:
+            message.components = kept_components(left["components"] or [])
+        message.files = left_files
+        message.flags &= ~LOADING
+
+    def __keep(
+        self,
+        *,
+        content: str,
+        components: list[dict[str, Any]],
+        flags: int,
+        files: dict[str, bytes],
+        origin: MessageOrigin,
+        command_label: str | None,
+    ) -> Message:
+        message = Message(
+            id=self.__snowflakes.next(),
+            content=kept_content(content),
+            components=kept_components(components),
+            flags=flags,
+            files=files,
+            posted_at=datetime.now(UTC),
+            command_label=command_label,
+            origin=origin,
+        )
+        self.__messages.append(message)
+        return message
 
 
 def message_object(*, message: Message, attachments_url: str) -> dict[str, Any]:
