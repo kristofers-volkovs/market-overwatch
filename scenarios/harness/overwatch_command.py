@@ -22,14 +22,14 @@ OVERWATCH_TABLES = ("overwatch_targets", "products", "snapshots", "reads", "scan
 async def run_overwatch_add(*, app: ScenarioApp, **options: str) -> ShownMessage:
     """Type /overwatch add; the ephemeral message its deferred reply became."""
     reply = await app.discord.command("overwatch add", **options)
-    assert (last_callback_type(app=app), reply.ephemeral) == (DEFER_MESSAGE, True)
+    assert (app.server.last_callback_type, reply.ephemeral) == (DEFER_MESSAGE, True)
     return reply
 
 
 async def run_overwatch_list(*, app: ScenarioApp) -> ShownMessage:
     """Type /overwatch list; the ephemeral message it sent."""
     reply = await app.discord.command("overwatch list")
-    assert (last_callback_type(app=app), reply.ephemeral) == (SEND_MESSAGE, True)
+    assert (app.server.last_callback_type, reply.ephemeral) == (SEND_MESSAGE, True)
     return reply
 
 
@@ -39,16 +39,7 @@ async def click_to_redraw(
     """Click a button whose answer is to edit its own message at once."""
     answer = await message.click(label=label)
     require_edited_in_place(message=message, answer=answer)
-    assert last_callback_type(app=app) == UPDATE_MESSAGE, label
-
-
-def last_callback_type(*, app: ScenarioApp) -> int:
-    """How the bot last answered an interaction, which the page does not always show."""
-    callbacks = [
-        request for request in app.server.requests if request.path.endswith("/callback")
-    ]
-    callback_type: int = callbacks[-1].body["type"]
-    return callback_type
+    assert app.server.last_callback_type == UPDATE_MESSAGE, label
 
 
 async def table_counts(*, app: ScenarioApp) -> dict[str, int]:

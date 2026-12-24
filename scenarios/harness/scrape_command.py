@@ -6,6 +6,7 @@ import re
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage
+from scenarios.harness.discord.server import DEFER_MESSAGE
 from scenarios.harness.sslv_pages import LIST_URL
 
 START_LABEL = "Start"
@@ -30,9 +31,14 @@ VIDEO_CARD_COLUMNS = ["brand", "model", "memory_mb", "slot", "condition"]
 
 
 async def run_scrape(*, app: ScenarioApp, **options: str | int) -> ShownMessage:
-    """Type /scrape; the ephemeral message it was answered with."""
+    """Type /scrape; the ephemeral message its deferred reply became.
+
+    Every /scrape defers, refused ones too: it may have to read ss.lv first.
+    """
     reply = await app.discord.command("scrape", **options)
-    assert reply.ephemeral is True, options
+    assert (app.server.last_callback_type, reply.ephemeral) == (DEFER_MESSAGE, True), (
+        options
+    )
     return reply
 
 

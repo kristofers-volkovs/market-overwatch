@@ -47,6 +47,13 @@ DROP_SCENARIO_DATABASE = (
 CREATE_SCENARIO_DATABASE = f'CREATE DATABASE "{SCENARIO_DATABASE_NAME}"'
 SCANS_END_TIMEOUT_SECONDS = 5.0
 CONNECT_TIMEOUT_SECONDS = 10.0
+HANDLERS_END_TIMEOUT_SECONDS = 5.0
+# How discord.py 2.7.1 names the tasks it handles interactions in.
+HANDLER_TASK_NAMES = (
+    "CommandTree-invoker",
+    "discord-ui-view-dispatch-",
+    "discord-ui-modal-dispatch-",
+)
 DISCORD_PACKAGE = str(Path(discord.__file__).parent)
 
 
@@ -227,6 +234,24 @@ def require_running(running: asyncio.Task[None]) -> None:
         raise ScenarioHarnessError("the bot stopped on its own")
 
 
+async def wait_for_handlers(*, timeout_seconds: float) -> None:
+    """Wait until every interaction is handled; one that hangs is an error."""
+    handlers = [
+        task
+        for task in asyncio.all_tasks()
+        if task.get_name().startswith(HANDLER_TASK_NAMES)
+    ]
+    if not handlers:
+        return
+    _, still_running = await asyncio.wait(handlers, timeout=timeout_seconds)
+    if still_running:
+        names = ", ".join(sorted(task.get_name() for task in still_running))
+        raise ScenarioHarnessError(
+            f"the bot was still handling interactions after {timeout_seconds}"
+            f" seconds: {names}"
+        )
+
+
 async def stop_bot(*, bot: OverwatchBot, running: asyncio.Task[None]) -> None:
     """Close the bot, connected or not, and end what discord.py left running."""
     # The wait before `on_ready` (2 seconds) and unfinished handlers outlive close().
@@ -262,10 +287,12 @@ async def run_booted_app(
     settings: Settings,
     acknowledge_seconds: float = 3.0,
     connect_timeout_seconds: float = CONNECT_TIMEOUT_SECONDS,
+    handlers_end_timeout_seconds: float = HANDLERS_END_TIMEOUT_SECONDS,
 ) -> AsyncGenerator[BootedApp]:
     """Fresh database, fake Discord and ss.lv, the real application connected.
 
-    Raises at the end for problems the fake Discord met and nobody expected.
+    Raises at the end for an interaction handler that hangs, and for problems the fake
+    Discord met and nobody expected.
     """
     require_scenario_settings(settings=settings)
     server = FakeDiscordServer(acknowledge_seconds=acknowledge_seconds)
@@ -310,6 +337,7 @@ async def run_booted_app(
                 command_errors=command_errors,
             )
             require_running(running)
+            await wait_for_handlers(timeout_seconds=handlers_end_timeout_seconds)
     # pytest's own failures (pytest.fail, pytest.raises) are no Exception.
     except (Exception, pytest.fail.Exception) as exc:
         bot_error = None if running is None else own_error(running)

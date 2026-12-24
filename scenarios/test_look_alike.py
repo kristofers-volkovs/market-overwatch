@@ -204,8 +204,7 @@ async def sync_cog(*, app: ScenarioApp, cog: commands.Cog) -> None:
 
 
 async def run_act(*, app: ScenarioApp, act: Act) -> ShownMessage:
-    """Type /act, which now does this."""
-    await app.bot.remove_cog(ActCog.__name__)
+    """Sync an /act command that does this, and type it."""
     await sync_cog(app=app, cog=ActCog(act=act))
     return await app.discord.command("act")
 

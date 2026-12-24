@@ -68,6 +68,18 @@ class ActView(discord.ui.View):
             self.finished.set()
 
 
+class NameModal(discord.ui.Modal, title="Name"):
+    """A modal whose submit does what the test tells it to."""
+
+    def __init__(self, *, act: Act) -> None:
+        super().__init__(custom_id="name")
+        self.add_item(discord.ui.TextInput(label="Name", custom_id="input"))
+        self.__act = act
+
+    async def on_submit(self, interaction: BotInteraction, /) -> None:
+        await self.__act(interaction)
+
+
 async def wait_for_handler(finished: asyncio.Event) -> None:
     async with asyncio.timeout(HANDLER_TIMEOUT_SECONDS):
         await finished.wait()
@@ -116,10 +128,9 @@ async def send_prompt(*, app: BootedApp, view: ActView) -> Message:
     return prompt
 
 
-async def press(*, app: BootedApp, prompt: Message, view: ActView) -> Interaction:
-    """Press the prompt's button, until its callback has returned."""
-    view.finished.clear()
-    interaction = await app.server.interact(
+async def send_press(*, app: BootedApp, prompt: Message) -> Interaction:
+    """Press the prompt's button, until the press is answered."""
+    return await app.server.interact(
         interaction_type=COMPONENT,
         data={
             "custom_id": prompt.components[0]["components"][0]["custom_id"],
@@ -127,8 +138,27 @@ async def press(*, app: BootedApp, prompt: Message, view: ActView) -> Interactio
         },
         message_id=prompt.id,
     )
+
+
+async def press(*, app: BootedApp, prompt: Message, view: ActView) -> Interaction:
+    """Press the prompt's button, until its callback has returned."""
+    view.finished.clear()
+    interaction = await send_press(app=app, prompt=prompt)
     await wait_for_handler(view.finished)
     return interaction
+
+
+async def submit_name(*, app: BootedApp, prompt: Message) -> Interaction:
+    """Submit the open NameModal, until it is answered."""
+    text_input = {"type": 4, "custom_id": "input", "value": "x"}
+    return await app.server.interact(
+        interaction_type=MODAL_SUBMIT,
+        data={
+            "custom_id": "name",
+            "components": [{"type": 1, "components": [text_input]}],
+        },
+        message_id=prompt.id,
+    )
 
 
 async def press_button(*, app: BootedApp, act: Act) -> tuple[Message, Interaction]:
@@ -359,27 +389,16 @@ async def test_modal_opens_and_its_submit_edits_the_message(
 ) -> None:
     submitted = asyncio.Event()
 
-    class NameModal(discord.ui.Modal, title="Name"):
-        async def on_submit(self, interaction: BotInteraction, /) -> None:
-            await interaction.response.edit_message(content="submitted")
-            submitted.set()
+    async def edit(interaction: BotInteraction) -> None:
+        await interaction.response.edit_message(content="submitted")
+        submitted.set()
 
     async def open_modal(interaction: BotInteraction) -> None:
-        modal = NameModal(custom_id="name")
-        modal.add_item(discord.ui.TextInput(label="Name", custom_id="input"))
-        await interaction.response.send_modal(modal)
+        await interaction.response.send_modal(NameModal(act=edit))
 
     prompt, opening = await press_button(app=booted_app, act=open_modal)
     assert opening.callback_type == 9
-    text_input = {"type": 4, "custom_id": "input", "value": "x"}
-    submitting = await booted_app.server.interact(
-        interaction_type=MODAL_SUBMIT,
-        data={
-            "custom_id": "name",
-            "components": [{"type": 1, "components": [text_input]}],
-        },
-        message_id=prompt.id,
-    )
+    submitting = await submit_name(app=booted_app, prompt=prompt)
     await wait_for_handler(submitted)
     assert submitting.callback_type == 7
     assert prompt.content == "submitted"
@@ -709,6 +728,41 @@ async def test_command_error_is_kept_by_its_cause(booted_app: BootedApp) -> None
     await run_command(app=booted_app, act=fail_after_replying)
     [error] = booted_app.command_errors
     assert isinstance(error, RuntimeError)
+
+
+async def test_handlers_that_answer_and_hang_fail_the_scenario(
+    scenario_settings: Settings,
+) -> None:
+    # Held here: Python may throw away a task that waits for something nobody holds.
+    never = asyncio.Event()
+
+    async def edit_and_hang(interaction: BotInteraction) -> None:
+        await interaction.response.edit_message(content="submitted")
+        await never.wait()
+
+    async def open_modal_and_hang(interaction: BotInteraction) -> None:
+        await interaction.response.send_modal(NameModal(act=edit_and_hang))
+        await never.wait()
+
+    async def send_prompt_and_hang(interaction: BotInteraction) -> None:
+        view = ActView(act=open_modal_and_hang)
+        await interaction.response.send_message("prompt", view=view)
+        await never.wait()
+
+    with pytest.raises(
+        ScenarioHarnessError,
+        match=r"still handling interactions after 0\.05 seconds: CommandTree-invoker,"
+        r" discord-ui-modal-dispatch-\S+, discord-ui-view-dispatch-\S+$",
+    ):
+        async with run_booted_app(
+            settings=scenario_settings, handlers_end_timeout_seconds=0.05
+        ) as app:
+            await sync_act(app=app, act=send_prompt_and_hang)
+            prompt = (await send_command(app=app, name="act")).message
+            assert prompt is not None
+            await send_press(app=app, prompt=prompt)
+            await submit_name(app=app, prompt=prompt)
+            assert prompt.content == "submitted"
 
 
 async def test_unexpected_problem_fails_the_scenario(

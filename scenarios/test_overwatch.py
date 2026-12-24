@@ -21,7 +21,6 @@ from scenarios.harness.overwatch_command import (
     EMPTY_LIST_MESSAGE,
     OVERWATCH_VIDEO_CSV_FILENAME,
     click_to_redraw,
-    last_callback_type,
     run_overwatch_add,
     run_overwatch_list,
     table_counts,
@@ -212,7 +211,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         requests_before = len(app.sslv.requests)
         prompt = await run_overwatch_add(app=app, url=LIST_URL)
         prompt = await set_price_maximum(app=app, prompt=prompt)
-        prompt = await set_condition_used(prompt=prompt)
+        prompt = await set_condition_used(app=app, prompt=prompt)
         await click_to_redraw(app=app, message=prompt, label=ADD_LABEL)
         assert prompt.content == DUPLICATE_TARGET_MESSAGE
         assert await prompt.text() == DUPLICATE_TARGET_MESSAGE
@@ -275,7 +274,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     async with app.step("6. Scan 1 writes reads only: no detail page, no snapshot"):
         requests_before = len(app.sslv.requests)
         queued = await listing.click(label="Scan 1")
-        assert (last_callback_type(app=app), queued.ephemeral, queued.content) == (
+        assert (app.server.last_callback_type, queued.ephemeral, queued.content) == (
             SEND_MESSAGE,
             True,
             SCAN_QUEUED_MESSAGE,

@@ -267,6 +267,12 @@ class FakeDiscordServer:
         return [message for message in self.__messages if not message.from_interaction]
 
     @property
+    def last_callback_type(self) -> int | None:
+        """How the bot answered the latest interaction, which the page may not show."""
+        [*_, latest] = self.__interactions.values()
+        return latest.interaction.callback_type
+
+    @property
     def requests(self) -> Sequence[RecordedRequest]:
         return list(self.__requests)
 
