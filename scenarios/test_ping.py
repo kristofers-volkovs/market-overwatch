@@ -1,9 +1,10 @@
 from sqlalchemy import text
 
-from scenarios.harness import ScenarioApp, step
+from scenarios.harness.legacy.app import ScenarioApp
+from scenarios.harness.legacy.steps import step
 
 
-async def test_ping(app: ScenarioApp, head_revision: str) -> None:
+async def test_ping(legacy_app: ScenarioApp, head_revision: str) -> None:
     """
     1. Boot the application on an empty database.
     2. Invoke /ping.
@@ -11,12 +12,12 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
     with step(
         "1. boot: database migrated, /ping, /scrape and /overwatch registered for the guild"
     ):
-        async with app.session_factory() as session:
+        async with legacy_app.session_factory() as session:
             assert (
                 await session.scalar(text("SELECT version_num FROM alembic_version"))
                 == head_revision
             )
-        commands = app.discord.registered_commands
+        commands = legacy_app.discord.registered_commands
         assert [command["name"] for command in commands] == [
             "ping",
             "scrape",
@@ -43,7 +44,7 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
         ]
 
     with step("2. /ping replies with health"):
-        reply = await app.discord.invoke("ping")
+        reply = await legacy_app.discord.invoke("ping")
         assert reply.type == 4
         assert reply.ephemeral is True
         assert reply.content == "\n".join(
@@ -54,5 +55,7 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
                 "Gateway latency: unknown",
             ]
         )
-        callbacks = [r for r in app.server.requests if r.path.endswith("/callback")]
+        callbacks = [
+            r for r in legacy_app.server.requests if r.path.endswith("/callback")
+        ]
         assert len(callbacks) == 1

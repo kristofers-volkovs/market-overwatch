@@ -10,13 +10,13 @@ import discord
 from discord import app_commands
 
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.fake_discord import (
+from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID
+from scenarios.harness.legacy.fake_discord import (
     OWNER_USER,
     ChannelMessage,
     FakeDiscordServer,
     message_object,
 )
-from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID
 from src.discord_bot import OverwatchBot
 
 if TYPE_CHECKING:

@@ -1,11 +1,12 @@
-from scenarios.harness import ScenarioApp, step
-from scenarios.harness.fake_discord import ChannelMessage
+from scenarios.harness.legacy.app import ScenarioApp
+from scenarios.harness.legacy.commands import invoke_scrape
+from scenarios.harness.legacy.fake_discord import ChannelMessage
+from scenarios.harness.legacy.steps import step
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     START_LABEL,
     csv_header,
     csv_rows,
-    invoke_scrape,
 )
 from scenarios.harness.sslv_pages import (
     DETAIL_HTML,
@@ -52,7 +53,7 @@ async def scrape_category(*, app: ScenarioApp, url: str) -> ChannelMessage:
     return message
 
 
-async def test_scrape_typed_columns(app: ScenarioApp) -> None:
+async def test_scrape_typed_columns(legacy_app: ScenarioApp) -> None:
     """
     1. /scrape url:<flats riga centre>, Start: the common columns, then the
        flat columns; rooms, area and floors are the saved detail page's, as
@@ -61,18 +62,18 @@ async def test_scrape_typed_columns(app: ScenarioApp) -> None:
        unmapped category gives the common columns, then one column per raw
        label.
     """
-    app.sslv.serve(url=FLATS_LIST_URL, html=read_fixture("flats_list.html"))
-    app.sslv.serve_prefix(
+    legacy_app.sslv.serve(url=FLATS_LIST_URL, html=read_fixture("flats_list.html"))
+    legacy_app.sslv.serve_prefix(
         url_prefix=FLATS_DETAIL_PREFIX, html=read_fixture("flats_detail.html")
     )
-    app.sslv.serve(
+    legacy_app.sslv.serve(
         url=DOGS_LIST_URL,
         html=LIST_HTML.replace(VIDEO_CATEGORY_PATH, DOGS_CATEGORY_PATH),
     )
-    app.sslv.serve_prefix(url_prefix=DOGS_DETAIL_PREFIX, html=DETAIL_HTML)
+    legacy_app.sslv.serve_prefix(url_prefix=DOGS_DETAIL_PREFIX, html=DETAIL_HTML)
 
     with step("1. flats: the common columns, then the flat columns"):
-        message = await scrape_category(app=app, url=FLATS_LIST_URL)
+        message = await scrape_category(app=legacy_app, url=FLATS_LIST_URL)
         assert csv_header(message=message) == COMMON_COLUMNS + FLAT_COLUMNS
         rows = csv_rows(message=message)
         assert rows
@@ -81,7 +82,7 @@ async def test_scrape_typed_columns(app: ScenarioApp) -> None:
             assert row["price_per_m2"], row["url"]
 
     with step("2. an unmapped category: the common columns, then raw labels"):
-        message = await scrape_category(app=app, url=DOGS_LIST_URL)
+        message = await scrape_category(app=legacy_app, url=DOGS_LIST_URL)
         assert csv_header(message=message) == COMMON_COLUMNS + RAW_LABEL_COLUMNS
         rows = csv_rows(message=message)
         assert rows

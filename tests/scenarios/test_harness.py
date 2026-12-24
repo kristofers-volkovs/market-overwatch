@@ -16,28 +16,29 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from scenarios.harness import driver, step
-from scenarios.harness.app import (
-    ScenarioApp,
-    recreate_scenario_database,
-    run_scenario_app,
-    scenario_database_exists,
-)
-from scenarios.harness.driver import (
-    DEFERRED_REPLY,
-    MESSAGE_REPLY,
-    MODAL_REPLY,
-    UPDATE_MESSAGE_REPLY,
-    BotMessage,
-)
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.fake_discord import FakeDiscordServer
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import (
     CHANNEL_ID,
     GUILD_ID,
     SCENARIO_DATABASE_NAME,
 )
+from scenarios.harness.legacy import driver
+from scenarios.harness.legacy.app import (
+    ScenarioApp,
+    recreate_scenario_database,
+    run_scenario_app,
+    scenario_database_exists,
+)
+from scenarios.harness.legacy.driver import (
+    DEFERRED_REPLY,
+    MESSAGE_REPLY,
+    MODAL_REPLY,
+    UPDATE_MESSAGE_REPLY,
+    BotMessage,
+)
+from scenarios.harness.legacy.fake_discord import FakeDiscordServer
+from scenarios.harness.legacy.steps import step
 from scenarios.harness.sslv_pages import (
     LIST_URL,
     fixture_list_rows,
@@ -79,9 +80,9 @@ async def create_leftover_scenario_database(*, scenario_settings: Settings) -> N
 
 class TestBoot:
     async def test_migrates_scenario_database(
-        self, app: ScenarioApp, head_revision: str
+        self, legacy_app: ScenarioApp, head_revision: str
     ) -> None:
-        async with app.session_factory() as session:
+        async with legacy_app.session_factory() as session:
             assert (
                 await session.scalar(text("SELECT current_database()"))
                 == SCENARIO_DATABASE_NAME
@@ -186,29 +187,31 @@ class TestFakeDiscordServer:
 
 
 class TestInvoke:
-    async def test_returns_the_recorded_reply(self, app: ScenarioApp) -> None:
-        reply = await app.discord.invoke("ping")
+    async def test_returns_the_recorded_reply(self, legacy_app: ScenarioApp) -> None:
+        reply = await legacy_app.discord.invoke("ping")
         assert reply.type == MESSAGE_REPLY
         assert reply.ephemeral is True
         assert reply.content is not None and reply.content.startswith("Pong!")
         assert reply.payload["data"]["content"] == reply.content
 
-    async def test_unknown_command_lists_synced_names(self, app: ScenarioApp) -> None:
+    async def test_unknown_command_lists_synced_names(
+        self, legacy_app: ScenarioApp
+    ) -> None:
         with pytest.raises(ScenarioHarnessError, match=r"'nope'.*ping"):
-            await app.discord.invoke("nope")
+            await legacy_app.discord.invoke("nope")
 
     async def test_command_that_raises_reports_the_error(
-        self, app: ScenarioApp, mocker: MockerFixture
+        self, legacy_app: ScenarioApp, mocker: MockerFixture
     ) -> None:
         mocker.patch.object(
             StatusService, "get_status", side_effect=RuntimeError("boom")
         )
         with pytest.raises(ScenarioHarnessError, match=r"ping.*RuntimeError.*boom"):
-            await app.discord.invoke("ping")
+            await legacy_app.discord.invoke("ping")
 
     async def test_missing_reply_times_out_with_a_hint(
         self,
-        app: ScenarioApp,
+        legacy_app: ScenarioApp,
         mocker: MockerFixture,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -224,48 +227,56 @@ class TestInvoke:
             ScenarioHarnessError,
             match=r"/ping sent no reply within 0\.05 seconds.*outside the command tree",
         ):
-            await app.discord.invoke("ping")
+            await legacy_app.discord.invoke("ping")
         # Let the command finish so no task is left pending at teardown.
         release.set()
         async with asyncio.timeout(LATE_REPLY_TIMEOUT_SECONDS):
-            # First id holds because `app` is function-scoped: fresh driver per test.
-            await app.server.wait_for_callback(
+            # First id holds because `legacy_app` is function-scoped: fresh driver per test.
+            await legacy_app.server.wait_for_callback(
                 interaction_id=driver.FIRST_INTERACTION_ID
             )
 
 
 class TestChannelMessages:
-    async def test_records_multipart_message_with_file(self, app: ScenarioApp) -> None:
-        channel = app.bot.get_partial_messageable(CHANNEL_ID)
+    async def test_records_multipart_message_with_file(
+        self, legacy_app: ScenarioApp
+    ) -> None:
+        channel = legacy_app.bot.get_partial_messageable(CHANNEL_ID)
         sent = await channel.send(
             "hello", file=discord.File(io.BytesIO(b"a,b\n"), filename="x.csv")
         )
-        message = await app.discord.wait_for_channel_message()
+        message = await legacy_app.discord.wait_for_channel_message()
         assert message.content == "hello"
         assert message.files == {"x.csv": b"a,b\n"}
         # The fake's answer parsed into a real discord.Message.
         assert sent.content == "hello"
         assert [attachment.filename for attachment in sent.attachments] == ["x.csv"]
 
-    async def test_records_json_message_without_file(self, app: ScenarioApp) -> None:
-        await app.bot.get_partial_messageable(CHANNEL_ID).send("plain")
-        message = await app.discord.wait_for_channel_message()
+    async def test_records_json_message_without_file(
+        self, legacy_app: ScenarioApp
+    ) -> None:
+        await legacy_app.bot.get_partial_messageable(CHANNEL_ID).send("plain")
+        message = await legacy_app.discord.wait_for_channel_message()
         assert message.content == "plain"
         assert message.files == {}
 
-    async def test_returns_messages_in_order_once_each(self, app: ScenarioApp) -> None:
-        channel = app.bot.get_partial_messageable(CHANNEL_ID)
+    async def test_returns_messages_in_order_once_each(
+        self, legacy_app: ScenarioApp
+    ) -> None:
+        channel = legacy_app.bot.get_partial_messageable(CHANNEL_ID)
         await channel.send("first")
         await channel.send("second")
-        first = await app.discord.wait_for_channel_message()
-        second = await app.discord.wait_for_channel_message()
+        first = await legacy_app.discord.wait_for_channel_message()
+        second = await legacy_app.discord.wait_for_channel_message()
         assert [first.content, second.content] == ["first", "second"]
 
-    async def test_times_out_when_nothing_is_sent(self, app: ScenarioApp) -> None:
+    async def test_times_out_when_nothing_is_sent(
+        self, legacy_app: ScenarioApp
+    ) -> None:
         with pytest.raises(
             ScenarioHarnessError, match=r"no message in channel .* within 0\.05 seconds"
         ):
-            await app.discord.wait_for_channel_message(timeout_seconds=0.05)
+            await legacy_app.discord.wait_for_channel_message(timeout_seconds=0.05)
 
 
 class TestFakeSslvSite:
@@ -428,10 +439,10 @@ async def sync_throwaway_cog(*, app: ScenarioApp, cog: commands.Cog) -> None:
 
 
 @pytest.fixture
-async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
+async def components_app(legacy_app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
     """The scenario app with the throwaway /components command synced."""
-    await sync_throwaway_cog(app=app, cog=ComponentsCog())
-    yield app
+    await sync_throwaway_cog(app=legacy_app, cog=ComponentsCog())
+    yield legacy_app
 
 
 async def open_prompt(*, app: ScenarioApp) -> BotMessage:
@@ -555,10 +566,10 @@ class EchoCog(commands.Cog):
 
 
 @pytest.fixture
-async def subcommands_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
+async def subcommands_app(legacy_app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
     """The scenario app with the throwaway /echo group synced."""
-    await sync_throwaway_cog(app=app, cog=EchoCog())
-    yield app
+    await sync_throwaway_cog(app=legacy_app, cog=EchoCog())
+    yield legacy_app
 
 
 class TestSubcommands:

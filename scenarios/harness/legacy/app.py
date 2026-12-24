@@ -17,11 +17,11 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from scenarios.harness.driver import DiscordDriver
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.fake_discord import FakeDiscordServer
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import SCENARIO_DATABASE_NAME
+from scenarios.harness.legacy.driver import DiscordDriver
+from scenarios.harness.legacy.fake_discord import FakeDiscordServer
 from src.app import SCAN_QUEUE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings

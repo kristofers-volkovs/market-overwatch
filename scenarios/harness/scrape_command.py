@@ -1,12 +1,10 @@
-"""/scrape as the owner sees it: invoking it, its texts, its CSV."""
+"""/scrape as the owner sees it: its texts, its CSV."""
 
 import csv
 import io
 import re
 
-from scenarios.harness.app import ScenarioApp
-from scenarios.harness.driver import BotMessage
-from scenarios.harness.fake_discord import ChannelMessage
+from scenarios.harness.legacy.fake_discord import ChannelMessage
 from scenarios.harness.sslv_pages import LIST_URL
 
 START_LABEL = "Start"
@@ -28,13 +26,6 @@ COMMON_COLUMNS = [
     "location",
 ]
 VIDEO_CARD_COLUMNS = ["brand", "model", "memory_mb", "slot", "condition"]
-
-
-async def invoke_scrape(*, app: ScenarioApp, **options: str | int) -> BotMessage:
-    """Invoke /scrape and read the message its deferred reply became."""
-    reply = await app.discord.invoke("scrape", **options)
-    assert reply.ephemeral is True, options
-    return await app.discord.wait_for_original_response(reply=reply)
 
 
 def csv_rows(*, message: ChannelMessage) -> list[dict[str, str]]:

@@ -9,12 +9,12 @@ from collections.abc import AsyncIterator
 import pytest
 from pydantic import SecretStr
 
-from scenarios.harness import ScenarioApp, run_scenario_app
 from scenarios.harness.ids import (
     GUILD_ID,
     SCENARIO_DATABASE_NAME,
     SCENARIO_TOKEN,
 )
+from scenarios.harness.legacy.app import ScenarioApp, run_scenario_app
 from src.configs import Settings
 
 
@@ -30,7 +30,7 @@ def scenario_settings(settings: Settings) -> Settings:
 
 
 @pytest.fixture
-async def app(scenario_settings: Settings) -> AsyncIterator[ScenarioApp]:
-    """The real application, booted fresh for one scenario."""
+async def legacy_app(scenario_settings: Settings) -> AsyncIterator[ScenarioApp]:
+    """The real application behind the old Discord driver, booted fresh for one scenario."""
     async with run_scenario_app(settings=scenario_settings) as scenario_app:
         yield scenario_app
