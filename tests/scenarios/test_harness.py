@@ -4,8 +4,8 @@ from collections.abc import AsyncIterator
 from decimal import Decimal
 from typing import Any
 
-import aiohttp
 import discord
+import discord.gateway
 import discord.http
 import httpx
 import pytest
@@ -16,6 +16,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+from scenarios.harness.app import (
+    BootedApp,
+    recreate_scenario_database,
+    run_booted_app,
+    scenario_database_exists,
+)
+from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import (
@@ -24,12 +31,7 @@ from scenarios.harness.ids import (
     SCENARIO_DATABASE_NAME,
 )
 from scenarios.harness.legacy import driver
-from scenarios.harness.legacy.app import (
-    ScenarioApp,
-    recreate_scenario_database,
-    run_scenario_app,
-    scenario_database_exists,
-)
+from scenarios.harness.legacy.app import ScenarioApp
 from scenarios.harness.legacy.driver import (
     DEFERRED_REPLY,
     MESSAGE_REPLY,
@@ -37,7 +39,6 @@ from scenarios.harness.legacy.driver import (
     UPDATE_MESSAGE_REPLY,
     BotMessage,
 )
-from scenarios.harness.legacy.fake_discord import FakeDiscordServer
 from scenarios.harness.legacy.steps import step
 from scenarios.harness.sslv_pages import (
     LIST_URL,
@@ -53,6 +54,9 @@ from src.scrapers.sslv.list_parser import parse_listing_rows
 REAL_DISCORD_BASE = "https://discord.com/api/v10"
 # Fixed, not the patched driver constant: the late reply needs real I/O.
 LATE_REPLY_TIMEOUT_SECONDS = 5.0
+# A guard: a failing boot ends within about a second.
+BOOT_FAILURE_TIMEOUT_SECONDS = 10.0
+LOCAL = "127.0.0.1"
 # Long enough for a request that is not held to be answered.
 HELD_REQUEST_CHECK_SECONDS = 0.05
 SSLV_PAGE = "https://www.ss.lv/lv/scenario/sell/"
@@ -78,11 +82,19 @@ async def create_leftover_scenario_database(*, scenario_settings: Settings) -> N
         await scenario_engine.dispose()
 
 
+def assert_nothing_is_left_patched() -> None:
+    assert discord.http.Route.BASE == REAL_DISCORD_BASE
+    assert (
+        str(discord.gateway.DiscordWebSocket.DEFAULT_GATEWAY)
+        == "wss://gateway.discord.gg/"
+    )
+
+
 class TestBoot:
     async def test_migrates_scenario_database(
-        self, legacy_app: ScenarioApp, head_revision: str
+        self, booted_app: BootedApp, head_revision: str
     ) -> None:
-        async with legacy_app.session_factory() as session:
+        async with booted_app.session_factory() as session:
             assert (
                 await session.scalar(text("SELECT current_database()"))
                 == SCENARIO_DATABASE_NAME
@@ -97,7 +109,7 @@ class TestBoot:
     ) -> None:
         await create_leftover_scenario_database(scenario_settings=scenario_settings)
         async with (
-            run_scenario_app(settings=scenario_settings) as app,
+            run_booted_app(settings=scenario_settings) as app,
             app.session_factory() as session,
         ):
             assert await session.scalar(text("SELECT to_regclass('leftover')")) is None
@@ -108,9 +120,9 @@ class TestIsolation:
         self, scenario_settings: Settings
     ) -> None:
         with pytest.raises(RuntimeError, match="boom"):
-            async with run_scenario_app(settings=scenario_settings):
+            async with run_booted_app(settings=scenario_settings):
                 raise RuntimeError("boom")
-        assert discord.http.Route.BASE == REAL_DISCORD_BASE
+        assert_nothing_is_left_patched()
         assert not await scenario_database_exists(settings=scenario_settings)
 
     async def test_cleans_up_when_boot_raises(
@@ -119,11 +131,64 @@ class TestIsolation:
         mocker.patch.object(
             OverwatchBot, "setup_hook", side_effect=RuntimeError("boot boom")
         )
-        with pytest.raises(RuntimeError, match="boot boom"):
-            async with run_scenario_app(settings=scenario_settings):
-                pass
-        assert discord.http.Route.BASE == REAL_DISCORD_BASE
+        async with asyncio.timeout(BOOT_FAILURE_TIMEOUT_SECONDS):
+            with pytest.raises(RuntimeError, match="boot boom"):
+                async with run_booted_app(settings=scenario_settings):
+                    pass
+        assert_nothing_is_left_patched()
         assert not await scenario_database_exists(settings=scenario_settings)
+
+    @pytest.mark.parametrize(
+        "hangs_up",
+        [
+            pytest.param(False, id="bot waiting for an answer"),
+            pytest.param(True, id="bot sleeping before the next attempt"),
+        ],
+    )
+    async def test_cleans_up_when_the_gateway_never_connects(
+        self, scenario_settings: Settings, mocker: MockerFixture, hangs_up: bool
+    ) -> None:
+        connections: list[asyncio.StreamWriter] = []
+
+        def accept(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            connections.append(writer)
+            if hangs_up:
+                writer.close()
+
+        silent_server = await asyncio.start_server(accept, LOCAL, 0)
+        # A wait for the next attempt would outlast the guard below.
+        mocker.patch("discord.client.ExponentialBackoff.delay", return_value=3600.0)
+        port = silent_server.sockets[0].getsockname()[1]
+        mocker.patch.object(
+            FakeDiscordServer,
+            "gateway_url",
+            new_callable=mocker.PropertyMock,
+            return_value=f"ws://{LOCAL}:{port}/",
+        )
+        tasks_before = asyncio.all_tasks()
+        async with asyncio.timeout(BOOT_FAILURE_TIMEOUT_SECONDS):
+            with pytest.raises(
+                ScenarioHarnessError, match=r"did not connect .* within 0\.2 seconds"
+            ):
+                async with run_booted_app(
+                    settings=scenario_settings, connect_timeout_seconds=0.2
+                ):
+                    pass
+        assert connections, "the bot never tried the gateway"
+        for connection in connections:
+            connection.close()
+        silent_server.close()
+        assert asyncio.all_tasks() <= tasks_before
+        assert_nothing_is_left_patched()
+        assert not await scenario_database_exists(settings=scenario_settings)
+
+    async def test_leaves_no_task_of_the_bot_running(
+        self, scenario_settings: Settings
+    ) -> None:
+        tasks_before = asyncio.all_tasks()
+        async with run_booted_app(settings=scenario_settings):
+            assert asyncio.all_tasks() > tasks_before
+        assert asyncio.all_tasks() <= tasks_before
 
     async def test_unknown_route_fails_the_scenario(
         self, scenario_settings: Settings
@@ -131,59 +196,11 @@ class TestIsolation:
         with pytest.raises(
             ScenarioHarnessError, match=r"GET /api/v10/scenario/unknown"
         ):
-            async with run_scenario_app(settings=scenario_settings) as app:
+            async with run_booted_app(settings=scenario_settings) as app:
                 with pytest.raises(discord.HTTPException):
                     await app.bot.http.request(
                         discord.http.Route("GET", "/scenario/unknown")
                     )
-
-
-class TestFakeDiscordServer:
-    async def test_records_empty_json_body_on_unknown_route(self) -> None:
-        server = FakeDiscordServer()
-        await server.start()
-        try:
-            async with (
-                aiohttp.ClientSession() as client,
-                client.post(
-                    f"{server.base_url}/scenario/empty",
-                    data=b"",
-                    headers={"content-type": "application/json"},
-                ) as response,
-            ):
-                assert response.status == 404
-            [recorded] = server.unknown_requests
-            assert recorded.path == "/api/v10/scenario/empty"
-            assert recorded.body is None
-        finally:
-            await server.stop()
-
-    async def test_original_response_edits_answer_one_message(self) -> None:
-        server = FakeDiscordServer()
-        await server.start()
-        original = f"{server.base_url}/webhooks/1/scenario-token/messages/@original"
-        components = [{"type": 1, "components": []}]
-        try:
-            async with aiohttp.ClientSession() as client:
-                async with client.patch(
-                    original, json={"content": "first", "components": components}
-                ) as response:
-                    first_edit = await response.json()
-                async with client.patch(original, json={"components": []}) as response:
-                    second_edit = await response.json()
-            assert first_edit["components"] == components
-            assert (second_edit["id"], second_edit["content"]) == (
-                first_edit["id"],
-                "first",
-            )
-            assert second_edit["components"] == []
-            assert (
-                await server.wait_for_original_response(token="scenario-token")
-                == second_edit
-            )
-            assert server.unknown_requests == []
-        finally:
-            await server.stop()
 
 
 class TestInvoke:

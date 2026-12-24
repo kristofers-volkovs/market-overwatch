@@ -34,6 +34,9 @@ CHANNEL_MESSAGE_FLAGS = (
 EPHEMERAL = 1 << 6
 REPLY_FLAGS = CHANNEL_MESSAGE_FLAGS | EPHEMERAL
 DEFERRED_REPLY_FLAGS = EPHEMERAL
+# Documented: resources/message (Edit Message); flags the message already has may be
+# sent again, and of all flags only SUPPRESS_EMBEDS can be taken away.
+EDIT_FLAGS = SUPPRESS_EMBEDS | IS_COMPONENTS_V2
 
 # Documented: resources/message
 MAX_CONTENT_LENGTH = 2000
@@ -81,11 +84,22 @@ class DiscordRefusal(Exception):
             self.body["errors"] = errors
         super().__init__(f"{status} {self.body}")
 
+    def under(self, field: str) -> DiscordRefusal:
+        """The same refusal of a body that holds what was checked at `field`."""
+        errors: FieldErrors | None = self.body.get("errors")
+        return DiscordRefusal(
+            status=self.status,
+            code=self.body["code"],
+            message=self.body["message"],
+            errors={field: errors} if errors else None,
+        )
 
-def check_message(
-    *, payload: Mapping[str, Any], has_files: bool, is_edit: bool
-) -> None:
-    """Refuse a message as Discord does; every field error is listed at once."""
+
+def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
+    """Refuse a message as Discord does; every field error is listed at once.
+
+    An edit is checked as the whole message it would leave.
+    """
     content = payload.get("content") or ""
     rows = payload.get("components") or []
     refuse_field_errors(
@@ -97,9 +111,9 @@ def check_message(
         )
     )
     # Observed 2026-12-23: whitespace alone is empty.
-    # Assumed: an edit is never refused as empty.
+    # Assumed: an edit that would leave an empty message is refused like a new one.
     has_body = bool(content.strip() or rows or payload.get("embeds") or has_files)
-    if not has_body and not is_edit:
+    if not has_body:
         raise DiscordRefusal(
             status=BAD_REQUEST,
             code=EMPTY_MESSAGE,

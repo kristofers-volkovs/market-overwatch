@@ -5,6 +5,7 @@ import pytest
 from scenarios.harness.discord.rules import (
     CHANNEL_MESSAGE_FLAGS,
     DEFERRED_REPLY_FLAGS,
+    EDIT_FLAGS,
     REPLY_FLAGS,
     DiscordRefusal,
     check_commands,
@@ -206,7 +207,7 @@ EMPTY_MESSAGE = {"code": 50006, "message": "Cannot send an empty message"}
 )
 def test_refuses_as_discord_does(payload: dict[str, Any], body: dict[str, Any]) -> None:
     with pytest.raises(DiscordRefusal) as refused:
-        check_message(payload=payload, has_files=False, is_edit=False)
+        check_message(payload=payload, has_files=False)
     assert refused.value.status == 400
     assert refused.value.body == body
 
@@ -220,7 +221,7 @@ def test_lists_every_field_error() -> None:
         ],
     }
     with pytest.raises(DiscordRefusal) as refused:
-        check_message(payload=payload, has_files=False, is_edit=False)
+        check_message(payload=payload, has_files=False)
     assert refused.value.body["errors"] == {
         "content": too_long(2000),
         "components": {
@@ -282,26 +283,26 @@ def test_lists_every_field_error() -> None:
     ],
 )
 def test_accepts_the_limits(payload: dict[str, Any]) -> None:
-    check_message(payload=payload, has_files=False, is_edit=False)
+    check_message(payload=payload, has_files=False)
 
 
 def test_file_without_content_is_accepted() -> None:
-    check_message(payload={}, has_files=True, is_edit=False)
+    check_message(payload={}, has_files=True)
 
 
 def test_components_without_content_are_accepted() -> None:
-    check_message(
-        payload={"components": [row(button())]}, has_files=False, is_edit=False
+    check_message(payload={"components": [row(button())]}, has_files=False)
+
+
+def test_refusal_of_a_nested_body_names_the_field_it_is_in() -> None:
+    with pytest.raises(DiscordRefusal) as refused:
+        check_message(payload={"content": "x" * 2001}, has_files=False)
+    assert refused.value.under("data").body == invalid_form(
+        {"data": {"content": too_long(2000)}}
     )
-
-
-def test_edit_without_content_is_accepted() -> None:
-    check_message(payload={"components": []}, has_files=False, is_edit=True)
-
-
-def test_edit_is_held_to_the_limits() -> None:
-    with pytest.raises(DiscordRefusal):
-        check_message(payload={"content": "x" * 2001}, has_files=False, is_edit=True)
+    with pytest.raises(DiscordRefusal) as empty:
+        check_message(payload={}, has_files=False)
+    assert empty.value.under("data").body == EMPTY_MESSAGE
 
 
 @pytest.mark.parametrize(
@@ -320,7 +321,6 @@ def test_unknown_component_type_is_a_harness_error(
         check_message(
             payload={"content": "text", "components": components},
             has_files=False,
-            is_edit=False,
         )
 
 
@@ -348,16 +348,14 @@ def test_rule_whose_answer_is_unknown_is_a_harness_error(
     component_row: dict[str, Any], rule: str
 ) -> None:
     with pytest.raises(ScenarioHarnessError, match=rule):
-        check_message(payload=message(component_row), has_files=False, is_edit=False)
+        check_message(payload=message(component_row), has_files=False)
 
 
 def test_button_without_custom_id() -> None:
     without_custom_id = button()
     del without_custom_id["custom_id"]
     with pytest.raises(ScenarioHarnessError, match="custom_id"):
-        check_message(
-            payload=message(row(without_custom_id)), has_files=False, is_edit=False
-        )
+        check_message(payload=message(row(without_custom_id)), has_files=False)
 
 
 def refused_modal(data: dict[str, Any]) -> dict[str, Any]:
@@ -435,6 +433,7 @@ def test_modal_with_no_or_six_components(count: int) -> None:
         pytest.param(CHANNEL_MESSAGE_FLAGS, {4, 4096, 8192, 32768}, id="message"),
         pytest.param(REPLY_FLAGS, {4, 64, 4096, 8192, 32768}, id="reply"),
         pytest.param(DEFERRED_REPLY_FLAGS, {64}, id="deferred reply"),
+        pytest.param(EDIT_FLAGS, {4, 32768}, id="edit"),
     ],
 )
 def test_flags(allowed: int, accepted: set[int]) -> None:

@@ -1,0 +1,137 @@
+"""What Discord keeps: messages and interactions, and the JSON it answers them with."""
+
+import asyncio
+import itertools
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from scenarios.harness.discord.rules import EPHEMERAL
+from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, USER_ID
+
+# Documented: resources/message (Message Flags); "thinking", set by Discord alone.
+LOADING = 1 << 7
+
+# Documented: resources/message (Message Types).
+DEFAULT_MESSAGE = 0
+CHAT_INPUT_COMMAND_MESSAGE = 20
+
+# Documented: reference (Snowflakes).
+DISCORD_EPOCH_MILLISECONDS = 1420070400000
+SNOWFLAKE_COUNTER_BITS = 22
+
+
+def user_object(*, user_id: int, username: str) -> dict[str, Any]:
+    return {
+        "id": str(user_id),
+        "username": username,
+        "discriminator": "0",
+        "avatar": None,
+    }
+
+
+BOT_USER = user_object(user_id=APPLICATION_ID, username="scenario-bot") | {"bot": True}
+# The application's and the server's owner, who also starts every interaction.
+OWNER_USER = user_object(user_id=USER_ID, username="scenario-owner")
+
+
+@dataclass(slots=True, kw_only=True)
+class Message:
+    id: int
+    content: str
+    components: list[dict[str, Any]]
+    flags: int
+    files: dict[str, bytes]
+    posted_at: datetime
+    command_label: str | None  # "/overwatch add" when a command's reply
+    from_interaction: bool  # False for a channel post
+
+    @property
+    def ephemeral(self) -> bool:
+        return bool(self.flags & EPHEMERAL)
+
+    @property
+    def loading(self) -> bool:
+        return bool(self.flags & LOADING)
+
+
+@dataclass(slots=True, kw_only=True)
+class Interaction:
+    id: int
+    token: str
+    type: int
+    message: Message | None  # the message it is on, then the one it made
+    callback_type: int | None = None
+    # Set once the bot has been sent the answer to its reply; never when `expired`.
+    answered: asyncio.Event = field(default_factory=asyncio.Event)
+    expired: bool = False
+
+
+class SnowflakeSource:
+    """Ids of the current time: discord.py reads an interaction's expiry from its id."""
+
+    def __init__(self) -> None:
+        self.__counter = itertools.count()
+
+    def next(self) -> int:
+        milliseconds = int(time.time() * 1000) - DISCORD_EPOCH_MILLISECONDS
+        counter = next(self.__counter) % (1 << SNOWFLAKE_COUNTER_BITS)
+        return milliseconds << SNOWFLAKE_COUNTER_BITS | counter
+
+
+def kept_components(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Components as Discord keeps them, from what the bot sent.
+
+    Documented: components/reference, a component without an `id` gets the next number.
+    Observed 2026-12-23: `disabled: false` and `required` are left out.
+    """
+    numbers = itertools.count(1)
+
+    def kept(component: dict[str, Any]) -> dict[str, Any]:
+        result = {"id": next(numbers)} | component
+        result.pop("required", None)
+        if not result.get("disabled"):
+            result.pop("disabled", None)
+        if "components" in result:
+            result["components"] = [kept(nested) for nested in result["components"]]
+        return result
+
+    return [kept(component) for component in components]
+
+
+def message_object(*, message: Message, attachments_url: str) -> dict[str, Any]:
+    """The message as Discord answers it: the keys discord.py 2.7.1 reads."""
+    return {
+        "id": str(message.id),
+        "channel_id": str(CHANNEL_ID),
+        "type": (
+            DEFAULT_MESSAGE
+            if message.command_label is None
+            else CHAT_INPUT_COMMAND_MESSAGE
+        ),
+        "content": message.content,
+        "author": BOT_USER,
+        "attachments": [
+            {
+                # Unique in its message only.
+                "id": str(message.id + number),
+                "filename": filename,
+                "size": len(file_bytes),
+                "url": f"{attachments_url}/{message.id}/{filename}",
+                "proxy_url": f"{attachments_url}/{message.id}/{filename}",
+            }
+            for number, (filename, file_bytes) in enumerate(message.files.items(), 1)
+        ],
+        "embeds": [],
+        "mentions": [],
+        "mention_roles": [],
+        "mention_everyone": False,
+        "pinned": False,
+        "tts": False,
+        "timestamp": message.posted_at.isoformat(),
+        "edited_timestamp": None,
+        "flags": message.flags,
+        "components": message.components,
+    }

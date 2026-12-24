@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 import pytest
 from pydantic import SecretStr
 
+from scenarios.harness.app import BootedApp, run_booted_app
 from scenarios.harness.ids import (
     GUILD_ID,
     SCENARIO_DATABASE_NAME,
@@ -27,6 +28,13 @@ def scenario_settings(settings: Settings) -> Settings:
             "DISCORD_GUILD_ID": GUILD_ID,
         }
     )
+
+
+@pytest.fixture
+async def booted_app(scenario_settings: Settings) -> AsyncIterator[BootedApp]:
+    """The real application connected to the fake Discord, booted fresh for one test."""
+    async with run_booted_app(settings=scenario_settings) as app:
+        yield app
 
 
 @pytest.fixture
