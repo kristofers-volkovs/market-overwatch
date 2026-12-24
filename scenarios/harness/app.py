@@ -298,7 +298,7 @@ async def run_booted_app(
                 timeout_seconds=connect_timeout_seconds,
             )
 
-            engine = create_async_engine(settings.database_url(), poolclass=NullPool)
+            engine = create_async_engine(settings.database_url())
             teardown.push_async_callback(engine.dispose)
 
             yield BootedApp(

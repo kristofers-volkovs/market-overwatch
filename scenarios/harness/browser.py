@@ -12,13 +12,15 @@ LOCAL_HOST = "127.0.0.1"
 MISSING_BROWSER = "Executable doesn't exist"
 # A guard: whatever is acted on is known to be there.
 ACTION_TIMEOUT_MILLISECONDS = 5000
+# Nobody watches: a click waits for two frames, which need not be 1/60 second apart.
+BROWSER_ARGUMENTS = ["--disable-frame-rate-limit"]
 
 
 @asynccontextmanager
 async def launch_browser() -> AsyncGenerator[Browser]:
     async with async_playwright() as playwright:
         try:
-            browser = await playwright.chromium.launch()
+            browser = await playwright.chromium.launch(args=BROWSER_ARGUMENTS)
         except PlaywrightError as error:
             if MISSING_BROWSER not in error.message:
                 raise

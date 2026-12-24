@@ -27,7 +27,7 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 **The owner's check of the first row and of "keeps showing":** in real Discord, `/scrape` a category, pick Cena, submit `abc`, pick Cena again.
 
 - Nothing happens: both rows are confirmed. The bot then has a bug, since a refused price cannot be tried again that way.
-- The price window opens again: Discord does send it. Remove the line `if (option === shown) return;` in `drawOptions`, and turn `test_picking_the_same_option_again` in `scenarios/test_look_alike.py` round; nothing else rests on it. If the select no longer showed Cena, that row is wrong too.
+- The price window opens again: Discord does send it. Remove the line `if (option === shown) return;` in `drawOptions`, and turn point 3 of `test_modals` in `scenarios/test_look_alike.py` round; nothing else rests on it. If the select no longer showed Cena, that row is wrong too.
 
 ## Replies
 
