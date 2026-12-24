@@ -178,6 +178,20 @@ class TestFetch:
 
         assert fake_clock.sleeps == pytest.approx([MIN_DELAY_SECONDS - 1.5])
 
+    async def test_request_after_a_failed_one_waits_the_full_delay(
+        self,
+        sslv_client: SslvClient,
+        scripted_sslv: ScriptedSslvReplies,
+        fake_clock: FakeClock,
+    ) -> None:
+        scripted_sslv.queue(httpx.DecodingError("bad gzip"), html_response())
+
+        with pytest.raises(SslvError):
+            await sslv_client.fetch(url=LIST_URL)
+        await sslv_client.fetch(url=LIST_URL)
+
+        assert fake_clock.sleeps == pytest.approx([MIN_DELAY_SECONDS])
+
     async def test_cookies_are_not_sent_on_later_requests(
         self, sslv_client: SslvClient, scripted_sslv: ScriptedSslvReplies
     ) -> None:
@@ -313,6 +327,27 @@ class TestFetchRetries:
             release_retry_wait.set()
             assert await fetch_a == HTML_BODY
         assert len(scripted_sslv.requests) == 3
+
+    async def test_retry_keeps_its_distance_from_a_request_made_meanwhile(
+        self, scripted_sslv: ScriptedSslvReplies, fake_clock: FakeClock
+    ) -> None:
+        async def sleep(seconds: float) -> None:
+            await fake_clock.sleep(seconds)
+            if seconds == 5.0:
+                await asyncio.wait_for(client.fetch(url=PAGE_TWO_URL), timeout=1)
+
+        scripted_sslv.queue(httpx.Response(503), html_response(), html_response())
+        async with sslv_client_over(
+            respond=scripted_sslv.respond, clock=fake_clock, sleep=sleep
+        ) as client:
+            await client.fetch(url=LIST_URL)
+
+        assert [str(request.url) for request in scripted_sslv.requests] == [
+            LIST_URL,
+            PAGE_TWO_URL,
+            LIST_URL,
+        ]
+        assert fake_clock.sleeps == pytest.approx([5.0, MIN_DELAY_SECONDS])
 
 
 def test_sslv_error_is_a_scraper_error() -> None:
