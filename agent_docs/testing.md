@@ -109,6 +109,25 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 - A scan that sends no channel message (`/overwatch add`, `Scan N`): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the queue is done.
 - Shared helpers: `scrape_command.py` (`run_scrape`, texts, CSV columns, `csv_rows`, `csv_header`), `overwatch_command.py` (`run_overwatch_add`, `run_overwatch_list`, `table_counts`), and for both commands `filter_prompt.py` (the filter picks) and `redraw.py` (`click_to_redraw`; `require_redrawn` for an answer you already have).
 
+### Words
+
+One word per thing, in the code, the errors and here:
+
+| Word | Means |
+|------|-------|
+| **action** | what the owner does at the page: a command, click, pick or submit; named in the error when it fails |
+| **interaction** | what an action sends the bot |
+| **reply** | the bot's first response to an interaction, due within 3 seconds; `callback_type` is its kind |
+| **answer** | the message an action returns: the one the reply made or edited, else the one acted on |
+| **deferred reply** | a reply that shows "thinking" until the bot fills it |
+| **acknowledged** | a click or pick replied to with type 6: nothing changes on the page |
+| **follow-up** | a later message for the same interaction |
+| **channel message** | one the bot sends by itself, not for an interaction |
+| **redraw** | the reply edits the message acted on, at once (type 7) |
+| **refusal** | Discord turns a request down |
+| **problem** | whatever goes wrong at the fake Discord, refusals included; fails the scenario unless expected |
+| **stored** / **recorded** | as Discord has a message after its own changes / noted by the harness for a later check |
+
 ### What a scenario leaves
 
 In `scenarios/artifacts/<test name>/`, ignored by git and emptied when that scenario starts again:
