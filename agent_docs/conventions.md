@@ -80,9 +80,9 @@ All in `src.configs.exceptions` unless noted.
 | HTTP 429, 5xx, `httpx.TransportError` | `True` |
 | Other non-200, redirect, non-HTML 200, non-ss.lv URL | `False` |
 
-`SslvClient.fetch` retries a retryable failure after each wait in `RETRY_WAITS_SECONDS = (5.0, 15.0, 45.0)` (four attempts), logging a WARNING per retry, then raises the last `SslvError`. Waits run outside the gate lock; every attempt still keeps the request spacing. Non-retryable errors raise at once.
+`SpacedRequestSender` (`scrapers/sslv/request_sender.py`), which `SslvClient` and its sessions send through, retries a retryable failure after each wait in `RETRY_WAITS_SECONDS = (5.0, 15.0, 45.0)` (four attempts), logging a WARNING per retry, then raises the last `SslvError`. Waits run outside the gate lock; every attempt still keeps the request spacing. Non-retryable errors raise at once.
 
-`SslvClient.session()` is an async context manager yielding an `SslvSession` for one filtered scan's listing: `fetch` and `redirect_location` (GET, or POST a form; returns the `Location`, `SslvError` when the answer is no redirect or has no `Location`). Session requests go through the same gate and retries. Its cookies live in the session object, are read from each response's `Set-Cookie` and sent as an explicit `Cookie` header on its own requests only; the shared client's jar is cleared after every request, session or not. Closing the block drops the cookies, and a closed session refuses requests. `SslvScraper` closes it before any detail page; detail pages stay cookieless through `fetch`.
+`SslvClient.session()` is an async context manager yielding an `SslvSession` for one filtered scan's listing: `fetch` and `redirect_location` (GET, or POST a form; returns the `Location`, `SslvError` when the answer is no redirect or has no `Location`). Its cookies live in the session object, are read from each response's `Set-Cookie`, a failed attempt's included, and sent as an explicit `Cookie` header on its own requests only; the shared client's jar is cleared after every request, session or not. Closing the block drops the cookies, and a closed session refuses requests. `SslvScraper` closes it before any detail page; detail pages stay cookieless through `fetch`.
 
 ## Logging
 
