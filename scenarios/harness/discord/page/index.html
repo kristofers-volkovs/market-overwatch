@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Discord look-alike</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/page.css">
+    <script src="/page.js" defer></script>
+  </head>
+  <body>
+    <nav class="rail" aria-label="Servers"><span class="server-bubble" id="server-letter"></span></nav>
+    <aside class="sidebar">
+      <h1 id="server-name"></h1>
+      <p class="channel-link"><span class="hash">#</span><span id="channel-link"></span></p>
+      <p class="owner-panel"><span class="avatar owner" id="owner-letter"></span><span id="owner-name"></span></p>
+    </aside>
+    <main>
+      <header>
+        <span class="hash">#</span><span id="channel-name"></span>
+        <span class="look-alike-note">look-alike, not the real Discord</span>
+      </header>
+      <section id="log" role="log" aria-label="Messages"></section>
+      <div id="composer"></div>
+    </main>
+  </body>
+</html>

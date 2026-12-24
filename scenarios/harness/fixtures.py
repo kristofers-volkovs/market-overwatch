@@ -7,15 +7,23 @@ the harness tests.
 from collections.abc import AsyncIterator
 
 import pytest
+from playwright.async_api import Browser
 from pydantic import SecretStr
 
-from scenarios.harness.app import BootedApp, run_booted_app
+from scenarios.harness.app import (
+    BootedApp,
+    ScenarioApp,
+    run_booted_app,
+    run_scenario_app,
+)
+from scenarios.harness.browser import launch_browser
 from scenarios.harness.ids import (
     GUILD_ID,
     SCENARIO_DATABASE_NAME,
     SCENARIO_TOKEN,
 )
-from scenarios.harness.legacy.app import ScenarioApp, run_scenario_app
+from scenarios.harness.legacy.app import ScenarioApp as LegacyScenarioApp
+from scenarios.harness.legacy.app import run_scenario_app as run_legacy_scenario_app
 from src.configs import Settings
 
 
@@ -37,8 +45,25 @@ async def booted_app(scenario_settings: Settings) -> AsyncIterator[BootedApp]:
         yield app
 
 
+@pytest.fixture(scope="session")
+async def browser() -> AsyncIterator[Browser]:
+    async with launch_browser() as launched:
+        yield launched
+
+
 @pytest.fixture
-async def legacy_app(scenario_settings: Settings) -> AsyncIterator[ScenarioApp]:
+async def app(
+    scenario_settings: Settings, browser: Browser
+) -> AsyncIterator[ScenarioApp]:
+    """The real application and the owner at its page, booted fresh for one scenario."""
+    async with run_scenario_app(
+        settings=scenario_settings, browser=browser
+    ) as scenario_app:
+        yield scenario_app
+
+
+@pytest.fixture
+async def legacy_app(scenario_settings: Settings) -> AsyncIterator[LegacyScenarioApp]:
     """The real application behind the old Discord driver, booted fresh for one scenario."""
-    async with run_scenario_app(settings=scenario_settings) as scenario_app:
+    async with run_legacy_scenario_app(settings=scenario_settings) as scenario_app:
         yield scenario_app

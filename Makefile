@@ -1,4 +1,4 @@
-.PHONY: run run-db stop-db check lint test scenarios migrations build prod stop
+.PHONY: run run-db stop-db check lint test browser scenarios migrations build prod stop
 
 MIGRATION_VERSIONS := src/db/migrations/versions
 
@@ -25,6 +25,9 @@ lint:
 
 test: run-db
 	uv run pytest tests
+
+browser:
+	uv run playwright install chromium
 
 scenarios: run-db
 	uv run pytest scenarios

@@ -7,10 +7,11 @@ not know is a problem too, never a guess; an unexpected problem fails the scenar
 import asyncio
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 import discord
@@ -19,6 +20,7 @@ from aiohttp.typedefs import Handler
 
 from scenarios.harness.discord.body import read_payload
 from scenarios.harness.discord.gateway import FakeGateway, interaction_event
+from scenarios.harness.discord.look_alike import LookAlikePage
 from scenarios.harness.discord.problems import ProblemList
 from scenarios.harness.discord.rules import (
     CHANNEL_MESSAGE_FLAGS,
@@ -78,6 +80,9 @@ UNKNOWN_WEBHOOK = 10015
 UNKNOWN_INTERACTION = 10062
 ALREADY_ACKNOWLEDGED = 40060
 INVALID_WEBHOOK_TOKEN = 50027
+
+# What the page may show once the bot has the answer to its request.
+PAGE_CHANGE: web.RequestKey[Callable[[], None]] = web.RequestKey("page_change")
 
 HANDLED_MESSAGE_FIELDS = {"content", "components", "flags", "attachments"}
 # discord.py sends these; they change nothing a scenario can see.
@@ -172,7 +177,11 @@ class FakeDiscordServer:
         self.__runner: web.AppRunner | None = None
         self.__address: str | None = None
         self.__problems = ProblemList()
-        self.__gateway = FakeGateway(report_problem=self.__problems.report)
+        self.__gateway = FakeGateway(report_problem=self.__report_problem)
+        self.__page = LookAlikePage(
+            send_interaction=self.send_interaction,
+            report_problem=self.__report_problem,
+        )
         self.__snowflakes = SnowflakeSource()
         self.__commands: list[dict[str, Any]] = []
         self.__messages: list[Message] = []
@@ -200,6 +209,7 @@ class FakeDiscordServer:
         webhook = f"{API_PREFIX}/webhooks/{APPLICATION_ID}/{{token}}"
         router.add_post(webhook, self.__follow_up)
         router.add_patch(f"{webhook}/messages/@original", self.__edit_original)
+        self.__page.add_routes(router)
         router.add_route("*", "/{path:.*}", self.__unknown_route)
 
         self.__runner = web.AppRunner(application)
@@ -214,6 +224,7 @@ class FakeDiscordServer:
             sent.stop_deadline()
             sent.settled.set()
         # An open websocket would hold up the cleanup.
+        await self.__page.close()
         await self.__gateway.close()
         if self.__runner is not None:
             await self.__runner.cleanup()
@@ -230,6 +241,11 @@ class FakeDiscordServer:
     @property
     def page_url(self) -> str:
         return f"http://{self.__started_address()}/"
+
+    @property
+    def page(self) -> LookAlikePage:
+        """What the look-alike page is shown."""
+        return self.__page
 
     @property
     def connected(self) -> asyncio.Event:
@@ -282,6 +298,26 @@ class FakeDiscordServer:
 
         It expires on time also when the caller stops waiting.
         """
+        interaction = await self.send_interaction(
+            interaction_type=interaction_type,
+            data=data,
+            message_id=message_id,
+            command_label=command_label,
+        )
+        await self.__interactions[interaction.token].settled.wait()
+        if interaction.callback_type is None and not interaction.expired:
+            raise ScenarioHarnessError("the fake Discord stopped before any reply")
+        return interaction
+
+    async def send_interaction(
+        self,
+        *,
+        interaction_type: int,
+        data: dict[str, Any],
+        message_id: int | None,
+        command_label: str | None,
+    ) -> Interaction:
+        """Send the bot an interaction, which from now on has to be answered in time."""
         message = None if message_id is None else self.__find_message(message_id)
         interaction_id = self.__snowflakes.next()
         interaction = Interaction(
@@ -306,10 +342,11 @@ class FakeDiscordServer:
             # It never reached the bot.
             sent.stop_deadline()
             raise
-        await sent.settled.wait()
-        if interaction.callback_type is None and not interaction.expired:
-            raise ScenarioHarnessError("the fake Discord stopped before any reply")
         return interaction
+
+    def __report_problem(self, problem: str) -> None:
+        self.__problems.report(problem)
+        self.__page.announce_change()
 
     def __started_address(self) -> str:
         if self.__address is None:
@@ -324,10 +361,15 @@ class FakeDiscordServer:
 
     def __expire(self, sent: SentInteraction) -> None:
         sent.interaction.expired = True
+        self.__page.show_failure(
+            interaction=sent.interaction,
+            command_label=sent.command_label,
+            in_modal=sent.interaction.type == MODAL_SUBMIT,
+        )
         # A refused reply is already listed, and is why no reply came in time.
         if not sent.reply_refused:
             name = sent.command_label or f"of type {sent.interaction.type}"
-            self.__problems.report(
+            self.__report_problem(
                 f"interaction {name} was not answered"
                 f" within {self.__acknowledge_seconds} seconds"
             )
@@ -343,14 +385,14 @@ class FakeDiscordServer:
         try:
             response = await handler(request)
         except DiscordRefusal as refusal:
-            self.__problems.report(f"{name}: {refusal}")
+            self.__report_problem(f"{name}: {refusal}")
             response = json_answer(refusal.body, status=refusal.status)
         except ScenarioHarnessError as error:
-            self.__problems.report(f"{name}: {error}")
+            self.__report_problem(f"{name}: {error}")
             response = harness_answer(problem=str(error), status=400)
         except Exception as error:
             logger.exception("the fake Discord failed on %s", name)
-            self.__problems.report(f"{name}: {type(error).__name__}: {error}")
+            self.__report_problem(f"{name}: {type(error).__name__}: {error}")
             response = harness_answer(problem=type(error).__name__, status=400)
         if isinstance(response, web.WebSocketResponse):
             return response
@@ -359,6 +401,8 @@ class FakeDiscordServer:
             await response.write_eof()
         finally:
             # Only now: the owner must not act before the bot can know of its message.
+            if (show_change := request.get(PAGE_CHANGE)) is not None:
+                show_change()
             sent = self.__interactions.get(request.match_info.get("token", ""))
             if sent is not None and sent.interaction.callback_type is not None:
                 sent.interaction.answered.set()
@@ -383,9 +427,7 @@ class FakeDiscordServer:
     async def __unknown_route(self, request: web.Request) -> web.Response:
         text = await request.text()
         self.__record(request=request, body=text or None)
-        self.__problems.report(
-            f"unknown Discord route: {request.method} {request.path}"
-        )
+        self.__report_problem(f"unknown Discord route: {request.method} {request.path}")
         return harness_answer(problem="unknown route", status=404)
 
     async def __current_user(self, request: web.Request) -> web.Response:
@@ -421,6 +463,10 @@ class FakeDiscordServer:
             }
             for command in commands
         ]
+        show_commands: Callable[[], None] = partial(
+            self.__page.show_commands, self.__commands
+        )
+        request[PAGE_CHANGE] = show_commands
         return json_answer(self.__commands)
 
     async def __post_message(self, request: web.Request) -> web.Response:
@@ -435,7 +481,7 @@ class FakeDiscordServer:
             allowed_flags=CHANNEL_MESSAGE_FLAGS,
             from_interaction=False,
         )
-        return self.__message_answer(payload=payload, message=message)
+        return self.__message_answer(request=request, payload=payload, message=message)
 
     async def __reply_to_interaction(self, request: web.Request) -> web.Response:
         body, files = await self.__read(request)
@@ -473,6 +519,9 @@ class FakeDiscordServer:
             raise
         interaction.callback_type = callback_type
         sent.stop_deadline()
+        request[PAGE_CHANGE] = self.__change_by_reply(
+            interaction=interaction, data=data
+        )
         answer = self.__callback_answer(interaction=interaction, data=data)
         # Documented: interactions/receiving-and-responding (Create Interaction Response)
         if request.query.get("with_response") not in ("1", "true"):
@@ -521,6 +570,17 @@ class FakeDiscordServer:
         elif callback_type == OPEN_MODAL:
             check_modal(data=data)
 
+    def __change_by_reply(
+        self, *, interaction: Interaction, data: dict[str, Any]
+    ) -> Callable[[], None]:
+        if interaction.callback_type == OPEN_MODAL:
+            return partial(self.__page.open_modal, interaction=interaction, data=data)
+        return partial(
+            self.__page.show_message,
+            message=replace(message_acted_on(interaction)),
+            closes_modal=interaction.type == MODAL_SUBMIT,
+        )
+
     def __callback_answer(
         self, *, interaction: Interaction, data: dict[str, Any]
     ) -> dict[str, Any]:
@@ -562,14 +622,14 @@ class FakeDiscordServer:
                 allowed_flags=REPLY_FLAGS,
                 from_interaction=True,
             )
-        return self.__message_answer(payload=payload, message=message)
+        return self.__message_answer(request=request, payload=payload, message=message)
 
     async def __edit_original(self, request: web.Request) -> web.Response:
         payload, files = await self.__read(request)
         message = self.__original_message(request)
         self.__edit(message=message, payload=payload, files=files)
         message.flags &= ~LOADING
-        return self.__message_answer(payload=payload, message=message)
+        return self.__message_answer(request=request, payload=payload, message=message)
 
     def __original_message(self, request: web.Request) -> Message:
         """The original response of the interaction whose token the route names."""
@@ -686,6 +746,11 @@ class FakeDiscordServer:
         return answer
 
     def __message_answer(
-        self, *, payload: dict[str, Any], message: Message
+        self, *, request: web.Request, payload: dict[str, Any], message: Message
     ) -> web.Response:
+        # A copy: a later edit is not shown before it is answered either.
+        show_message: Callable[[], None] = partial(
+            self.__page.show_message, message=replace(message)
+        )
+        request[PAGE_CHANGE] = show_message
         return json_answer(self.__record_sent(payload=payload, message=message))

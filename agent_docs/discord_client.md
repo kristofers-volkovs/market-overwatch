@@ -1,0 +1,76 @@
+# Discord Client
+
+How the real Discord client behaves, as the look-alike page of the scenario tests imitates it. The page is our reading of Discord: a passing scenario proves nothing about a row that is only assumed.
+
+| Status | Means |
+|--------|-------|
+| **confirmed** | seen in the real client; date and how are given |
+| **documented** | `docs.discord.com/developers` says so; the page is named, read 2026-12-24 |
+| **ASSUMED** | neither; nobody has checked it |
+
+Nothing is confirmed yet. Found a difference in the real client: correct the row, then the page to match, and the bot if it needs it, in one piece of work.
+
+Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_alike.py`, `server.py` and `owner.py` one level up.
+
+## Selects
+
+| Behaviour | Status | Where |
+|-----------|--------|-------|
+| The same option picked again: the client sends nothing, so the bot never learns of it. `choose` raises `Discord sends nothing when the shown option is picked again` | ASSUMED, the strict reading | `drawOptions` in `page.js` |
+| A select keeps showing the picked option after a modal it opened is submitted, refused or cancelled, and after an edit that keeps its `custom_id` | ASSUMED | `pickedValues` in `page.js` |
+| What it shows is remembered in the client only, by message and `custom_id`: an edit that brings a new `custom_id` starts it empty | ASSUMED; a web search supports only that the choice is kept in the client and not at Discord | `pickedValues` in `page.js` |
+| An option sent with `default` is shown until another is picked | ASSUMED | `drawSelect` in `page.js` |
+
+**The owner's check of the first two:** in real Discord, `/scrape` a category, pick Cena, submit `abc`, pick Cena again.
+
+- Nothing happens: both rows are confirmed. The bot then has a bug, since a refused price cannot be tried again that way.
+- The price window opens again: Discord does send it. Remove the line `if (option === shown) return;` in `drawOptions`, and turn `test_picking_the_same_option_again` in `scenarios/test_look_alike.py` round; nothing else rests on it. If the select no longer showed Cena, the second row is wrong too.
+
+## Replies
+
+| Behaviour | Status | Where |
+|-----------|--------|-------|
+| The bot has 3 seconds to answer | documented: `interactions/receiving-and-responding` | `FakeDiscordServer` |
+| A command not answered in time shows `The application did not respond` | text ASSUMED | `COMMAND_FAILURE` in `page.js` |
+| A button or select not answered in time shows `This interaction failed` under its message, until the next try | text and place ASSUMED | `COMPONENT_FAILURE` in `page.js` |
+| A modal not answered in time stays open with `Something went wrong. Try again.` | ASSUMED | `MODAL_FAILURE` in `page.js` |
+| A deferred reply shows a loading state | documented: `interactions/receiving-and-responding` (callback type 5) | `drawBody` in `page.js` |
+| Its text is `<bot> is thinking…` | ASSUMED | `drawBody` in `page.js` |
+| A press acknowledged with callback type 6 shows no loading state | documented: `interactions/receiving-and-responding` | nothing is drawn |
+| Only the owner sees an ephemeral message | documented: `resources/message` (Message Flags) | the page has one reader |
+| It is tinted, with `Only you can see this • Dismiss message` under it | ASSUMED | `drawEphemeralNote` in `page.js` |
+| `<owner> used /command` stands over a command's first reply, without the options | ASSUMED | `drawCommandLine` in `page.js` |
+| A modal covers the page: nothing else can be clicked | ASSUMED | `.backdrop` in `page.css`, `require_no_modal` in `owner.py` |
+
+## Text
+
+| Behaviour | Status | Where |
+|-----------|--------|-------|
+| A bare link gets a preview; the page marks it `Link preview: <url>` | ASSUMED | `drawPreviewMarks` in `page.js` |
+| A link in `<>` gets none and is shown without the brackets | ASSUMED | `MARKS` in `page.js` |
+| No link gets one when the message has the flag `SUPPRESS_EMBEDS` | documented: `resources/message` (Message Flags) | `drawBody` in `page.js` |
+| Spaces at the start of a line are kept (the filter lines of `/scrape`, the second lines of `/overwatch list`) | ASSUMED | `.content` in `page.css` |
+| Spaces and line breaks around the whole text are cut off | ASSUMED | `__keep` in `server.py` |
+| `<t:N>` and `<t:N:f>` show a long date and a short time in the reader's zone | documented: `reference` (Message Formatting) | `drawTimestamp` in `page.js` |
+| Bold, italic, underline, strikethrough and inline code; where exactly each starts and ends | ASSUMED | `MARKS` in `page.js` |
+| Markup such as `<b>` is shown as typed | ASSUMED of Discord, held by tests here | `drawText` in `page.js` |
+
+## Commands
+
+| Behaviour | Status | Where |
+|-----------|--------|-------|
+| Typing `/` lists each command by its full name with its description, subcommands one by one | ASSUMED | `drawMenu` in `page.js` |
+| Typing on keeps the commands that start with what is typed (Discord may match more loosely, and order them otherwise) | ASSUMED | `drawMenu` in `page.js` |
+| Required options are there at once, the others are picked from a list | ASSUMED | `showCommandForm` in `page.js` |
+| A required option left empty, or a number that is none or out of its range, is not sent. The texts are the page's own | ASSUMED | `optionProblem` in `page.js` |
+
+## Not imitated
+
+Shown as typed or left out, so look at these in the real client:
+
+- Lists (`- ` and `1. ` at the start of a line, which the bot does send), headings, quotes, code blocks, spoilers, masked links, mentions, emoji names, backslash escapes, and the other timestamp styles.
+- The line naming the message that a reply to a button or select belongs to.
+- The preview of a text file's content in its attachment.
+- `Dismiss message`, and typing plain messages.
+
+Anything else the page cannot draw fails the scenario: another component type, an emoji on a component, a select of more than one option, command options with choices.

@@ -14,6 +14,7 @@ import discord.webhook.async_
 import pytest
 import yarl
 from discord import app_commands
+from playwright.async_api import Browser
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -23,6 +24,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from scenarios.harness.browser import open_local_page
+from scenarios.harness.discord.owner import DiscordOwner
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_sslv import FakeSslvSite
@@ -53,6 +56,13 @@ class BootedApp:
 
     async def wait_for_scans_to_end(self) -> None:
         await wait_for_scan_queue()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ScenarioApp(BootedApp):
+    """The booted application with the owner at the look-alike page."""
+
+    discord: DiscordOwner
 
 
 async def wait_for_scan_queue() -> None:
@@ -301,4 +311,30 @@ async def run_booted_app(
     if server.unexpected_problems:
         raise ScenarioHarnessError(
             "unexpected Discord problems:\n" + "\n".join(server.unexpected_problems)
+        )
+
+
+@asynccontextmanager
+async def run_scenario_app(
+    *, settings: Settings, browser: Browser, acknowledge_seconds: float = 3.0
+) -> AsyncGenerator[ScenarioApp]:
+    """The booted application, and its look-alike page open in the browser."""
+    async with (
+        run_booted_app(
+            settings=settings, acknowledge_seconds=acknowledge_seconds
+        ) as booted,
+        open_local_page(browser=browser) as page,
+    ):
+        owner = DiscordOwner(
+            page=page, server=booted.server, command_errors=booted.command_errors
+        )
+        await owner.open()
+        yield ScenarioApp(
+            bot=booted.bot,
+            server=booted.server,
+            sslv=booted.sslv,
+            settings=booted.settings,
+            session_factory=booted.session_factory,
+            command_errors=booted.command_errors,
+            discord=owner,
         )
