@@ -9,6 +9,7 @@ import json
 import secrets
 import signal
 import sys
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
@@ -45,10 +46,13 @@ USER_AGENT = "DiscordBot (https://docs.discord.com/developers, 1.0)"
 TIMEOUT_SECONDS = 15.0
 MAX_ATTEMPTS = 5
 RETRY_SECONDS = 1.0
-# Discord remembers a nonce for "the past few minutes".
-MAX_WAIT_AFTER_LOST_POST_SECONDS = 60.0
+# For a delete, and for a post after a lost answer: Discord remembers a nonce for
+# "the past few minutes".
+MAX_SECONDS_TO_FINISH = 60.0
 # Answers that are about the bot or the channel, not about the message.
 NOT_ALLOWED_STATUSES = (401, 403, 404)
+
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 AGREES = 0
 DIFFERS = 1
@@ -57,11 +61,18 @@ INTERRUPTED = 130
 
 type Payload = dict[str, Any]
 type Sleep = Callable[[float], Awaitable[None]]
+type Clock = Callable[[], float]
 
 
 class ContractError(Exception):
     """The check cannot go on. Never holds an httpx error's text, which may quote the
     Authorization header."""
+
+
+def say(text: str) -> None:
+    """Print, or not: a closed terminal must never keep a message from its delete."""
+    with suppress(OSError):
+        print(text, flush=True)
 
 
 class ContractSettings(BaseSettings):
@@ -147,12 +158,15 @@ class RealChannel:
     """Posts to one channel, and deletes only what it has just posted."""
 
     def __init__(
-        self, *, client: httpx.AsyncClient, channel_id: int, sleep: Sleep
+        self, *, client: httpx.AsyncClient, channel_id: int, sleep: Sleep, clock: Clock
     ) -> None:
         self.__client = client
         self.__channel_path = f"channels/{channel_id}"
         self.__messages_path = f"{self.__channel_path}/messages"
         self.__sleep = sleep
+        self.__clock = clock
+        # While waiting to post what Discord has surely not taken yet.
+        self.__nothing_to_delete = False
         self.__refused = 0
         self.__posted = 0
         self.__deleted = 0
@@ -180,12 +194,15 @@ class RealChannel:
     async def try_message(self, payload: Payload) -> httpx.Response:
         """Discord's answer to the message, which is gone again by then.
 
-        A cancelled caller too waits until the message is deleted.
+        A cancelled caller too waits until the message is deleted; one not posted yet
+        is not posted any more.
         """
         exchange = asyncio.create_task(self.__post_and_delete(payload))
         try:
             response = await asyncio.shield(exchange)
         except asyncio.CancelledError:
+            if self.__nothing_to_delete:
+                exchange.cancel()
             # Its failure has been printed, and the cancellation goes first.
             with suppress(ContractError):
                 await exchange
@@ -211,7 +228,8 @@ class RealChannel:
             )
             message_id = response.json()["id"] if response.is_success else None
         except BaseException:
-            print("A message without a known id may be left: look at the channel.")
+            if not self.__nothing_to_delete:
+                say("A message without a known id may be left: look at the channel.")
             raise
         if message_id is None:
             self.__refused += 1
@@ -229,9 +247,7 @@ class RealChannel:
             if not response.is_success and response.status_code != 404:
                 raise ContractError(f"Discord refused a delete: {described(response)}")
         except BaseException:
-            print(
-                f"Message {message_id} may still be in the channel: delete it by hand."
-            )
+            say(f"Message {message_id} may still be in the channel: delete it by hand.")
             raise
         self.__deleted += 1
 
@@ -241,43 +257,47 @@ class RealChannel:
         """Ask until Discord answers; not at all, too busy and 5xx are no answers."""
         problem = ""
         wait_seconds = 0.0
-        post_may_be_kept = False
-        waited_since_lost_post = 0.0
+        # None while asking again later does no harm.
+        finish_by = self.__finish_by() if method == "DELETE" else None
         for attempt in range(MAX_ATTEMPTS):
             if attempt:
-                if post_may_be_kept:
-                    waited_since_lost_post += wait_seconds
-                if waited_since_lost_post > MAX_WAIT_AFTER_LOST_POST_SECONDS:
-                    # With its nonce forgotten, the message would be made twice.
+                if finish_by is not None and self.__clock() + wait_seconds > finish_by:
                     raise ContractError(
-                        f"Too long a wait to ask for a lost {method} again: {problem}"
+                        f"No answer from Discord to a {method} in time: {problem}"
                     )
+                self.__nothing_to_delete = method == "POST" and finish_by is None
                 await self.__sleep(wait_seconds)
+                self.__nothing_to_delete = False
             wait_seconds = RETRY_SECONDS
             try:
                 response = await self.__client.request(method, path, json=body)
             except httpx.RequestError as error:
                 problem = type(error).__name__
-                post_may_be_kept = method == "POST"
-                continue
-            if response.status_code == 429:
-                wait_seconds = seconds_to_wait(response)
-            elif response.is_server_error:
-                post_may_be_kept = method == "POST"
             else:
-                return response
-            problem = f"status {response.status_code}"
+                problem = f"status {response.status_code}"
+                if response.status_code == 429:
+                    wait_seconds = seconds_to_wait(response)
+                    continue
+                if not response.is_server_error:
+                    return response
+            # The message may have been made all the same.
+            if method == "POST" and finish_by is None:
+                finish_by = self.__finish_by()
         raise ContractError(
             f"No answer from Discord to a {method} in {MAX_ATTEMPTS} tries: {problem}"
         )
 
+    def __finish_by(self) -> float:
+        return self.__clock() + MAX_SECONDS_TO_FINISH
+
 
 def seconds_to_wait(limited: httpx.Response) -> float:
     """What a 429 says; one from in front of Discord may be no JSON."""
-    try:
+    with suppress(ValueError, KeyError, TypeError):
         return float(limited.json()["retry_after"])
-    except ValueError, KeyError, TypeError:
-        return RETRY_SECONDS
+    with suppress(ValueError, KeyError):
+        return float(limited.headers["Retry-After"])
+    return RETRY_SECONDS
 
 
 def body_of(response: httpx.Response) -> Any:
@@ -298,18 +318,21 @@ async def find_differences(
     channel_id: int,
     recorded: Sequence[SentMessage],
     sleep: Sleep = asyncio.sleep,
+    clock: Clock = time.monotonic,
 ) -> list[str]:
     """Where real Discord and the fake disagree, each naming the rule or message.
 
     Printed as they are found: a run that stops early still shows them.
     """
-    channel = RealChannel(client=client, channel_id=channel_id, sleep=sleep)
+    channel = RealChannel(
+        client=client, channel_id=channel_id, sleep=sleep, clock=clock
+    )
     await channel.require_approved()
     differences: list[str] = []
 
     def report(found: Sequence[str]) -> None:
         for difference in found:
-            print(difference)
+            say(difference)
         differences.extend(found)
 
     try:
@@ -320,7 +343,7 @@ async def find_differences(
             response = await channel.try_message(message_to_send(sent))
             report(message_differences(name=name, sent=sent, response=response))
     finally:
-        print(channel.summary)
+        say(channel.summary)
     return differences
 
 
@@ -441,21 +464,22 @@ def read_recorded_messages(directory: Path) -> list[SentMessage]:
     return recorded
 
 
-def stop_on_termination() -> None:
-    """Let SIGTERM and SIGHUP stop the running task as asyncio lets Ctrl+C.
+def stop_on_signals() -> None:
+    """Let the first signal cancel the running task, and ignore the others.
 
-    The first one cancels it, the second one waits for nothing.
+    Below `make` and `uv run` one stop arrives several times. What is left to do ends
+    by itself: see `MAX_SECONDS_TO_FINISH`.
     """
     task = asyncio.current_task()
     assert task is not None
 
     def stop() -> None:
-        if task.cancelling():
-            raise KeyboardInterrupt
-        task.cancel()
+        if not task.cancelling():
+            task.cancel()
+            say("Stopping: a message under way is deleted first.")
 
-    for termination in (signal.SIGTERM, signal.SIGHUP):
-        asyncio.get_running_loop().add_signal_handler(termination, stop)
+    for stop_signal in STOP_SIGNALS:
+        asyncio.get_running_loop().add_signal_handler(stop_signal, stop)
 
 
 async def compare_with_discord(
@@ -465,7 +489,7 @@ async def compare_with_discord(
     recorded: Sequence[SentMessage],
     transport: httpx.AsyncBaseTransport | None,
 ) -> list[str]:
-    stop_on_termination()
+    stop_on_signals()
     async with httpx.AsyncClient(
         base_url=API_URL,
         headers={
@@ -484,7 +508,7 @@ def check_settings(*, settings: ContractSettings) -> int:
     """The exit code; `make discord-contract` asks before it runs the scenarios."""
     if settings.DISCORD_CONTRACT_CHANNEL_ID is not None:
         return AGREES
-    print("Set DISCORD_CONTRACT_CHANNEL_ID in .env to a channel the bot may post in.")
+    say("Set DISCORD_CONTRACT_CHANNEL_ID in .env to a channel the bot may post in.")
     return NO_CHANNEL
 
 
@@ -508,14 +532,14 @@ def run_contract(
             )
         )
     except ContractError as error:
-        print(error)
+        say(str(error))
         return DIFFERS
     except KeyboardInterrupt, asyncio.CancelledError:
-        print("Stopped.")
+        say("Stopped.")
         return INTERRUPTED
     if differences:
         return DIFFERS
-    print("No difference between Discord and the fake.")
+    say("No difference between Discord and the fake.")
     return AGREES
 
 

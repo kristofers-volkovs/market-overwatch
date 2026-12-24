@@ -1,6 +1,8 @@
 """`make discord-contract` with `httpx.MockTransport` playing real Discord."""
 
 import asyncio
+import errno
+import io
 import json
 import signal
 from collections.abc import Awaitable, Callable, Sequence
@@ -32,7 +34,6 @@ CHANNEL_ID = 700
 TOKEN = "secret-token"
 CHANNEL_PATH = f"/api/v10/channels/{CHANNEL_ID}"
 MESSAGES_PATH = f"{CHANNEL_PATH}/messages"
-STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
 SILENT = 4096
 UNKNOWN_MESSAGE = {"code": 10008, "message": "Unknown Message"}
 
@@ -49,11 +50,15 @@ class RealDiscord:
         self.deleted: list[str] = []
         self.given_ids: set[str] = set()
         self.waits: list[float] = []
+        self.seconds_in_requests = 0.0
         self.interfere: Callable[[httpx.Request], Answer] = lambda _request: None
         self.transport = httpx.MockTransport(self.__handle)
 
     async def sleep(self, seconds: float) -> None:
         self.waits.append(seconds)
+
+    def clock(self) -> float:
+        return sum(self.waits) + self.seconds_in_requests
 
     async def differences(self, *recorded: SentMessage) -> list[str]:
         async with httpx.AsyncClient(
@@ -64,6 +69,7 @@ class RealDiscord:
                 channel_id=CHANNEL_ID,
                 recorded=recorded,
                 sleep=self.sleep,
+                clock=self.clock,
             )
 
     async def __handle(self, request: httpx.Request) -> httpx.Response:
@@ -466,23 +472,44 @@ async def test_stops_when_the_bot_may_not_post(
     assert [request.method for request in discord.requests] == ["GET", "POST"]
 
 
-@pytest.mark.parametrize("stop_signal", STOP_SIGNALS)
+class BrokenOutput(io.StringIO):
+    """What a closed terminal leaves: every write fails."""
+
+    def write(self, _text: str) -> int:
+        raise OSError(errno.EIO, "Input/output error")
+
+
+@pytest.mark.parametrize("output_is_broken", [False, True])
+@pytest.mark.parametrize(
+    "stop_signals",
+    [
+        pytest.param([signal.SIGINT] * 2, id="SIGINT twice"),
+        pytest.param([signal.SIGTERM] * 2, id="SIGTERM twice"),
+        pytest.param([signal.SIGHUP] * 2, id="SIGHUP twice"),
+        pytest.param([signal.SIGHUP] * 4, id="SIGHUP four times"),
+        pytest.param([signal.SIGHUP, signal.SIGTERM, signal.SIGINT], id="one of each"),
+    ],
+)
 @pytest.mark.parametrize("method", ["POST", "DELETE"])
-def test_stopped_by_a_signal_still_deletes_the_message(
+def test_repeated_signals_still_let_the_message_be_deleted(
     *,
     discord: RealDiscord,
     settings: ContractSettings,
     artifacts: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     method: str,
-    stop_signal: signal.Signals,
+    stop_signals: list[signal.Signals],
+    output_is_broken: bool,
 ) -> None:
     stopped_at: list[str] = []
 
-    async def answer_later(request: httpx.Request) -> httpx.Response:
-        # Lets the cancellation arrive while the request is under way.
-        for _ in range(10):
-            await asyncio.sleep(0)
+    async def answer_late(request: httpx.Request) -> httpx.Response:
+        for stop_signal in stop_signals:
+            signal.raise_signal(stop_signal)
+            # Lets each one arrive on its own while the request is under way.
+            for _ in range(10):
+                await asyncio.sleep(0)
         return discord.answer(request)
 
     def stop(request: httpx.Request) -> Answer:
@@ -490,10 +517,11 @@ def test_stopped_by_a_signal_still_deletes_the_message(
         if stopped_at or request.method != method or not is_accepted:
             return None
         stopped_at.append(method)
-        signal.raise_signal(stop_signal)
-        return answer_later(request)
+        return answer_late(request)
 
     discord.interfere = stop
+    if output_is_broken:
+        monkeypatch.setattr("sys.stdout", BrokenOutput())
     exit_code = run_contract(
         settings=settings, artifacts_directory=artifacts, transport=discord.transport
     )
@@ -502,45 +530,47 @@ def test_stopped_by_a_signal_still_deletes_the_message(
     assert discord.in_channel == {}
     assert discord.deleted
     assert discord.requests[-1].method == "DELETE"
-    assert "Stopped." in capsys.readouterr().out
+    if not output_is_broken:
+        output = capsys.readouterr().out
+        assert output.count("Stopping") == 1
+        assert "Stopped." in output
 
 
-@pytest.mark.parametrize("stop_signal", STOP_SIGNALS)
-@pytest.mark.parametrize(
-    ("method", "said"),
-    [
-        ("POST", "A message without a known id may be left"),
-        ("DELETE", "may still be in the channel"),
-    ],
-)
-def test_second_signal_says_what_may_be_left(
+def test_stopped_while_told_to_wait_posts_nothing_more(
     *,
     discord: RealDiscord,
     settings: ContractSettings,
     artifacts: Path,
     capsys: pytest.CaptureFixture[str],
-    method: str,
-    said: str,
-    stop_signal: signal.Signals,
 ) -> None:
-    async def never_answer() -> httpx.Response:
-        loop = asyncio.get_running_loop()
-        loop.call_soon(signal.raise_signal, stop_signal)
-        loop.call_later(0.01, signal.raise_signal, stop_signal)
-        await asyncio.Event().wait()
-        raise AssertionError("waited for ever")
+    async def limit_and_stop() -> httpx.Response:
+        asyncio.get_running_loop().call_later(0.01, signal.raise_signal, signal.SIGTERM)
+        return httpx.Response(429, json={"retry_after": 300.0})
 
-    def hold(request: httpx.Request) -> Answer:
-        return never_answer() if request.method == method else None
-
-    discord.interfere = hold
+    discord.interfere = lambda request: (
+        limit_and_stop() if request.method == "POST" else None
+    )
     exit_code = run_contract(
         settings=settings, artifacts_directory=artifacts, transport=discord.transport
     )
     assert exit_code == 130
-    output = capsys.readouterr().out
-    assert said in output
-    assert all(f"Message {message_id} " in output for message_id in discord.in_channel)
+    assert [request.method for request in discord.requests] == ["GET", "POST"]
+    assert "may be left" not in capsys.readouterr().out
+
+
+def test_broken_output_does_not_stop_the_check(
+    *,
+    discord: RealDiscord,
+    settings: ContractSettings,
+    artifacts: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sys.stdout", BrokenOutput())
+    exit_code = run_contract(
+        settings=settings, artifacts_directory=artifacts, transport=discord.transport
+    )
+    assert exit_code == 0
+    assert discord.in_channel == {}
 
 
 def test_command_agrees(
@@ -693,6 +723,43 @@ async def test_long_wait_after_a_lost_answer_stops(
     assert "A message without a known id may be left" in capsys.readouterr().out
 
 
+async def test_time_in_requests_counts_after_a_lost_answer(
+    discord: RealDiscord,
+) -> None:
+    posts: list[httpx.Request] = []
+
+    def lose_slowly(request: httpx.Request) -> httpx.Response | None:
+        if request.method != "POST":
+            return None
+        posts.append(request)
+        discord.seconds_in_requests += 35.0
+        raise httpx.ReadTimeout("too slow")
+
+    discord.interfere = lose_slowly
+    with pytest.raises(ContractError, match="ReadTimeout"):
+        await discord.differences()
+    # 36 seconds after the first answer was lost, then 72.
+    assert len(posts) == 3
+
+
+async def test_long_wait_at_a_delete_prints_the_message_id(
+    discord: RealDiscord, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def limit_deletes(request: httpx.Request) -> httpx.Response | None:
+        if request.method != "DELETE":
+            return None
+        return httpx.Response(429, json={"retry_after": 3600.0})
+
+    discord.interfere = limit_deletes
+    with pytest.raises(ContractError, match="429"):
+        await discord.differences()
+    [message_id] = discord.in_channel
+    assert f"Message {message_id} may still be in the channel" in (
+        capsys.readouterr().out
+    )
+    assert discord.waits == []
+
+
 async def test_long_wait_without_a_lost_answer_is_waited_out(
     discord: RealDiscord,
 ) -> None:
@@ -708,18 +775,30 @@ async def test_long_wait_without_a_lost_answer_is_waited_out(
     assert discord.waits == [300.0]
 
 
-async def test_429_without_json_is_tried_again(discord: RealDiscord) -> None:
+@pytest.mark.parametrize(
+    ("headers", "seconds"),
+    [
+        pytest.param({}, 1.0, id="no header"),
+        pytest.param({"Retry-After": "7"}, 7.0, id="seconds"),
+        pytest.param(
+            {"Retry-After": "Thu, 24 Dec 2026 12:00:00 GMT"}, 1.0, id="a date"
+        ),
+    ],
+)
+async def test_429_without_json_is_tried_again(
+    *, discord: RealDiscord, headers: dict[str, str], seconds: float
+) -> None:
     limited: list[httpx.Request] = []
 
     def limit_the_first(request: httpx.Request) -> httpx.Response | None:
         if limited:
             return None
         limited.append(request)
-        return httpx.Response(429, text="<html>Slow down</html>")
+        return httpx.Response(429, text="<html>Slow down</html>", headers=headers)
 
     discord.interfere = limit_the_first
     assert await discord.differences() == []
-    assert discord.waits == [1.0]
+    assert discord.waits == [seconds]
 
 
 async def test_refusal_without_json_is_a_difference(discord: RealDiscord) -> None:
