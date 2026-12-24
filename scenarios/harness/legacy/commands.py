@@ -56,6 +56,6 @@ async def set_condition_used(*, app: ScenarioApp, prompt: BotMessage) -> BotMess
 async def add_price_and_condition(
     *, app: ScenarioApp, prompt: BotMessage
 ) -> BotMessage:
-    """Cena max PRICE_MAXIMUM and Stāv. lietota; the prompt as last redrawn."""
-    prompt = await set_price_maximum(app=app, prompt=prompt)
-    return await set_condition_used(app=app, prompt=prompt)
+    """Stāv. lietota, then Cena max PRICE_MAXIMUM; the prompt as last redrawn."""
+    prompt = await set_condition_used(app=app, prompt=prompt)
+    return await set_price_maximum(app=app, prompt=prompt)

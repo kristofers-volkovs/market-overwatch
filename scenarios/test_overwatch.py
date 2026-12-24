@@ -114,7 +114,7 @@ async def test_overwatch_target(legacy_app: ScenarioApp) -> None:
     1. Boot: /overwatch is registered with subcommands add (url, search) and
        list.
     2. /overwatch add url:<video>: the prompt heading names the list with no
-       page count and has an Add button; Cena max 300 and Stāv. lietota, Add:
+       page count and has an Add button; Stāv. lietota and Cena max 300, Add:
        the confirmation. No channel message arrives. After the scan: one
        target holding both filters and the list URL; one deep, finished scan
        with N new products (N the saved filtered page's ads); N products of
@@ -217,8 +217,8 @@ async def test_overwatch_target(legacy_app: ScenarioApp) -> None:
         counts_before = await table_counts(app=legacy_app)
         requests_before = len(legacy_app.sslv.requests)
         prompt = await invoke_overwatch_add(app=legacy_app, url=LIST_URL)
-        prompt = await set_condition_used(app=legacy_app, prompt=prompt)
         prompt = await set_price_maximum(app=legacy_app, prompt=prompt)
+        prompt = await set_condition_used(app=legacy_app, prompt=prompt)
         refused = await legacy_app.discord.click(message=prompt, label=ADD_LABEL)
         assert refused.content == DUPLICATE_TARGET_MESSAGE
         await legacy_app.wait_for_scans_to_end()
