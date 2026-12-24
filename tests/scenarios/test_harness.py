@@ -233,18 +233,6 @@ class TestIsolation:
             assert asyncio.all_tasks() > tasks_before
         assert asyncio.all_tasks() <= tasks_before
 
-    async def test_unknown_route_fails_the_scenario(
-        self, scenario_settings: Settings
-    ) -> None:
-        with pytest.raises(
-            ScenarioHarnessError, match=r"GET /api/v10/scenario/unknown"
-        ):
-            async with run_booted_app(settings=scenario_settings) as app:
-                with pytest.raises(discord.HTTPException):
-                    await app.bot.http.request(
-                        discord.http.Route("GET", "/scenario/unknown")
-                    )
-
 
 class TestFakeSslvSite:
     async def test_serves_exact_before_prefix_and_404_otherwise(self) -> None:

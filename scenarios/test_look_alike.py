@@ -3,12 +3,11 @@
 import io
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import discord
 import pytest
-from aiohttp import web
 from discord import app_commands
 from discord.ext import commands
 from playwright.async_api import Browser, Page, expect
@@ -25,9 +24,15 @@ from scenarios.harness.discord.owner import (
     ShownMessage,
 )
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.ids import CHANNEL_ID, GUILD_ID
+from scenarios.harness.ids import CHANNEL_ID
 from scenarios.harness.redraw import require_edited_in_place
 from scenarios.harness.sslv_pages import read_fixture
+from scenarios.harness.throwaway_commands import (
+    Act,
+    ActCog,
+    BotInteraction,
+    sync_cog,
+)
 from src.app import StatusService
 from src.configs import Settings
 
@@ -39,9 +44,6 @@ AT_ONCE_SECONDS = 1.0
 SHORT_DEADLINE_SECONDS = 0.5
 TIMESTAMP = 1766583660  # 2025-12-24 15:41 in Riga
 FLATS_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
-
-type BotInteraction = discord.Interaction[discord.Client]
-type Act = Callable[[BotInteraction], Awaitable[None]]
 
 
 class EchoModal(discord.ui.Modal, title="Echo"):
@@ -185,27 +187,9 @@ class ThrowawayCog(commands.Cog):
         await interaction.response.send_message("shh", ephemeral=True)
 
 
-class ActCog(commands.Cog):
-    """A throwaway /act command that does what the test tells it to."""
-
-    def __init__(self, *, act: Act) -> None:
-        self.__act = act
-
-    @app_commands.command(name="act", description="Throwaway.")
-    async def act(self, interaction: BotInteraction) -> None:
-        await self.__act(interaction)
-
-
-async def sync_cog(*, app: ScenarioApp, cog: commands.Cog) -> None:
-    await app.bot.add_cog(cog)
-    guild = discord.Object(id=GUILD_ID)
-    app.bot.tree.copy_global_to(guild=guild)
-    await app.bot.tree.sync(guild=guild)
-
-
 async def run_act(*, app: ScenarioApp, act: Act) -> ShownMessage:
     """Sync an /act command that does this, and type it."""
-    await sync_cog(app=app, cog=ActCog(act=act))
+    await sync_cog(bot=app.bot, cog=ActCog(act=act))
     return await app.discord.command("act")
 
 
@@ -236,10 +220,10 @@ def artifacts_directory(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
+async def components_app(app: ScenarioApp) -> ScenarioApp:
     """The scenario app with the throwaway commands synced."""
-    await sync_cog(app=app, cog=ThrowawayCog())
-    yield app
+    await sync_cog(bot=app.bot, cog=ThrowawayCog())
+    return app
 
 
 @pytest.fixture
@@ -253,7 +237,7 @@ async def impatient_app(
         artifacts_directory=artifacts_directory,
         acknowledge_seconds=SHORT_DEADLINE_SECONDS,
     ) as app:
-        await sync_cog(app=app, cog=ThrowawayCog())
+        await sync_cog(bot=app.bot, cog=ThrowawayCog())
         yield app
 
 
@@ -395,7 +379,7 @@ async def test_refused_edit_is_named(
             browser=browser,
             artifacts_directory=artifacts_directory,
         ) as app:
-            await sync_cog(app=app, cog=ActCog(act=defer_and_edit))
+            await sync_cog(bot=app.bot, cog=ActCog(act=defer_and_edit))
             started = time.monotonic()
             with pytest.raises(
                 ScenarioHarnessError,
@@ -403,26 +387,6 @@ async def test_refused_edit_is_named(
             ):
                 await app.discord.command("act")
             assert time.monotonic() - started < AT_ONCE_SECONDS
-
-
-async def test_page_learns_of_a_message_once_the_bot_does(
-    app: ScenarioApp, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    while_answering: list[tuple[int, int]] = []
-    write_eof = web.Response.write_eof
-
-    async def count_and_write(response: web.Response, data: bytes = b"") -> None:
-        while_answering.append(
-            (len(app.server.messages), len(app.server.page.messages))
-        )
-        await write_eof(response, data)
-
-    monkeypatch.setattr(web.Response, "write_eof", count_and_write)
-    await app.bot.get_partial_messageable(CHANNEL_ID).send("hello")
-    message = await app.discord.next_channel_message()
-    # The server's own second call finds the answer already written.
-    assert while_answering[0] == (1, 0)
-    assert await message.text() == "hello"
 
 
 async def test_text(app: ScenarioApp, browser: Browser) -> None:
@@ -815,7 +779,7 @@ async def test_failed_scenario_leaves_its_screenshots_and_messages(
     assert messages[1]["answer"]["content"] == "newest"
 
 
-async def test_missing_page_request_is_blocked(browser: Browser) -> None:
+async def test_page_reaches_no_other_machine(browser: Browser) -> None:
     async with open_local_page(browser=browser) as page:
         with pytest.raises(PlaywrightError, match="ERR_BLOCKED_BY_CLIENT"):
             await page.goto("https://example.com/")

@@ -119,7 +119,7 @@ In `scenarios/artifacts/<test name>/`, ignored by git and emptied when that scen
 ### What fails a scenario besides its asserts
 
 - **A problem at the fake Discord:** a request Discord would refuse, an interaction not answered within 3 seconds, a second reply, an unknown route, message field, component or callback type, and whatever the page cannot draw. An action under way fails at once and names it; otherwise the teardown does. A scenario that wants one wraps the action in `with app.server.expecting_problem(match="..."):`, a regular expression; no matching problem is an error too.
-- **An error raised in a button, select or modal callback**, before or after it answered: `callback of <view>: <error>`, a problem like those above, so `expecting_problem` takes it too; for an error after the answer, also `await wait_for_handlers(timeout_seconds=...)` (`harness/app.py`) inside the block, since the action returns at the answer. Left out are a request Discord refused, which is a problem already, and a view with an `on_error` of its own, such as the `/overwatch` list: there the bot answers the owner, with a follow-up if it had answered before (`next_follow_up()`).
+- **An error raised in a button, select or modal callback**, before or after it answered: `callback of <view>: <error>`, a problem like those above, so `expecting_problem` takes it too; for an error after the answer, also `await wait_for_handlers()` (`harness/app.py`) inside the block, since the action returns at the answer. Left out are a request Discord refused, which is a problem already, and a view with an `on_error` of its own, such as the `/overwatch` list: there the bot answers the owner, with a follow-up if it had answered before (`next_follow_up()`).
 - **An interaction handler still running 5 seconds after the last step.**
 - **A bot that stopped by itself.**
 
@@ -135,7 +135,7 @@ An error a command raised is logged by the bot, kept in `app.command_errors` and
 
 ### Testing the harness
 
-Fixtures are in `scenarios/harness/fixtures.py`, a plugin the root `conftest.py` registers: `scenario_settings`, `browser` (one per run), `artifacts_directory`, `app`, and `booted_app` (`BootedApp`: everything but the page and steps) for tests without a browser, which talk to the bot with `app.server.interact(...)`. The context managers behind them, `run_booted_app` and `run_scenario_app` (`harness/app.py`), take a shorter deadline. Tests of the harness in `scenarios/` override `artifacts_directory`, so that their messages never reach `make discord-contract`.
+Fixtures are in `scenarios/harness/fixtures.py`, a plugin the root `conftest.py` registers: `scenario_settings`, `browser` (one per run), `artifacts_directory`, `app`, and `booted_app` (`BootedApp`: everything but the page and steps) for tests without a browser, which talk to the bot with `app.server.interact(...)`. The context managers behind them, `run_booted_app` and `run_scenario_app` (`harness/app.py`), take a shorter deadline. Tests of the harness in `scenarios/` override `artifacts_directory`, so that their messages never reach `make discord-contract`. A test that needs the bot to do something it does not do gives it to an `/act` command: `sync_cog(bot=app.bot, cog=ActCog(act=...))` (`harness/throwaway_commands.py`).
 
 ## Layout
 

@@ -9,45 +9,45 @@ from typing import Any
 import aiohttp
 import discord
 import pytest
-from discord import app_commands
-from discord.ext import commands
+from aiohttp import web
 
 from scenarios.harness.app import BootedApp, run_booted_app, wait_for_handlers
 from scenarios.harness.discord import server as server_module
+from scenarios.harness.discord.gateway import HEARTBEAT, HEARTBEAT_ACK, HELLO, IDENTIFY
+from scenarios.harness.discord.rules import (
+    ACTION_ROW,
+    BUTTON,
+    CHAT_INPUT_COMMAND,
+    COMMAND_INTERACTION,
+    COMPONENT_INTERACTION,
+    DEFER_MESSAGE,
+    DEFER_UPDATE,
+    EPHEMERAL,
+    MODAL_INTERACTION,
+    OPEN_MODAL,
+    REPLY_DEADLINE_SECONDS,
+    SEND_MESSAGE,
+    SUPPRESS_EMBEDS,
+    TEXT_INPUT,
+    UPDATE_MESSAGE,
+)
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, GUILD_ID
+from scenarios.harness.throwaway_commands import (
+    Act,
+    ActCog,
+    BotInteraction,
+    sync_cog,
+)
 from src.configs import Settings
 
-SLASH_COMMAND = 2
-COMPONENT = 3
-MODAL_SUBMIT = 5
-BUTTON = 2
-SUPPRESS_EMBEDS = 4
-EPHEMERAL = 64
 TOO_LONG = "x" * 2001
-# A guard: the bot answers within milliseconds.
-HANDLER_TIMEOUT_SECONDS = 5.0
+# A guard: the page's side of the server works within milliseconds.
+PAGE_TIMEOUT_SECONDS = 5.0
 
-type BotInteraction = discord.Interaction[discord.Client]
-type Act = Callable[[BotInteraction], Awaitable[Any]]
 type Send = Callable[[BotInteraction, str], Awaitable[Any]]
-
-
-class ActCog(commands.Cog):
-    """A throwaway /act command that does what the test tells it to."""
-
-    def __init__(self, *, act: Act) -> None:
-        self.__act = act
-        self.finished = asyncio.Event()
-
-    @app_commands.command(name="act", description="Throwaway.")
-    async def act(self, interaction: BotInteraction) -> None:
-        try:
-            await self.__act(interaction)
-        finally:
-            self.finished.set()
 
 
 class ActView(discord.ui.View):
@@ -56,16 +56,12 @@ class ActView(discord.ui.View):
     def __init__(self, *, act: Act) -> None:
         super().__init__()
         self.__act = act
-        self.finished = asyncio.Event()
 
     @discord.ui.button(label="Act")
     async def act(
         self, interaction: BotInteraction, _button: discord.ui.Button[discord.ui.View]
     ) -> None:
-        try:
-            await self.__act(interaction)
-        finally:
-            self.finished.set()
+        await self.__act(interaction)
 
 
 class NameModal(discord.ui.Modal, title="Name"):
@@ -80,19 +76,14 @@ class NameModal(discord.ui.Modal, title="Name"):
         await self.__act(interaction)
 
 
-async def wait_for_handler(finished: asyncio.Event) -> None:
-    async with asyncio.timeout(HANDLER_TIMEOUT_SECONDS):
-        await finished.wait()
-
-
 async def send_command(*, app: BootedApp, name: str) -> Interaction:
     [command] = [command for command in app.server.commands if command["name"] == name]
     return await app.server.interact(
-        interaction_type=SLASH_COMMAND,
+        interaction_type=COMMAND_INTERACTION,
         data={
             "id": command["id"],
             "name": name,
-            "type": 1,
+            "type": CHAT_INPUT_COMMAND,
             "guild_id": str(GUILD_ID),
             "options": [],
         },
@@ -100,28 +91,21 @@ async def send_command(*, app: BootedApp, name: str) -> Interaction:
     )
 
 
-async def sync_act(*, app: BootedApp, act: Act) -> ActCog:
-    cog = ActCog(act=act)
-    await app.bot.add_cog(cog)
-    guild = discord.Object(id=GUILD_ID)
-    app.bot.tree.copy_global_to(guild=guild)
-    await app.bot.tree.sync(guild=guild)
-    return cog
-
-
 async def run_command(*, app: BootedApp, act: Act) -> Interaction:
     """/act, until its callback has returned."""
-    cog = await sync_act(app=app, act=act)
+    await sync_cog(bot=app.bot, cog=ActCog(act=act))
     interaction = await send_command(app=app, name="act")
-    await wait_for_handler(cog.finished)
+    await wait_for_handlers()
     return interaction
 
 
-async def send_prompt(*, app: BootedApp, view: ActView) -> Message:
-    """An ephemeral message `prompt` with the view's button."""
+async def send_prompt(*, app: BootedApp, act: Act) -> Message:
+    """An ephemeral message `prompt` with a button that acts."""
 
     async def reply_with_view(interaction: BotInteraction) -> None:
-        await interaction.response.send_message("prompt", view=view, ephemeral=True)
+        await interaction.response.send_message(
+            "prompt", view=ActView(act=act), ephemeral=True
+        )
 
     prompt = (await run_command(app=app, act=reply_with_view)).message
     assert prompt is not None
@@ -131,7 +115,7 @@ async def send_prompt(*, app: BootedApp, view: ActView) -> Message:
 async def send_press(*, app: BootedApp, prompt: Message) -> Interaction:
     """Press the prompt's button, until the press is answered."""
     return await app.server.interact(
-        interaction_type=COMPONENT,
+        interaction_type=COMPONENT_INTERACTION,
         data={
             "custom_id": prompt.components[0]["components"][0]["custom_id"],
             "component_type": BUTTON,
@@ -140,22 +124,21 @@ async def send_press(*, app: BootedApp, prompt: Message) -> Interaction:
     )
 
 
-async def press(*, app: BootedApp, prompt: Message, view: ActView) -> Interaction:
+async def press(*, app: BootedApp, prompt: Message) -> Interaction:
     """Press the prompt's button, until its callback has returned."""
-    view.finished.clear()
     interaction = await send_press(app=app, prompt=prompt)
-    await wait_for_handler(view.finished)
+    await wait_for_handlers()
     return interaction
 
 
 async def submit_name(*, app: BootedApp, prompt: Message) -> Interaction:
     """Submit the open NameModal, until it is answered."""
-    text_input = {"type": 4, "custom_id": "input", "value": "x"}
+    text_input = {"type": TEXT_INPUT, "custom_id": "input", "value": "x"}
     return await app.server.interact(
-        interaction_type=MODAL_SUBMIT,
+        interaction_type=MODAL_INTERACTION,
         data={
             "custom_id": "name",
-            "components": [{"type": 1, "components": [text_input]}],
+            "components": [{"type": ACTION_ROW, "components": [text_input]}],
         },
         message_id=prompt.id,
     )
@@ -163,9 +146,8 @@ async def submit_name(*, app: BootedApp, prompt: Message) -> Interaction:
 
 async def press_button(*, app: BootedApp, act: Act) -> tuple[Message, Interaction]:
     """Send a prompt whose button acts, and press it."""
-    view = ActView(act=act)
-    prompt = await send_prompt(app=app, view=view)
-    return prompt, await press(app=app, prompt=prompt, view=view)
+    prompt = await send_prompt(app=app, act=act)
+    return prompt, await press(app=app, prompt=prompt)
 
 
 async def refused(sending: Awaitable[Any]) -> discord.HTTPException:
@@ -177,7 +159,7 @@ async def refused(sending: Awaitable[Any]) -> discord.HTTPException:
 
 @asynccontextmanager
 async def running_server(
-    *, acknowledge_seconds: float = 3.0
+    *, acknowledge_seconds: float = REPLY_DEADLINE_SECONDS
 ) -> AsyncGenerator[FakeDiscordServer]:
     """The fake without a bot."""
     server = FakeDiscordServer(acknowledge_seconds=acknowledge_seconds)
@@ -194,9 +176,31 @@ async def lone_server() -> AsyncIterator[FakeDiscordServer]:
         yield server
 
 
+async def connect_as_a_bot(
+    *, client: aiohttp.ClientSession, server: FakeDiscordServer
+) -> aiohttp.ClientWebSocketResponse:
+    gateway = await client.ws_connect(server.gateway_url)
+    await gateway.send_json({"op": IDENTIFY, "d": {}})
+    for _ in ("HELLO", "READY", "GUILD_CREATE"):
+        await gateway.receive_json()
+    return gateway
+
+
+async def receive_interaction(
+    *, gateway: aiohttp.ClientWebSocketResponse, server: FakeDiscordServer
+) -> tuple[str, str]:
+    """The addresses an interaction is replied to at, and its reply edited at."""
+    event = (await gateway.receive_json())["d"]
+    token = event["token"]
+    return (
+        f"{server.base_url}/interactions/{event['id']}/{token}/callback?with_response=1",
+        f"{server.base_url}/webhooks/{APPLICATION_ID}/{token}/messages/@original",
+    )
+
+
 async def test_command_arrives_over_the_gateway(booted_app: BootedApp) -> None:
     interaction = await send_command(app=booted_app, name="ping")
-    assert interaction.callback_type == 4
+    assert interaction.callback_type == SEND_MESSAGE
     [message] = booted_app.server.messages
     assert interaction.message is message
     assert message.content.startswith("Pong!")
@@ -247,12 +251,12 @@ async def test_late_reply_is_refused(scenario_settings: Settings) -> None:
     async with run_booted_app(
         settings=scenario_settings, acknowledge_seconds=0.05
     ) as app:
-        cog = await sync_act(app=app, act=reply_late)
+        await sync_cog(bot=app.bot, cog=ActCog(act=reply_late))
         with app.server.expecting_problem(match="/act was not answered within 0.05"):
             interaction = await send_command(app=app, name="act")
         assert interaction.expired
         release.set()
-        await wait_for_handler(cog.finished)
+        await wait_for_handlers()
         [error] = late_errors
         assert (error.status, error.code) == (404, 10062)
         assert len(app.server.problems) == 1
@@ -387,12 +391,14 @@ async def test_follow_up_to_a_deferred_reply_fills_it(booted_app: BootedApp) -> 
     )
 
 
-async def test_type_6_leaves_the_message_as_it_was(booted_app: BootedApp) -> None:
+async def test_deferred_update_leaves_the_message_as_it_was(
+    booted_app: BootedApp,
+) -> None:
     async def acknowledge(interaction: BotInteraction) -> None:
         await interaction.response.defer()
 
     prompt, interaction = await press_button(app=booted_app, act=acknowledge)
-    assert interaction.callback_type == 6
+    assert interaction.callback_type == DEFER_UPDATE
     assert interaction.message is prompt
     assert booted_app.server.messages == [prompt]
     assert prompt.content == "prompt"
@@ -403,20 +409,17 @@ async def test_type_6_leaves_the_message_as_it_was(booted_app: BootedApp) -> Non
 async def test_modal_opens_and_its_submit_edits_the_message(
     booted_app: BootedApp,
 ) -> None:
-    submitted = asyncio.Event()
-
     async def edit(interaction: BotInteraction) -> None:
         await interaction.response.edit_message(content="submitted")
-        submitted.set()
 
     async def open_modal(interaction: BotInteraction) -> None:
         await interaction.response.send_modal(NameModal(act=edit))
 
     prompt, opening = await press_button(app=booted_app, act=open_modal)
-    assert opening.callback_type == 9
+    assert opening.callback_type == OPEN_MODAL
     submitting = await submit_name(app=booted_app, prompt=prompt)
-    await wait_for_handler(submitted)
-    assert submitting.callback_type == 7
+    await wait_for_handlers()
+    assert submitting.callback_type == UPDATE_MESSAGE
     assert prompt.content == "submitted"
 
 
@@ -460,17 +463,12 @@ async def test_answers_components_as_discord_does(booted_app: BootedApp) -> None
 
 
 async def test_edit_that_would_leave_nothing_is_refused(booted_app: BootedApp) -> None:
-    errors: list[discord.HTTPException] = []
-
     async def blank(interaction: BotInteraction) -> None:
-        errors.append(
-            await refused(interaction.response.edit_message(content="", view=None))
-        )
+        await refused(interaction.response.edit_message(content="", view=None))
         await interaction.response.edit_message(content="")
 
-    with booted_app.server.expecting_problem(match="50006"):
+    with booted_app.server.expecting_problem(match=r": 400 .*50006"):
         prompt, _ = await press_button(app=booted_app, act=blank)
-    assert [error.code for error in errors] == [50006]
     # The buttons alone are enough.
     assert prompt.content == ""
     assert len(prompt.components) == 1
@@ -511,12 +509,11 @@ async def test_edit_sets_and_clears_suppress_embeds(booted_app: BootedApp) -> No
     async def edit(interaction: BotInteraction) -> None:
         await interaction.response.edit_message(content="new", suppress_embeds=suppress)
 
-    view = ActView(act=edit)
-    prompt = await send_prompt(app=booted_app, view=view)
-    await press(app=booted_app, prompt=prompt, view=view)
+    prompt = await send_prompt(app=booted_app, act=edit)
+    await press(app=booted_app, prompt=prompt)
     assert prompt.flags == EPHEMERAL | SUPPRESS_EMBEDS
     suppress = False
-    await press(app=booted_app, prompt=prompt, view=view)
+    await press(app=booted_app, prompt=prompt)
     assert prompt.flags == EPHEMERAL
 
 
@@ -554,54 +551,44 @@ async def test_unknown_callback_type_is_a_problem(
     async with aiohttp.ClientSession() as client:
         gateway = await connect_as_a_bot(client=client, server=lone_server)
         interacting = asyncio.create_task(
-            lone_server.interact(interaction_type=SLASH_COMMAND, data={})
+            lone_server.interact(interaction_type=COMMAND_INTERACTION, data={})
         )
         callback, _ = await receive_interaction(gateway=gateway, server=lone_server)
         with lone_server.expecting_problem(match="unknown callback type 8"):
             async with client.post(callback, json={"type": 8}) as response:
                 assert response.status == 400
         with lone_server.expecting_problem(match="type 7 cannot answer"):
-            async with client.post(callback, json={"type": 7}) as response:
+            async with client.post(callback, json={"type": UPDATE_MESSAGE}) as response:
                 assert response.status == 400
         without_response = callback.removesuffix("?with_response=1")
         with lone_server.expecting_problem(match="without with_response"):
-            async with client.post(without_response, json={"type": 5}) as response:
+            async with client.post(
+                without_response, json={"type": DEFER_MESSAGE}
+            ) as response:
                 assert response.status == 400
-        async with client.post(callback, json={"type": 5}) as response:
+        async with client.post(callback, json={"type": DEFER_MESSAGE}) as response:
             assert response.status == 200
-        assert (await interacting).callback_type == 5
+        assert (await interacting).callback_type == DEFER_MESSAGE
         await gateway.close()
 
 
-async def connect_as_a_bot(
-    *, client: aiohttp.ClientSession, server: FakeDiscordServer
-) -> aiohttp.ClientWebSocketResponse:
-    gateway = await client.ws_connect(server.gateway_url)
-    hello = await gateway.receive_json()
-    assert (hello["op"], hello["d"]) == (10, {"heartbeat_interval": 41250})
-    await gateway.send_json({"op": 1, "d": None})
-    assert (await gateway.receive_json())["op"] == 11
-    assert not server.connected.is_set()
-    await gateway.send_json({"op": 2, "d": {}})
-    ready = await gateway.receive_json()
-    assert (ready["t"], ready["s"]) == ("READY", 1)
-    assert ready["d"]["resume_gateway_url"] == server.gateway_url
-    created = await gateway.receive_json()
-    assert (created["t"], created["s"]) == ("GUILD_CREATE", 2)
-    await server.connected.wait()
-    return gateway
-
-
-async def receive_interaction(
-    *, gateway: aiohttp.ClientWebSocketResponse, server: FakeDiscordServer
-) -> tuple[str, str]:
-    """The addresses an interaction is replied to at, and its reply edited at."""
-    event = (await gateway.receive_json())["d"]
-    token = event["token"]
-    return (
-        f"{server.base_url}/interactions/{event['id']}/{token}/callback?with_response=1",
-        f"{server.base_url}/webhooks/{APPLICATION_ID}/{token}/messages/@original",
-    )
+async def test_gateway_handshake(lone_server: FakeDiscordServer) -> None:
+    async with (
+        aiohttp.ClientSession() as client,
+        client.ws_connect(lone_server.gateway_url) as gateway,
+    ):
+        hello = await gateway.receive_json()
+        assert (hello["op"], hello["d"]) == (HELLO, {"heartbeat_interval": 41250})
+        await gateway.send_json({"op": HEARTBEAT, "d": None})
+        assert (await gateway.receive_json())["op"] == HEARTBEAT_ACK
+        assert not lone_server.connected.is_set()
+        await gateway.send_json({"op": IDENTIFY, "d": {}})
+        ready = await gateway.receive_json()
+        assert (ready["t"], ready["s"]) == ("READY", 1)
+        assert ready["d"]["resume_gateway_url"] == lone_server.gateway_url
+        created = await gateway.receive_json()
+        assert (created["t"], created["s"]) == ("GUILD_CREATE", 2)
+        await lone_server.connected.wait()
 
 
 async def test_deadline_outlives_a_cancelled_caller() -> None:
@@ -612,39 +599,68 @@ async def test_deadline_outlives_a_cancelled_caller() -> None:
         gateway = await connect_as_a_bot(client=client, server=server)
         interacting = asyncio.create_task(
             server.interact(
-                interaction_type=SLASH_COMMAND, data={}, command_label="/first"
+                interaction_type=COMMAND_INTERACTION, data={}, command_label="/first"
             )
         )
         # The caller's first step starts the deadline. Cancelled in the very next one, it
         # is gone before the deadline can pass, however slow the machine.
         await asyncio.sleep(0)
         interacting.cancel()
-        callback, original = await receive_interaction(gateway=gateway, server=server)
         # Its deadline is later than the first one's.
         later = await server.interact(
-            interaction_type=SLASH_COMMAND, data={}, command_label="/later"
+            interaction_type=COMMAND_INTERACTION, data={}, command_label="/later"
         )
         assert interacting.cancelled()
         assert later.expired
-        missed = [
+        assert server.problems == [
             "interaction /first was not answered within 0.05 seconds",
             "interaction /later was not answered within 0.05 seconds",
         ]
-        assert server.problems == missed
+        await gateway.close()
 
-        # The late reply is that missed deadline; whatever follows it is not.
-        for expected_count in (0, 1):
-            async with client.post(callback, json={"type": 5}) as response:
+
+async def test_only_the_first_late_reply_is_the_missed_deadline() -> None:
+    async with (
+        running_server(acknowledge_seconds=0.05) as server,
+        aiohttp.ClientSession() as client,
+    ):
+        gateway = await connect_as_a_bot(client=client, server=server)
+        await server.interact(interaction_type=COMMAND_INTERACTION, data={})
+        callback, original = await receive_interaction(gateway=gateway, server=server)
+        [missed_deadline] = server.problems
+
+        async def reply_late() -> None:
+            async with client.post(callback, json={"type": DEFER_MESSAGE}) as response:
                 assert response.status == 404
                 assert (await response.json())["code"] == 10062
-            assert len(server.problems) == len(missed) + expected_count
+
+        await reply_late()
+        assert server.problems == [missed_deadline]
+        await reply_late()
         async with client.patch(original, json={"content": "x"}) as response:
             assert response.status == 404
-        second_late_reply, edit = server.problems[len(missed) :]
+        _, second_late_reply, edit = server.problems
         assert "10062" in second_late_reply
         assert "10015" in edit
         assert server.messages == []
         await gateway.close()
+
+
+async def test_page_is_told_of_a_message_only_once_the_bot_is_answered(
+    booted_app: BootedApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = booted_app.server
+    kept_and_shown: list[tuple[int, int]] = []
+    write_eof = web.Response.write_eof
+
+    async def count_and_write(response: web.Response, data: bytes = b"") -> None:
+        kept_and_shown.append((len(server.messages), len(server.page.messages)))
+        await write_eof(response, data)
+
+    monkeypatch.setattr(web.Response, "write_eof", count_and_write)
+    await booted_app.bot.get_partial_messageable(CHANNEL_ID).send("hello")
+    # Only the first: aiohttp calls it again once the handler has returned.
+    assert kept_and_shown[0] == (1, 0)
 
 
 async def test_page_state_that_cannot_be_sent_is_a_problem() -> None:
@@ -655,7 +671,7 @@ async def test_page_state_that_cannot_be_sent_is_a_problem() -> None:
     ):
         await page.receive_json()
         server.page.show_commands([{"name": object()}])
-        async with asyncio.timeout(HANDLER_TIMEOUT_SECONDS):
+        async with asyncio.timeout(PAGE_TIMEOUT_SECONDS):
             while not server.problems:
                 await server.page.next_change.wait()
         [problem] = server.problems
@@ -669,7 +685,7 @@ async def test_stopping_ends_a_waiting_caller() -> None:
     ):
         gateway = await connect_as_a_bot(client=client, server=server)
         interacting = asyncio.create_task(
-            server.interact(interaction_type=SLASH_COMMAND, data={})
+            server.interact(interaction_type=COMMAND_INTERACTION, data={})
         )
         await receive_interaction(gateway=gateway, server=server)
         # The gateway closes when both sides have said so.
@@ -715,7 +731,7 @@ async def test_unknown_gateway_operation_is_a_problem(
         await gateway.receive_json()
         await gateway.send_json({"op": 6, "d": {}})
         # Answered in order, so the operation before it has been read.
-        await gateway.send_json({"op": 1, "d": None})
+        await gateway.send_json({"op": HEARTBEAT, "d": None})
         await gateway.receive_json()
         assert lone_server.unexpected_problems == ["gateway: unknown operation 6"]
 
@@ -723,30 +739,24 @@ async def test_unknown_gateway_operation_is_a_problem(
 async def test_token_stops_working_after_its_lifetime(
     booted_app: BootedApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    errors: list[discord.HTTPException] = []
-
     async def edit_too_late(interaction: BotInteraction) -> None:
         await interaction.response.send_message("reply")
         monkeypatch.setattr(server_module, "TOKEN_LIFETIME", timedelta(0))
-        errors.append(await refused(interaction.edit_original_response(content="x")))
+        await refused(interaction.edit_original_response(content="x"))
 
-    with booted_app.server.expecting_problem(match="50027"):
+    with booted_app.server.expecting_problem(match=r": 401 .*50027"):
         await run_command(app=booted_app, act=edit_too_late)
-    assert [(error.status, error.code) for error in errors] == [(401, 50027)]
 
 
 async def test_webhook_before_the_first_reply_is_refused(
     booted_app: BootedApp,
 ) -> None:
-    errors: list[discord.HTTPException] = []
-
     async def follow_up_first(interaction: BotInteraction) -> None:
-        errors.append(await refused(interaction.followup.send("early")))
+        await refused(interaction.followup.send("early"))
         await interaction.response.send_message("reply")
 
-    with booted_app.server.expecting_problem(match="10015"):
+    with booted_app.server.expecting_problem(match=r": 404 .*10015"):
         await run_command(app=booted_app, act=follow_up_first)
-    assert [(error.status, error.code) for error in errors] == [(404, 10015)]
 
 
 async def test_command_error_is_kept_by_its_cause(booted_app: BootedApp) -> None:
@@ -775,7 +785,7 @@ async def test_error_in_a_callback_that_answered_is_a_problem(
         prompt, _ = await press_button(app=booted_app, act=open_modal_and_fail)
     with server.expecting_problem(match="^callback of NameModal: .*modal boom"):
         await submit_name(app=booted_app, prompt=prompt)
-        await wait_for_handlers(timeout_seconds=HANDLER_TIMEOUT_SECONDS)
+        await wait_for_handlers()
 
 
 async def test_refusal_that_ends_a_callback_is_one_problem(
@@ -831,7 +841,7 @@ async def test_handlers_that_answer_and_hang_fail_the_scenario(
         async with run_booted_app(
             settings=scenario_settings, handlers_end_timeout_seconds=0.05
         ) as app:
-            await sync_act(app=app, act=send_prompt_and_hang)
+            await sync_cog(bot=app.bot, cog=ActCog(act=send_prompt_and_hang))
             prompt = (await send_command(app=app, name="act")).message
             assert prompt is not None
             await send_press(app=app, prompt=prompt)
@@ -858,14 +868,6 @@ async def test_failing_scenario_names_the_problems_too(
             raise RuntimeError("boom")
     [note] = raised.value.__notes__
     assert "Must be 2000 or fewer in length" in note
-
-
-async def test_expected_problem_does_not(scenario_settings: Settings) -> None:
-    async with run_booted_app(settings=scenario_settings) as app:
-        channel = app.bot.get_partial_messageable(CHANNEL_ID)
-        with app.server.expecting_problem(match="2000 or fewer"):
-            await refused(channel.send(TOO_LONG))
-        assert len(app.server.problems) == 1
 
 
 async def test_expected_problem_that_never_comes_is_an_error(

@@ -111,7 +111,9 @@ def require_running(running: asyncio.Task[None]) -> None:
         raise ScenarioHarnessError("the bot stopped on its own")
 
 
-async def wait_for_handlers(*, timeout_seconds: float) -> None:
+async def wait_for_handlers(
+    *, timeout_seconds: float = HANDLERS_END_TIMEOUT_SECONDS
+) -> None:
     """Wait until every interaction is handled; one that hangs is an error."""
     names = await names_still_running(
         name_starts=HANDLER_TASK_NAMES, timeout_seconds=timeout_seconds
