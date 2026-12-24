@@ -21,6 +21,9 @@ wheels/
 .coverage.*
 htmlcov/
 
+# Screenshots and messages the scenarios leave
+scenarios/artifacts/
+
 # Git worktrees
 .worktrees/
 

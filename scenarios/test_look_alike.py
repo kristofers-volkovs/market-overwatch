@@ -1,15 +1,17 @@
 """The look-alike page and the owner at it, on throwaway commands."""
 
 import io
+import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 
 import discord
 import pytest
 from aiohttp import web
 from discord import app_commands
 from discord.ext import commands
-from playwright.async_api import Browser, Page
+from playwright.async_api import Browser, Page, expect
 from playwright.async_api import Error as PlaywrightError
 from pytest_mock import MockerFixture
 
@@ -209,11 +211,21 @@ async def send_text(*, app: ScenarioApp, text: str, suppress_embeds: bool) -> st
     return await message.text()
 
 
+def file_names(directory: Path) -> list[str]:
+    return sorted(path.name for path in directory.iterdir())
+
+
 def open_page(browser: Browser) -> Page:
     """The page the scenario's owner has open."""
     [context] = browser.contexts
     [page] = context.pages
     return page
+
+
+@pytest.fixture
+def artifacts_directory(tmp_path: Path) -> Path:
+    """Apart from the scenarios' own: these are not the messages of the bot."""
+    return tmp_path
 
 
 @pytest.fixture
@@ -225,12 +237,13 @@ async def components_app(app: ScenarioApp) -> AsyncIterator[ScenarioApp]:
 
 @pytest.fixture
 async def impatient_app(
-    scenario_settings: Settings, browser: Browser
+    scenario_settings: Settings, browser: Browser, artifacts_directory: Path
 ) -> AsyncIterator[ScenarioApp]:
     """The same with a short deadline for replies."""
     async with run_scenario_app(
         settings=scenario_settings,
         browser=browser,
+        artifacts_directory=artifacts_directory,
         acknowledge_seconds=SHORT_DEADLINE_SECONDS,
     ) as app:
         await sync_cog(app=app, cog=ThrowawayCog())
@@ -319,7 +332,7 @@ class TestCommands:
             await impatient_app.discord.command("ping")
 
     async def test_refused_edit_is_named(
-        self, scenario_settings: Settings, browser: Browser
+        self, scenario_settings: Settings, browser: Browser, artifacts_directory: Path
     ) -> None:
         async def defer_and_edit(interaction: BotInteraction) -> None:
             await interaction.response.defer(ephemeral=True, thinking=True)
@@ -327,7 +340,9 @@ class TestCommands:
 
         with pytest.raises(ScenarioHarnessError, match="unexpected Discord problems"):
             async with run_scenario_app(
-                settings=scenario_settings, browser=browser
+                settings=scenario_settings,
+                browser=browser,
+                artifacts_directory=artifacts_directory,
             ) as app:
                 await sync_cog(app=app, cog=ActCog(act=defer_and_edit))
                 started = time.monotonic()
@@ -774,7 +789,7 @@ class TestBrowser:
                 pass
 
     async def test_what_the_page_cannot_draw_is_a_problem(
-        self, app: ScenarioApp
+        self, app: ScenarioApp, artifacts_directory: Path
     ) -> None:
         async def reply(interaction: BotInteraction) -> None:
             view = discord.ui.View()
@@ -786,4 +801,41 @@ class TestBrowser:
             app.server.expecting_problem(match=r"emoji .* not supported"),
             pytest.raises(ScenarioHarnessError, match=r"the page broke.*emoji"),
         ):
-            await app.discord.command("act")
+            async with app.step("1. broken page"):
+                await app.discord.command("act")
+        assert "01-broken-page.png" in file_names(artifacts_directory)
+
+
+class TestSteps:
+    async def test_failed_scenario_leaves_its_screenshots_and_messages(
+        self, scenario_settings: Settings, browser: Browser, artifacts_directory: Path
+    ) -> None:
+        with pytest.raises(RuntimeError, match="boom"):
+            async with run_scenario_app(
+                settings=scenario_settings,
+                browser=browser,
+                artifacts_directory=artifacts_directory,
+            ) as app:
+                channel = app.bot.get_partial_messageable(CHANNEL_ID)
+                page = open_page(browser)
+                async with app.step("1. more messages than fit"):
+                    await channel.send("\n".join(["first"] * 50))
+                    await app.discord.next_channel_message()
+                    # As after a click on an old message.
+                    await page.locator("#log").evaluate("log => { log.scrollTop = 0; }")
+                    await channel.send("newest")
+                    newest = page.locator("article", has_text="newest")
+                    await app.discord.next_channel_message()
+                    await expect(newest).not_to_be_in_viewport()
+                await expect(newest).to_be_in_viewport(ratio=1)
+                async with app.step("2. fails"):
+                    raise RuntimeError("boom")
+        assert file_names(artifacts_directory) == [
+            "01-more-messages-than-fit.png",
+            "02-fails.png",
+            "messages.json",
+        ]
+        messages = json.loads((artifacts_directory / "messages.json").read_text())
+        assert [set(message) for message in messages] == [{"payload", "answer"}] * 2
+        assert messages[1]["payload"]["content"] == "newest"
+        assert messages[1]["answer"]["content"] == "newest"

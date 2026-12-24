@@ -1,0 +1,81 @@
+"""Named scenario steps, and what a scenario leaves behind to look at."""
+
+import json
+import logging
+import re
+import shutil
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import Protocol
+
+import pytest
+
+from scenarios.harness.discord.server import SentMessage
+
+logger = logging.getLogger(__name__)
+
+ARTIFACTS_DIRECTORY = Path(__file__).resolve().parents[1] / "artifacts"
+SCREENSHOT_SUFFIX = ".png"
+SCREENSHOT_NAME_MAX_LENGTH = 80
+
+
+class TakeScreenshot(Protocol):
+    async def __call__(self, *, path: Path) -> None: ...
+
+
+class ScenarioSteps:
+    """A failure names the step that broke; every step ends with a screenshot."""
+
+    def __init__(self, *, directory: Path, take_screenshot: TakeScreenshot) -> None:
+        self.__directory = directory
+        self.__take_screenshot = take_screenshot
+        self.__count = 0
+
+    @asynccontextmanager
+    async def step(self, title: str) -> AsyncGenerator[None]:
+        logger.info("scenario step: %s", title)
+        self.__count += 1
+        path = self.__directory / screenshot_name(number=self.__count, title=title)
+        try:
+            yield
+        # pytest's own failures (pytest.fail, pytest.raises) are no Exception.
+        except (Exception, pytest.fail.Exception) as exc:
+            exc.add_note(f"scenario step failed: {title}")
+            try:
+                await self.__take_screenshot(path=path)
+            except Exception as screenshot_error:
+                exc.add_note(
+                    "at its screenshot:"
+                    f" {type(screenshot_error).__name__}: {screenshot_error}"
+                )
+            raise
+        try:
+            await self.__take_screenshot(path=path)
+        except Exception as screenshot_error:
+            screenshot_error.add_note(f"at the screenshot after scenario step: {title}")
+            raise
+
+
+def screenshot_name(*, number: int, title: str) -> str:
+    """The title as a plain file name; a step number it starts with is dropped."""
+    unnumbered = re.sub(r"^\d+\.\s", "", title)
+    words = [f"{number:02}", *re.findall(r"[^\W_]+", unnumbered)]
+    stem = "-".join(words)[: SCREENSHOT_NAME_MAX_LENGTH - len(SCREENSHOT_SUFFIX)]
+    return stem.rstrip("-") + SCREENSHOT_SUFFIX
+
+
+def empty_directory(directory: Path) -> None:
+    """Leave the directory there with nothing in it."""
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+
+
+def write_messages(*, directory: Path, sent_messages: Sequence[SentMessage]) -> None:
+    """Keep what the bot sent, for the check against real Discord."""
+    messages = [asdict(sent) for sent in sent_messages]
+    (directory / "messages.json").write_text(
+        json.dumps(messages, ensure_ascii=False, indent=2), encoding="utf-8"
+    )

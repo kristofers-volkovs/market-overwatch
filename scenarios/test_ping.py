@@ -1,23 +1,25 @@
+import re
+
 from sqlalchemy import text
 
-from scenarios.harness.legacy.app import ScenarioApp
-from scenarios.harness.legacy.steps import step
+from scenarios.harness.app import ScenarioApp
+from scenarios.harness.discord.server import SEND_MESSAGE
 
 
-async def test_ping(legacy_app: ScenarioApp, head_revision: str) -> None:
+async def test_ping(app: ScenarioApp, head_revision: str) -> None:
     """
     1. Boot the application on an empty database.
     2. Invoke /ping.
     """
-    with step(
+    async with app.step(
         "1. boot: database migrated, /ping, /scrape and /overwatch registered for the guild"
     ):
-        async with legacy_app.session_factory() as session:
+        async with app.session_factory() as session:
             assert (
                 await session.scalar(text("SELECT version_num FROM alembic_version"))
                 == head_revision
             )
-        commands = legacy_app.discord.registered_commands
+        commands = app.server.commands
         assert [command["name"] for command in commands] == [
             "ping",
             "scrape",
@@ -43,19 +45,15 @@ async def test_ping(legacy_app: ScenarioApp, head_revision: str) -> None:
             ("pages", False, 1, 20),
         ]
 
-    with step("2. /ping replies with health"):
-        reply = await legacy_app.discord.invoke("ping")
-        assert reply.type == 4
+    async with app.step("2. /ping replies with health"):
+        reply = await app.discord.command("ping")
         assert reply.ephemeral is True
-        assert reply.content == "\n".join(
-            [
-                "Pong!",
-                "Database: reachable",
-                f"Migration revision: {head_revision}",
-                "Gateway latency: unknown",
-            ]
-        )
-        callbacks = [
-            r for r in legacy_app.server.requests if r.path.endswith("/callback")
+        *health, latency = (await reply.text()).split("\n")
+        assert health == [
+            "Pong!",
+            "Database: reachable",
+            f"Migration revision: {head_revision}",
         ]
-        assert len(callbacks) == 1
+        assert re.fullmatch(r"Gateway latency: \d+ ms", latency)
+        callbacks = [r for r in app.server.requests if r.path.endswith("/callback")]
+        assert [callback.body["type"] for callback in callbacks] == [SEND_MESSAGE]

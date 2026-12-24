@@ -34,6 +34,9 @@ PAGE_SHOWS_REVISION = """
 number => document.body.dataset.problem
     ?? Number(document.body.dataset.revision) >= number
 """
+SCROLL_TO_NEWEST_MESSAGE = """
+() => { const log = document.getElementById("log"); log.scrollTop = log.scrollHeight; }
+"""
 NAMES_OF_NODES = "nodes => nodes.map(node => node.getAttribute('aria-label'))"
 BUTTONS_OF_NODES = """
 nodes => nodes.map(node => ({label: node.textContent, disabled: node.disabled}))
@@ -450,8 +453,12 @@ class DiscordOwner:
         )
 
     async def screenshot(self, *, path: Path) -> None:
-        await self.__session.catch_up()
-        await self.__page.screenshot(path=path, animations="disabled")
+        """The page with its newest message in view; taken also when the page is broken."""
+        try:
+            await self.__session.catch_up()
+        finally:
+            await self.__page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
+            await self.__page.screenshot(path=path, animations="disabled")
 
     async def __next_message(
         self,

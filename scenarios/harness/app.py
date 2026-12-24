@@ -2,7 +2,11 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+)
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +34,7 @@ from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME
+from scenarios.harness.steps import ScenarioSteps, empty_directory, write_messages
 from src.app import SCAN_QUEUE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings
@@ -63,6 +68,11 @@ class ScenarioApp(BootedApp):
     """The booted application with the owner at the look-alike page."""
 
     discord: DiscordOwner
+    steps: ScenarioSteps
+
+    def step(self, title: str) -> AbstractAsyncContextManager[None]:
+        """A named step; it ends with a screenshot, also when it fails."""
+        return self.steps.step(title)
 
 
 async def wait_for_scan_queue() -> None:
@@ -316,9 +326,17 @@ async def run_booted_app(
 
 @asynccontextmanager
 async def run_scenario_app(
-    *, settings: Settings, browser: Browser, acknowledge_seconds: float = 3.0
+    *,
+    settings: Settings,
+    browser: Browser,
+    artifacts_directory: Path,
+    acknowledge_seconds: float = 3.0,
 ) -> AsyncGenerator[ScenarioApp]:
-    """The booted application, and its look-alike page open in the browser."""
+    """The booted application, and its look-alike page open in the browser.
+
+    The directory is emptied first; screenshots and the bot's messages are left in it.
+    """
+    empty_directory(artifacts_directory)
     async with (
         run_booted_app(
             settings=settings, acknowledge_seconds=acknowledge_seconds
@@ -329,12 +347,21 @@ async def run_scenario_app(
             page=page, server=booted.server, command_errors=booted.command_errors
         )
         await owner.open()
-        yield ScenarioApp(
-            bot=booted.bot,
-            server=booted.server,
-            sslv=booted.sslv,
-            settings=booted.settings,
-            session_factory=booted.session_factory,
-            command_errors=booted.command_errors,
-            discord=owner,
-        )
+        try:
+            yield ScenarioApp(
+                bot=booted.bot,
+                server=booted.server,
+                sslv=booted.sslv,
+                settings=booted.settings,
+                session_factory=booted.session_factory,
+                command_errors=booted.command_errors,
+                discord=owner,
+                steps=ScenarioSteps(
+                    directory=artifacts_directory, take_screenshot=owner.screenshot
+                ),
+            )
+        finally:
+            write_messages(
+                directory=artifacts_directory,
+                sent_messages=booted.server.sent_messages,
+            )

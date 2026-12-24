@@ -5,6 +5,7 @@ the harness tests.
 """
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 from playwright.async_api import Browser
@@ -24,6 +25,7 @@ from scenarios.harness.ids import (
 )
 from scenarios.harness.legacy.app import ScenarioApp as LegacyScenarioApp
 from scenarios.harness.legacy.app import run_scenario_app as run_legacy_scenario_app
+from scenarios.harness.steps import ARTIFACTS_DIRECTORY
 from src.configs import Settings
 
 
@@ -52,12 +54,25 @@ async def browser() -> AsyncIterator[Browser]:
 
 
 @pytest.fixture
+def artifacts_directory(request: pytest.FixtureRequest) -> Path:
+    """Where the test's screenshots and `messages.json` go.
+
+    What is under `ARTIFACTS_DIRECTORY` counts as sent by the bot, so tests of the
+    harness itself override this.
+    """
+    name: str = request.node.name
+    return ARTIFACTS_DIRECTORY / name
+
+
+@pytest.fixture
 async def app(
-    scenario_settings: Settings, browser: Browser
+    scenario_settings: Settings, browser: Browser, artifacts_directory: Path
 ) -> AsyncIterator[ScenarioApp]:
     """The real application and the owner at its page, booted fresh for one scenario."""
     async with run_scenario_app(
-        settings=scenario_settings, browser=browser
+        settings=scenario_settings,
+        browser=browser,
+        artifacts_directory=artifacts_directory,
     ) as scenario_app:
         yield scenario_app
 

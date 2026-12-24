@@ -1,5 +1,6 @@
 import asyncio
 from decimal import Decimal
+from pathlib import Path
 
 import discord
 import discord.gateway
@@ -28,6 +29,7 @@ from scenarios.harness.sslv_pages import (
     read_fixture,
     with_row_price,
 )
+from scenarios.harness.steps import ScenarioSteps, empty_directory, screenshot_name
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
 from src.scrapers.sslv.list_parser import parse_listing_rows
@@ -284,6 +286,92 @@ class TestStep:
     def test_passing_step_is_silent(self) -> None:
         with step("1. boot"):
             pass
+
+
+class TestScreenshotName:
+    @pytest.mark.parametrize(
+        ("title", "name"),
+        [
+            ("2. /ping replies: health?", "02-ping-replies-health.png"),
+            ("20 pages at most", "02-20-pages-at-most.png"),
+            ("2. " + "long " * 30, "02" + "-long" * 14 + "-lon.png"),
+        ],
+    )
+    def test_is_a_plain_file_name(self, title: str, name: str) -> None:
+        assert screenshot_name(number=2, title=title) == name
+        assert len(name) <= 80
+
+
+def file_names(directory: Path) -> list[str]:
+    return sorted(path.name for path in directory.iterdir())
+
+
+async def write_picture(*, path: Path) -> None:
+    await asyncio.to_thread(path.write_bytes, b"picture")
+
+
+async def fail_to_take_a_picture(*, path: Path) -> None:
+    raise OSError(f"no picture at {path.name}")
+
+
+class TestScreenshotSteps:
+    async def test_each_step_leaves_a_screenshot(self, tmp_path: Path) -> None:
+        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_picture)
+        async with steps.step("1. boot"):
+            assert file_names(tmp_path) == []
+        async with steps.step("2. /ping"):
+            pass
+        assert file_names(tmp_path) == [
+            "01-boot.png",
+            "02-ping.png",
+        ]
+
+    @pytest.mark.parametrize("error_type", [AssertionError, pytest.fail.Exception])
+    async def test_failing_step_leaves_a_screenshot_and_its_title(
+        self, tmp_path: Path, error_type: type[BaseException]
+    ) -> None:
+        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_picture)
+        with pytest.raises(error_type) as raised:
+            async with steps.step("1. /ping"):
+                raise error_type("wrong")
+        assert raised.value.__notes__ == ["scenario step failed: 1. /ping"]
+        assert file_names(tmp_path) == ["01-ping.png"]
+
+    async def test_broken_screenshot_does_not_hide_the_failure(
+        self, tmp_path: Path
+    ) -> None:
+        steps = ScenarioSteps(
+            directory=tmp_path, take_screenshot=fail_to_take_a_picture
+        )
+        with pytest.raises(AssertionError, match="wrong") as raised:
+            async with steps.step("1. /ping"):
+                raise AssertionError("wrong")
+        assert raised.value.__notes__ == [
+            "scenario step failed: 1. /ping",
+            "at its screenshot: OSError: no picture at 01-ping.png",
+        ]
+
+    async def test_broken_screenshot_fails_a_step_that_passed(
+        self, tmp_path: Path
+    ) -> None:
+        steps = ScenarioSteps(
+            directory=tmp_path, take_screenshot=fail_to_take_a_picture
+        )
+        with pytest.raises(OSError, match="no picture") as raised:
+            async with steps.step("1. /ping"):
+                pass
+        assert raised.value.__notes__ == [
+            "at the screenshot after scenario step: 1. /ping"
+        ]
+
+    async def test_next_run_replaces_the_screenshots(self, tmp_path: Path) -> None:
+        directory = tmp_path / "artifacts" / "test_ping"
+        for title in ("1. old", "1. new"):
+            empty_directory(directory)
+            steps = ScenarioSteps(directory=directory, take_screenshot=write_picture)
+            async with steps.step(title):
+                pass
+        assert file_names(directory) == ["01-new.png"]
 
 
 async def get_post_get_filter_page(
