@@ -2,11 +2,14 @@ from typing import Any
 
 import pytest
 
+from scenarios.discord_contract import REFUSED_MESSAGES
 from scenarios.harness.discord.rules import (
     CHANNEL_MESSAGE_FLAGS,
     DEFERRED_REPLY_FLAGS,
     EDIT_FLAGS,
     REPLY_FLAGS,
+    SUBCOMMAND,
+    SUBCOMMAND_GROUP,
     DiscordRefusal,
     check_commands,
     check_flags,
@@ -15,8 +18,6 @@ from scenarios.harness.discord.rules import (
 )
 from scenarios.harness.errors import ScenarioHarnessError
 
-SUBCOMMAND = 1
-SUBCOMMAND_GROUP = 2
 STRING_OPTION = 3
 
 
@@ -104,112 +105,75 @@ def invalid_form(errors: dict[str, Any]) -> dict[str, Any]:
 
 EMPTY_MESSAGE = {"code": 50006, "message": "Cannot send an empty message"}
 
-
-@pytest.mark.parametrize(
-    ("payload", "body"),
-    [
-        pytest.param(
-            {"content": "x" * 2001},
-            invalid_form({"content": too_long(2000)}),
-            id="content over 2000",
-        ),
-        pytest.param(
-            message(*(row(button(number)) for number in range(6))),
-            invalid_form({"components": too_long(5)}),
-            id="6 rows",
-        ),
-        pytest.param(
-            message(row()),
-            invalid_form({"components": {"0": {"components": bad_length(5)}}}),
-            id="0 components in a row",
-        ),
-        pytest.param(
-            message(row(*(button(number) for number in range(6)))),
-            invalid_form({"components": {"0": {"components": bad_length(5)}}}),
-            id="6 components in a row",
-        ),
-        pytest.param(
-            message(row(button(label="x" * 81))),
-            invalid_form(in_component({"label": too_long(80)})),
-            id="button label over 80",
-        ),
-        pytest.param(
-            message(row(button(custom_id="x" * 101))),
-            invalid_form(in_component({"custom_id": bad_length(100)})),
-            id="custom id over 100",
-        ),
-        pytest.param(
-            message(row(button(1)), row(button(2), button(1))),
-            invalid_form(
-                in_component(
-                    {
-                        "custom_id": field_error(
-                            code="COMPONENT_CUSTOM_ID_DUPLICATED",
-                            text="Component custom id cannot be duplicated",
-                        )
-                    },
-                    row_index=1,
-                    index=1,
+# What Discord answers to each of REFUSED_MESSAGES.
+REFUSAL_BODIES = {
+    "content over 2000": invalid_form({"content": too_long(2000)}),
+    "more than 5 rows": invalid_form({"components": too_long(5)}),
+    "0 components in a row": invalid_form(
+        {"components": {"0": {"components": bad_length(5)}}}
+    ),
+    "more than 5 components in a row": invalid_form(
+        {"components": {"0": {"components": bad_length(5)}}}
+    ),
+    "button label over 80": invalid_form(in_component({"label": too_long(80)})),
+    "empty custom id": invalid_form(in_component({"custom_id": bad_length(100)})),
+    "custom id over 100": invalid_form(in_component({"custom_id": bad_length(100)})),
+    "custom id used twice": invalid_form(
+        in_component(
+            {
+                "custom_id": field_error(
+                    code="COMPONENT_CUSTOM_ID_DUPLICATED",
+                    text="Component custom id cannot be duplicated",
                 )
-            ),
-            id="custom id used twice",
-        ),
-        pytest.param(
-            message(row(select(options=[]))),
-            invalid_form(in_component({"options": bad_length(25)})),
-            id="0 options",
-        ),
-        pytest.param(
-            message(row(select(options=select_options(26)))),
-            invalid_form(in_component({"options": bad_length(25)})),
-            id="26 options",
-        ),
-        pytest.param(
-            message(row(select(options=select_options(1), placeholder="x" * 151))),
-            invalid_form(in_component({"placeholder": too_long(150)})),
-            id="select placeholder over 150",
-        ),
-        pytest.param(
-            message(row(select(options=[{"label": "x" * 101, "value": "a"}]))),
-            invalid_form(
-                in_component({"options": {"0": {"label": bad_length(100)}}}),
-            ),
-            id="option label over 100",
-        ),
-        pytest.param(
-            message(
-                row(
-                    select(
-                        options=[
-                            {"label": "first", "value": "same"},
-                            {"label": "second", "value": "same"},
-                        ]
+            },
+            row_index=1,
+            index=1,
+        )
+    ),
+    "0 options": invalid_form(in_component({"options": bad_length(25)})),
+    "more than 25 options": invalid_form(in_component({"options": bad_length(25)})),
+    "select placeholder over 150": invalid_form(
+        in_component({"placeholder": too_long(150)})
+    ),
+    "empty option label": invalid_form(
+        in_component({"options": {"0": {"label": bad_length(100)}}})
+    ),
+    "option label over 100": invalid_form(
+        in_component({"options": {"0": {"label": bad_length(100)}}})
+    ),
+    "empty option value": invalid_form(
+        in_component({"options": {"0": {"value": bad_length(100)}}})
+    ),
+    "option value over 100": invalid_form(
+        in_component({"options": {"0": {"value": bad_length(100)}}})
+    ),
+    "option value used twice": invalid_form(
+        in_component(
+            {
+                "options": {
+                    "1": field_error(
+                        code="COMPONENT_OPTION_VALUE_DUPLICATED",
+                        text="The specified option value is already used",
                     )
-                )
-            ),
-            invalid_form(
-                in_component(
-                    {
-                        "options": {
-                            "1": field_error(
-                                code="COMPONENT_OPTION_VALUE_DUPLICATED",
-                                text="The specified option value is already used",
-                            )
-                        }
-                    }
-                )
-            ),
-            id="option value used twice",
-        ),
-        pytest.param({"content": ""}, EMPTY_MESSAGE, id="empty"),
-        pytest.param({"content": " \n "}, EMPTY_MESSAGE, id="only whitespace"),
-    ],
-)
-def test_refuses_as_discord_does(payload: dict[str, Any], body: dict[str, Any]) -> None:
+                }
+            }
+        )
+    ),
+    "empty message": EMPTY_MESSAGE,
+    "only whitespace": EMPTY_MESSAGE,
+}
+
+
+@pytest.mark.parametrize("rule", REFUSED_MESSAGES)
+def test_refuses_as_discord_does(rule: str) -> None:
     with pytest.raises(DiscordRefusal) as refused:
-        check_message(payload=payload, has_files=False)
+        check_message(payload=REFUSED_MESSAGES[rule], has_files=False)
     assert refused.value.status == 400
-    assert refused.value.body == body
+    assert refused.value.body == REFUSAL_BODIES[rule]
+
+
+def test_every_known_refusal_is_among_the_refused_messages() -> None:
+    assert REFUSAL_BODIES.keys() == REFUSED_MESSAGES.keys()
 
 
 def test_lists_every_field_error() -> None:
