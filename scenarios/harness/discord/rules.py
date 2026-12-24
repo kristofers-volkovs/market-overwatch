@@ -37,6 +37,8 @@ DEFERRED_REPLY_FLAGS = EPHEMERAL
 # Documented: resources/message (Edit Message); flags the message already has may be
 # sent again, and of all flags only SUPPRESS_EMBEDS can be taken away.
 EDIT_FLAGS = SUPPRESS_EMBEDS | IS_COMPONENTS_V2
+# Allowed by Discord, but they bring rules of their own that are not written here.
+UNSUPPORTED_FLAGS = IS_VOICE_MESSAGE | IS_COMPONENTS_V2
 
 # Documented: resources/message
 MAX_CONTENT_LENGTH = 2000
@@ -158,6 +160,10 @@ def check_flags(*, flags: int, allowed: int) -> None:
     if refused := flags & ~allowed:
         raise ScenarioHarnessError(
             f"message flags {refused} may not be set here (allowed: {allowed})"
+        )
+    if unsupported := flags & UNSUPPORTED_FLAGS:
+        raise ScenarioHarnessError(
+            f"message flags {unsupported} are not supported by the look-alike"
         )
 
 

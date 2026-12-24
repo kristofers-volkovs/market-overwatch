@@ -430,10 +430,10 @@ def test_modal_with_no_or_six_components(count: int) -> None:
 @pytest.mark.parametrize(
     ("allowed", "accepted"),
     [
-        pytest.param(CHANNEL_MESSAGE_FLAGS, {4, 4096, 8192, 32768}, id="message"),
-        pytest.param(REPLY_FLAGS, {4, 64, 4096, 8192, 32768}, id="reply"),
+        pytest.param(CHANNEL_MESSAGE_FLAGS, {4, 4096}, id="message"),
+        pytest.param(REPLY_FLAGS, {4, 64, 4096}, id="reply"),
         pytest.param(DEFERRED_REPLY_FLAGS, {64}, id="deferred reply"),
-        pytest.param(EDIT_FLAGS, {4, 32768}, id="edit"),
+        pytest.param(EDIT_FLAGS, {4}, id="edit"),
     ],
 )
 def test_flags(allowed: int, accepted: set[int]) -> None:
@@ -445,6 +445,22 @@ def test_flags(allowed: int, accepted: set[int]) -> None:
         else:
             with pytest.raises(ScenarioHarnessError, match="flags"):
                 check_flags(flags=flag, allowed=allowed)
+
+
+@pytest.mark.parametrize(
+    ("flag", "allowed"),
+    [
+        pytest.param(8192, CHANNEL_MESSAGE_FLAGS, id="voice message"),
+        pytest.param(32768, REPLY_FLAGS, id="components v2"),
+        pytest.param(32768, EDIT_FLAGS, id="components v2 on an edit"),
+    ],
+)
+def test_flags_discord_allows_but_the_look_alike_does_not_support(
+    flag: int, allowed: int
+) -> None:
+    assert allowed & flag
+    with pytest.raises(ScenarioHarnessError, match="not supported by the look-alike"):
+        check_flags(flags=flag | 4, allowed=allowed)
 
 
 @pytest.mark.parametrize(

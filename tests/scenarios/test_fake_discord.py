@@ -1,7 +1,8 @@
 import asyncio
 import io
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
 
@@ -16,7 +17,7 @@ from scenarios.harness.discord import server as server_module
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.ids import CHANNEL_ID, GUILD_ID
+from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, GUILD_ID
 from src.configs import Settings
 
 SLASH_COMMAND = 2
@@ -144,13 +145,23 @@ async def refused(sending: Awaitable[Any]) -> discord.HTTPException:
     return raised.value
 
 
+@asynccontextmanager
+async def running_server(
+    *, acknowledge_seconds: float = 3.0
+) -> AsyncGenerator[FakeDiscordServer]:
+    """The fake without a bot."""
+    server = FakeDiscordServer(acknowledge_seconds=acknowledge_seconds)
+    await server.start()
+    try:
+        yield server
+    finally:
+        await server.stop()
+
+
 @pytest.fixture
 async def lone_server() -> AsyncIterator[FakeDiscordServer]:
-    """The fake without a bot."""
-    server = FakeDiscordServer()
-    await server.start()
-    yield server
-    await server.stop()
+    async with running_server() as server:
+        yield server
 
 
 async def test_command_arrives_over_the_gateway(booted_app: BootedApp) -> None:
@@ -496,11 +507,11 @@ async def test_unknown_callback_type_is_a_problem(
     lone_server: FakeDiscordServer,
 ) -> None:
     async with aiohttp.ClientSession() as client:
-        gateway, interacting = await start_interaction(
-            client=client, server=lone_server
+        gateway = await connect_as_a_bot(client=client, server=lone_server)
+        interacting = asyncio.create_task(
+            lone_server.interact(interaction_type=SLASH_COMMAND, data={})
         )
-        event = (await gateway.receive_json())["d"]
-        callback = f"{lone_server.base_url}/interactions/{event['id']}/{event['token']}/callback"
+        callback, _ = await receive_interaction(gateway=gateway, server=lone_server)
         with lone_server.expecting_problem(match="unknown callback type 8"):
             async with client.post(callback, json={"type": 8}) as response:
                 assert response.status == 400
@@ -514,10 +525,9 @@ async def test_unknown_callback_type_is_a_problem(
         await gateway.close()
 
 
-async def start_interaction(
+async def connect_as_a_bot(
     *, client: aiohttp.ClientSession, server: FakeDiscordServer
-) -> tuple[aiohttp.ClientWebSocketResponse, asyncio.Task[Interaction]]:
-    """Connect to the gateway as a bot does, and be sent a command."""
+) -> aiohttp.ClientWebSocketResponse:
     gateway = await client.ws_connect(server.gateway_url)
     hello = await gateway.receive_json()
     assert (hello["op"], hello["d"]) == (10, {"heartbeat_interval": 41250})
@@ -531,10 +541,102 @@ async def start_interaction(
     created = await gateway.receive_json()
     assert (created["t"], created["s"]) == ("GUILD_CREATE", 2)
     await server.connected.wait()
-    interacting = asyncio.create_task(
-        server.interact(interaction_type=SLASH_COMMAND, data={})
+    return gateway
+
+
+async def receive_interaction(
+    *, gateway: aiohttp.ClientWebSocketResponse, server: FakeDiscordServer
+) -> tuple[str, str]:
+    """The addresses an interaction is replied to at, and its reply edited at."""
+    event = (await gateway.receive_json())["d"]
+    token = event["token"]
+    return (
+        f"{server.base_url}/interactions/{event['id']}/{token}/callback",
+        f"{server.base_url}/webhooks/{APPLICATION_ID}/{token}/messages/@original",
     )
-    return gateway, interacting
+
+
+async def test_deadline_outlives_a_cancelled_caller() -> None:
+    async with (
+        running_server(acknowledge_seconds=0.05) as server,
+        aiohttp.ClientSession() as client,
+    ):
+        gateway = await connect_as_a_bot(client=client, server=server)
+        interacting = asyncio.create_task(
+            server.interact(
+                interaction_type=SLASH_COMMAND, data={}, command_label="/first"
+            )
+        )
+        callback, original = await receive_interaction(gateway=gateway, server=server)
+        interacting.cancel()
+        # Its deadline is later than the first one's.
+        later = await server.interact(
+            interaction_type=SLASH_COMMAND, data={}, command_label="/later"
+        )
+        assert interacting.cancelled()
+        assert later.expired
+        missed = [
+            "interaction /first was not answered within 0.05 seconds",
+            "interaction /later was not answered within 0.05 seconds",
+        ]
+        assert server.problems == missed
+
+        # The late reply is that missed deadline; whatever follows it is not.
+        for expected_count in (0, 1):
+            async with client.post(callback, json={"type": 5}) as response:
+                assert response.status == 404
+                assert (await response.json())["code"] == 10062
+            assert len(server.problems) == len(missed) + expected_count
+        async with client.patch(original, json={"content": "x"}) as response:
+            assert response.status == 404
+        second_late_reply, edit = server.problems[len(missed) :]
+        assert "10062" in second_late_reply
+        assert "10015" in edit
+        assert server.messages == []
+        await gateway.close()
+
+
+async def test_stopping_ends_a_waiting_caller() -> None:
+    async with (
+        aiohttp.ClientSession() as client,
+        running_server() as server,
+    ):
+        gateway = await connect_as_a_bot(client=client, server=server)
+        interacting = asyncio.create_task(
+            server.interact(interaction_type=SLASH_COMMAND, data={})
+        )
+        await receive_interaction(gateway=gateway, server=server)
+        # The gateway closes when both sides have said so.
+        await asyncio.gather(server.stop(), gateway.close())
+        with pytest.raises(ScenarioHarnessError, match="stopped before any reply"):
+            await interacting
+        assert server.problems == []
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        pytest.param("nonsense", id="no JSON"),
+        pytest.param("[1]", id="no object"),
+        pytest.param('{"d": null}', id="no operation"),
+        pytest.param(b"{}", id="binary"),
+    ],
+)
+async def test_malformed_gateway_frame_closes_the_connection(
+    lone_server: FakeDiscordServer, frame: str | bytes
+) -> None:
+    async with (
+        aiohttp.ClientSession() as client,
+        client.ws_connect(lone_server.gateway_url) as gateway,
+    ):
+        await gateway.receive_json()
+        if isinstance(frame, bytes):
+            await gateway.send_bytes(frame)
+        else:
+            await gateway.send_str(frame)
+        closing = await gateway.receive()
+        assert (closing.type, closing.data) == (aiohttp.WSMsgType.CLOSE, 4002)
+    assert lone_server.unexpected_problems == [f"gateway: malformed frame {frame!r}"]
 
 
 async def test_unknown_gateway_operation_is_a_problem(

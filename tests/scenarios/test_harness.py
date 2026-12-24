@@ -57,6 +57,8 @@ LATE_REPLY_TIMEOUT_SECONDS = 5.0
 # A guard: a failing boot ends within about a second.
 BOOT_FAILURE_TIMEOUT_SECONDS = 10.0
 LOCAL = "127.0.0.1"
+# Gateway close code.
+AUTHENTICATION_FAILED = 4004
 # Long enough for a request that is not held to be answered.
 HELD_REQUEST_CHECK_SECONDS = 0.05
 SSLV_PAGE = "https://www.ss.lv/lv/scenario/sell/"
@@ -80,6 +82,18 @@ async def create_leftover_scenario_database(*, scenario_settings: Settings) -> N
             await scenario.execute(text("CREATE TABLE leftover (id integer)"))
     finally:
         await scenario_engine.dispose()
+
+
+async def stop_the_bot_from_outside(*, app: BootedApp) -> None:
+    """End its connection with a close code discord.py gives up on."""
+    [running] = [
+        task
+        for task in asyncio.all_tasks()
+        if getattr(task.get_coro(), "__qualname__", "") == "Client.start"
+    ]
+    await app.bot.ws.close(code=AUTHENTICATION_FAILED)
+    await asyncio.wait({running}, timeout=BOOT_FAILURE_TIMEOUT_SECONDS)
+    assert running.done()
 
 
 def assert_nothing_is_left_patched() -> None:
@@ -181,6 +195,30 @@ class TestIsolation:
         assert asyncio.all_tasks() <= tasks_before
         assert_nothing_is_left_patched()
         assert not await scenario_database_exists(settings=scenario_settings)
+
+    async def test_failed_assertion_names_what_went_wrong_beside_it(
+        self, scenario_settings: Settings
+    ) -> None:
+        """pytest.fail and pytest.raises raise what is no Exception."""
+        with pytest.raises(pytest.fail.Exception, match="nope") as raised:
+            async with run_booted_app(settings=scenario_settings) as app:
+                with pytest.raises(discord.HTTPException):
+                    await app.bot.http.request(
+                        discord.http.Route("GET", "/scenario/unknown")
+                    )
+                await stop_the_bot_from_outside(app=app)
+                pytest.fail("nope")
+        bot_note, problem_note = raised.value.__notes__
+        assert bot_note.startswith("the bot stopped: ConnectionClosed")
+        assert "GET /api/v10/scenario/unknown" in problem_note
+        assert_nothing_is_left_patched()
+
+    async def test_bot_stopping_fails_a_scenario_that_would_pass(
+        self, scenario_settings: Settings
+    ) -> None:
+        with pytest.raises(discord.ConnectionClosed):
+            async with run_booted_app(settings=scenario_settings) as app:
+                await stop_the_bot_from_outside(app=app)
 
     async def test_leaves_no_task_of_the_bot_running(
         self, scenario_settings: Settings

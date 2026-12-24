@@ -6,15 +6,18 @@ discord.py takes them although it asks for compression.
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 from typing import Any
 
 import discord
-from aiohttp import WSMsgType, web
+from aiohttp import WSMessage, WSMsgType, web
 
 from scenarios.harness.discord.state import BOT_USER, OWNER_USER, Interaction
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, GUILD_ID, USER_ID
+
+logger = logging.getLogger(__name__)
 
 # Documented: topics/opcodes-and-status-codes
 DISPATCH = 0
@@ -22,6 +25,9 @@ HEARTBEAT = 1
 IDENTIFY = 2
 HELLO = 10
 HEARTBEAT_ACK = 11
+# Close codes.
+UNKNOWN_ERROR = 4000
+DECODE_ERROR = 4002
 
 HEARTBEAT_INTERVAL_MILLISECONDS = 41250
 API_VERSION = 10
@@ -161,6 +167,18 @@ def interaction_event(
     return event
 
 
+def read_operation(frame: WSMessage) -> int | None:
+    """The operation of a frame, or None when it is no JSON object naming one."""
+    if frame.type is not WSMsgType.TEXT:
+        return None
+    try:
+        payload = json.loads(frame.data)
+    except json.JSONDecodeError:
+        return None
+    operation = payload.get("op") if isinstance(payload, dict) else None
+    return operation if isinstance(operation, int) else None
+
+
 class FakeGateway:
     """Brings one bot up, answers its heartbeats and sends it events."""
 
@@ -175,29 +193,41 @@ class FakeGateway:
         socket = web.WebSocketResponse()
         await socket.prepare(request)
         self.__socket = socket
+        # Nothing may be raised here: the websocket is the answer to the request.
+        try:
+            await self.__serve(
+                socket=socket, resume_gateway_url=f"ws://{request.host}{request.path}"
+            )
+        except ConnectionError:
+            logger.debug("the bot left while the gateway was sending")
+        except Exception as error:
+            self.__report_problem(f"gateway: {type(error).__name__}: {error}")
+            await socket.close(code=UNKNOWN_ERROR)
+        return socket
+
+    async def __serve(
+        self, *, socket: web.WebSocketResponse, resume_gateway_url: str
+    ) -> None:
         await self.__send(
             operation=HELLO,
             data={"heartbeat_interval": HEARTBEAT_INTERVAL_MILLISECONDS},
         )
         async for frame in socket:
-            if frame.type is not WSMsgType.TEXT:
-                self.__report_problem(f"gateway: a {frame.type.name} frame")
-                continue
-            operation = json.loads(frame.data)["op"]
-            if operation == HEARTBEAT:
+            operation = read_operation(frame)
+            if operation is None:
+                self.__report_problem(f"gateway: malformed frame {frame.data!r}")
+                await socket.close(code=DECODE_ERROR)
+            elif operation == HEARTBEAT:
                 await self.__send(operation=HEARTBEAT_ACK, data=None)
             elif operation == IDENTIFY:
                 await self.dispatch(
                     event="READY",
-                    data=ready_event(
-                        resume_gateway_url=f"ws://{request.host}{request.path}"
-                    ),
+                    data=ready_event(resume_gateway_url=resume_gateway_url),
                 )
                 await self.dispatch(event="GUILD_CREATE", data=GUILD)
                 self.connected.set()
             else:
                 self.__report_problem(f"gateway: unknown operation {operation}")
-        return socket
 
     async def dispatch(self, *, event: str, data: dict[str, Any]) -> None:
         self.__sequence += 1

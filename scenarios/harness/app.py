@@ -224,6 +224,13 @@ async def stop_bot(*, bot: OverwatchBot, running: asyncio.Task[None]) -> None:
     await asyncio.wait({running})
 
 
+def own_error(running: asyncio.Task[None]) -> BaseException | None:
+    """What ended the bot's task, when that was not the teardown."""
+    if not running.done() or running.cancelled():
+        return None
+    return running.exception()
+
+
 def is_discord_task(task: asyncio.Task[Any]) -> bool:
     code = getattr(task.get_coro(), "cr_code", None)
     return code is not None and code.co_filename.startswith(DISCORD_PACKAGE)
@@ -242,6 +249,7 @@ async def run_booted_app(
     """
     require_scenario_settings(settings=settings)
     server = FakeDiscordServer(acknowledge_seconds=acknowledge_seconds)
+    running: asyncio.Task[None] | None = None
     try:
         async with AsyncExitStack() as teardown:
             await recreate_scenario_database(settings=settings)
@@ -282,7 +290,11 @@ async def run_booted_app(
                 command_errors=command_errors,
             )
             require_running(running)
-    except Exception as exc:
+    # pytest's own failures (pytest.fail, pytest.raises) are no Exception.
+    except (Exception, pytest.fail.Exception) as exc:
+        bot_error = None if running is None else own_error(running)
+        if bot_error is not None and bot_error is not exc:
+            exc.add_note(f"the bot stopped: {type(bot_error).__name__}: {bot_error}")
         for problem in server.unexpected_problems:
             exc.add_note(f"fake Discord: {problem}")
         raise
