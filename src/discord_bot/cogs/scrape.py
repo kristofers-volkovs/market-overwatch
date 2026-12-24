@@ -5,7 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from src.app import MAX_PAGES, ScrapeService, ScrapeStarted
-from src.discord_bot.filter_view import confirm_or_prompt_for_filters
+from src.discord_bot.filter_view import submit_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
@@ -74,7 +74,7 @@ class ScrapeCog(commands.Cog):
             )
             return
 
-        async def start_reply(*, filters: tuple[FilterValue, ...]) -> str:
+        async def start_scrape_with_filters(*, filters: tuple[FilterValue, ...]) -> str:
             """Start the scrape; the started text, or the reply for why it did not start."""
             try:
                 started = await self.__scrape_service.start_scrape(
@@ -92,10 +92,10 @@ class ScrapeCog(commands.Cog):
                 )
             return format_scrape_started(started=started)
 
-        await confirm_or_prompt_for_filters(
+        await submit_or_prompt_for_filters(
             interaction=interaction,
             form=form,
             confirm_label=START_LABEL,
-            confirm_reply=start_reply,
+            submit_filters=start_scrape_with_filters,
             pages=pages,
         )

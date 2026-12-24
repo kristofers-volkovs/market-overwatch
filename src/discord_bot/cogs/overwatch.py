@@ -6,7 +6,7 @@ from discord.ext import commands
 
 from src.app import MAX_PAGES, OverwatchService, OverwatchTargetAdded
 from src.configs import handle_error
-from src.discord_bot.filter_view import confirm_or_prompt_for_filters
+from src.discord_bot.filter_view import submit_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
@@ -63,7 +63,7 @@ class OverwatchCog(commands.Cog):
             )
             return
 
-        async def add_reply(*, filters: tuple[FilterValue, ...]) -> str:
+        async def add_target_with_filters(*, filters: tuple[FilterValue, ...]) -> str:
             """Add the target; the confirmation, or the reply for why it was not added."""
             try:
                 added = await self.__overwatch_service.add_target(
@@ -75,11 +75,11 @@ class OverwatchCog(commands.Cog):
                 )
             return format_target_added(added=added)
 
-        await confirm_or_prompt_for_filters(
+        await submit_or_prompt_for_filters(
             interaction=interaction,
             form=form,
             confirm_label=ADD_LABEL,
-            confirm_reply=add_reply,
+            submit_filters=add_target_with_filters,
             already_confirmed_reply=ALREADY_ADDED_MESSAGE,
         )
 

@@ -32,16 +32,9 @@ MAX_PLACEHOLDER_LENGTH = 150
 MAX_FILTER_LINE_LENGTH = 70
 
 
-class ConfirmFilters(Protocol):
-    def __call__(
-        self,
-        *,
-        interaction: discord.Interaction[discord.Client],
-        filters: tuple[FilterValue, ...],
-    ) -> Awaitable[None]: ...
+class SubmitFilters(Protocol):
+    """Runs the command with the chosen filters; returns the reply text, also when it fails."""
 
-
-class ConfirmReply(Protocol):
     def __call__(self, *, filters: tuple[FilterValue, ...]) -> Awaitable[str]: ...
 
 
@@ -52,21 +45,21 @@ class OnClick(Protocol):
 
 
 class FilterPrompt(discord.ui.View):
-    """Ephemeral filter message; `on_confirm` gets the chosen filters and answers the interaction."""
+    """Ephemeral filter message; confirming edits it into the reply of `submit_filters`."""
 
     def __init__(
         self,
         *,
         form: FilterForm,
         confirm_label: str,
-        on_confirm: ConfirmFilters,
+        submit_filters: SubmitFilters,
         pages: int | None = None,
         already_confirmed_reply: str = "Already started.",
     ) -> None:
         super().__init__(timeout=FILTER_PROMPT_TIMEOUT_SECONDS)
         self.__target_url = form.target_url
         self.__pages = pages
-        self.__on_confirm = on_confirm
+        self.__submit_filters = submit_filters
         self.__already_confirmed_reply = already_confirmed_reply
         # Insertion order; setting a field again keeps its place.
         self.__chosen: dict[str, FilterValue] = {}
@@ -204,7 +197,10 @@ class FilterPrompt(discord.ui.View):
             if isinstance(child, discord.ui.Select | discord.ui.Button):
                 child.disabled = True
         self.stop()
-        await self.__on_confirm(interaction=interaction, filters=self.chosen)
+        reply = await self.__submit_filters(filters=self.chosen)
+        await interaction.response.edit_message(
+            content=reply, view=None, suppress_embeds=True
+        )
 
     async def cancel(self, *, interaction: discord.Interaction[discord.Client]) -> None:
         self.stop()
@@ -231,37 +227,26 @@ class FilterPrompt(discord.ui.View):
         await interaction.response.edit_message(content=self.render(), view=self)
 
 
-async def confirm_or_prompt_for_filters(
+async def submit_or_prompt_for_filters(
     *,
     interaction: discord.Interaction[discord.Client],
     form: FilterForm,
     confirm_label: str,
-    confirm_reply: ConfirmReply,
+    submit_filters: SubmitFilters,
     pages: int | None = None,
     already_confirmed_reply: str = "Already started.",
 ) -> None:
-    """Edit the deferred reply into `confirm_reply`'s text when the form has no fields, else into the filter message."""
+    """Submit at once when the form has no fields, else edit the deferred reply into the filter message."""
     if not form.fields:
         await interaction.edit_original_response(
-            content=await confirm_reply(filters=())
+            content=await submit_filters(filters=())
         )
         return
-
-    async def confirm_with_filters(
-        *,
-        interaction: discord.Interaction[discord.Client],
-        filters: tuple[FilterValue, ...],
-    ) -> None:
-        reply = await confirm_reply(filters=filters)
-        await interaction.response.edit_message(
-            content=reply, view=None, suppress_embeds=True
-        )
-
     prompt = FilterPrompt(
         form=form,
         pages=pages,
         confirm_label=confirm_label,
-        on_confirm=confirm_with_filters,
+        submit_filters=submit_filters,
         already_confirmed_reply=already_confirmed_reply,
     )
     await interaction.edit_original_response(content=prompt.render(), view=prompt)
