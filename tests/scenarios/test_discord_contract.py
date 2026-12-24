@@ -19,6 +19,7 @@ from scenarios.discord_contract import (
     REFUSED_MESSAGES,
     ContractError,
     ContractSettings,
+    check_settings,
     find_differences,
     run_contract,
 )
@@ -29,6 +30,9 @@ from scenarios.harness.steps import write_messages
 
 CHANNEL_ID = 700
 TOKEN = "secret-token"
+CHANNEL_PATH = f"/api/v10/channels/{CHANNEL_ID}"
+MESSAGES_PATH = f"{CHANNEL_PATH}/messages"
+STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
 SILENT = 4096
 UNKNOWN_MESSAGE = {"code": 10008, "message": "Unknown Message"}
 
@@ -43,6 +47,7 @@ class RealDiscord:
         self.posts: list[dict[str, Any]] = []
         self.in_channel: dict[str, dict[str, Any]] = {}
         self.deleted: list[str] = []
+        self.given_ids: set[str] = set()
         self.waits: list[float] = []
         self.interfere: Callable[[httpx.Request], Answer] = lambda _request: None
         self.transport = httpx.MockTransport(self.__handle)
@@ -66,13 +71,17 @@ class RealDiscord:
         answer = self.interfere(request)
         if isinstance(answer, Awaitable):
             answer = await answer
-        return answer or self.answer(request)
+        response = answer or self.answer(request)
+        if request.method == "POST" and response.is_success:
+            self.given_ids.add(response.json()["id"])
+        return response
 
     def answer(self, request: httpx.Request) -> httpx.Response:
-        messages_path = f"/api/v10/channels/{CHANNEL_ID}/messages"
-        if request.method == "POST" and request.url.path == messages_path:
+        if request.method == "GET" and request.url.path == CHANNEL_PATH:
+            return httpx.Response(200, json={"id": str(CHANNEL_ID), "name": "x-spam-1"})
+        if request.method == "POST" and request.url.path == MESSAGES_PATH:
             return self.__post(json.loads(request.content))
-        message_id = request.url.path.removeprefix(f"{messages_path}/")
+        message_id = request.url.path.removeprefix(f"{MESSAGES_PATH}/")
         assert request.method == "DELETE"
         if self.in_channel.pop(message_id, None) is None:
             return httpx.Response(404, json=UNKNOWN_MESSAGE)
@@ -326,7 +335,7 @@ async def test_failed_delete_prints_the_message_id(
     discord: RealDiscord, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def refuse_delete(request: httpx.Request) -> httpx.Response | None:
-        if request.method == "POST":
+        if request.method != "DELETE":
             return None
         return httpx.Response(403, json={"code": 50013, "message": "Missing"})
 
@@ -355,18 +364,22 @@ async def test_waits_as_long_as_a_429_says(discord: RealDiscord) -> None:
 
 
 async def test_deletes_only_ids_it_was_given(discord: RealDiscord) -> None:
-    await discord.differences(sent("Pong!"), sent("Pick", row(button())))
-    given: set[str] = set()
-    for request in discord.requests:
-        path = request.url.path
-        if request.method == "POST":
-            assert path == f"/api/v10/channels/{CHANNEL_ID}/messages"
-            given = set(discord.deleted) | set(discord.in_channel)
-        else:
-            assert request.method == "DELETE"
-            assert (
-                path.removeprefix(f"/api/v10/channels/{CHANNEL_ID}/messages/") in given
-            )
+    recorded = sent("Pong!")
+    # Someone else's, with the id the fake gave the recorded message.
+    foreign_id = recorded.answer["id"]
+    foreign = {"id": foreign_id, "content": "Pong!", "nonce": "other"}
+    discord.in_channel[foreign_id] = foreign
+    deletes_of_given_ids: list[bool] = []
+
+    def watch_deletes(request: httpx.Request) -> None:
+        if request.method == "DELETE":
+            message_id = request.url.path.removeprefix(f"{MESSAGES_PATH}/")
+            deletes_of_given_ids.append(message_id in discord.given_ids)
+
+    discord.interfere = watch_deletes
+    await discord.differences(recorded, sent("Pick", row(button())))
+    assert deletes_of_given_ids == [True] * (len(ACCEPTED_MESSAGES) + 2)
+    assert discord.in_channel == {foreign_id: foreign}
 
 
 async def test_lost_answer_to_a_post_still_deletes_the_message(
@@ -390,13 +403,18 @@ async def test_lost_answer_to_a_post_still_deletes_the_message(
 async def test_answer_that_stays_lost_says_a_message_may_be_left(
     discord: RealDiscord, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def lose_every_answer(_request: httpx.Request) -> httpx.Response:
+    def lose_every_answer(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "GET":
+            return None
         raise httpx.ReadError("gone")
 
     discord.interfere = lose_every_answer
     with pytest.raises(ContractError, match="ReadError"):
         await discord.differences()
-    assert len(discord.requests) == MAX_ATTEMPTS
+    assert [request.method for request in discord.requests] == [
+        "GET",
+        *["POST"] * MAX_ATTEMPTS,
+    ]
     assert "A message without a known id may be left" in capsys.readouterr().out
 
 
@@ -437,24 +455,29 @@ async def test_network_error_that_stays_prints_the_message_id(
 async def test_stops_when_the_bot_may_not_post(
     discord: RealDiscord, status: int
 ) -> None:
-    discord.interfere = lambda _request: httpx.Response(
-        status, json={"code": 50001, "message": "Missing Access"}
-    )
+    def refuse_posts(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "GET":
+            return None
+        return httpx.Response(status, json={"message": "Missing Access"})
+
+    discord.interfere = refuse_posts
     with pytest.raises(ContractError, match=f"{status}.*Missing Access"):
         await discord.differences()
-    assert len(discord.requests) == 1
+    assert [request.method for request in discord.requests] == ["GET", "POST"]
 
 
+@pytest.mark.parametrize("stop_signal", STOP_SIGNALS)
 @pytest.mark.parametrize("method", ["POST", "DELETE"])
-def test_ctrl_c_still_deletes_the_message(
+def test_stopped_by_a_signal_still_deletes_the_message(
     *,
     discord: RealDiscord,
     settings: ContractSettings,
     artifacts: Path,
     capsys: pytest.CaptureFixture[str],
     method: str,
+    stop_signal: signal.Signals,
 ) -> None:
-    pressed: list[str] = []
+    stopped_at: list[str] = []
 
     async def answer_later(request: httpx.Request) -> httpx.Response:
         # Lets the cancellation arrive while the request is under way.
@@ -462,26 +485,27 @@ def test_ctrl_c_still_deletes_the_message(
             await asyncio.sleep(0)
         return discord.answer(request)
 
-    def press_ctrl_c(request: httpx.Request) -> Answer:
+    def stop(request: httpx.Request) -> Answer:
         is_accepted = b"Pong!" in request.content or method == "DELETE"
-        if pressed or request.method != method or not is_accepted:
+        if stopped_at or request.method != method or not is_accepted:
             return None
-        pressed.append(method)
-        signal.raise_signal(signal.SIGINT)
+        stopped_at.append(method)
+        signal.raise_signal(stop_signal)
         return answer_later(request)
 
-    discord.interfere = press_ctrl_c
+    discord.interfere = stop
     exit_code = run_contract(
         settings=settings, artifacts_directory=artifacts, transport=discord.transport
     )
     assert exit_code == 130
-    assert pressed == [method]
+    assert stopped_at == [method]
     assert discord.in_channel == {}
     assert discord.deleted
     assert discord.requests[-1].method == "DELETE"
     assert "Stopped." in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("stop_signal", STOP_SIGNALS)
 @pytest.mark.parametrize(
     ("method", "said"),
     [
@@ -489,7 +513,7 @@ def test_ctrl_c_still_deletes_the_message(
         ("DELETE", "may still be in the channel"),
     ],
 )
-def test_second_ctrl_c_says_what_may_be_left(
+def test_second_signal_says_what_may_be_left(
     *,
     discord: RealDiscord,
     settings: ContractSettings,
@@ -497,11 +521,12 @@ def test_second_ctrl_c_says_what_may_be_left(
     capsys: pytest.CaptureFixture[str],
     method: str,
     said: str,
+    stop_signal: signal.Signals,
 ) -> None:
     async def never_answer() -> httpx.Response:
         loop = asyncio.get_running_loop()
-        loop.call_soon(signal.raise_signal, signal.SIGINT)
-        loop.call_later(0.01, signal.raise_signal, signal.SIGINT)
+        loop.call_soon(signal.raise_signal, stop_signal)
+        loop.call_later(0.01, signal.raise_signal, stop_signal)
         await asyncio.Event().wait()
         raise AssertionError("waited for ever")
 
@@ -535,17 +560,19 @@ def test_command_agrees(
 
 def test_command_prints_differences(
     *,
+    discord: RealDiscord,
     settings: ContractSettings,
     artifacts: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def refuse(_request: httpx.Request) -> httpx.Response:
+    def refuse(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "GET":
+            return None
         return httpx.Response(400, json={"code": 7, "message": "No"})
 
+    discord.interfere = refuse
     exit_code = run_contract(
-        settings=settings,
-        artifacts_directory=artifacts,
-        transport=httpx.MockTransport(refuse),
+        settings=settings, artifacts_directory=artifacts, transport=discord.transport
     )
     assert exit_code == 1
     output = capsys.readouterr().out
@@ -561,7 +588,9 @@ def test_token_goes_to_discord_only_and_is_never_printed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def refuse_header(_request: httpx.Request) -> httpx.Response:
+    def refuse_header(request: httpx.Request) -> httpx.Response | None:
+        if request.method == "GET":
+            return None
         # As h11 words it when a token holds a line break.
         raise httpx.LocalProtocolError(f"Illegal header value b'Bot {TOKEN}'")
 
@@ -585,10 +614,16 @@ def test_channel_id_left_out(
     settings: ContractSettings, capsys: pytest.CaptureFixture[str]
 ) -> None:
     without_channel = settings.model_copy(update={"DISCORD_CONTRACT_CHANNEL_ID": None})
-    assert run_contract(settings=without_channel) == 2
-    assert capsys.readouterr().out == (
-        "Set DISCORD_CONTRACT_CHANNEL_ID in .env to a channel the bot may post in.\n"
-    )
+    for check in (run_contract, check_settings):
+        assert check(settings=without_channel) == 2
+        assert capsys.readouterr().out == (
+            "Set DISCORD_CONTRACT_CHANNEL_ID in .env"
+            " to a channel the bot may post in.\n"
+        )
+
+
+def test_channel_id_given(settings: ContractSettings) -> None:
+    assert check_settings(settings=settings) == 0
 
 
 def test_nothing_recorded(
@@ -604,3 +639,114 @@ def test_nothing_recorded(
     assert exit_code == 1
     assert "make scenarios" in capsys.readouterr().out
     assert discord.requests == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param((200, {"name": "general"}), id="another channel"),
+        pytest.param((200, {"name": "spam-1-archive"}), id="spam-1 not at the end"),
+        pytest.param((200, {"id": "700"}), id="no name"),
+        pytest.param((403, {"message": "Missing Access"}), id="403"),
+        pytest.param((404, {"message": "Unknown Channel"}), id="404"),
+    ],
+)
+def test_posts_nothing_outside_the_approved_channel(
+    *,
+    discord: RealDiscord,
+    settings: ContractSettings,
+    artifacts: Path,
+    capsys: pytest.CaptureFixture[str],
+    answer: tuple[int, dict[str, Any]],
+) -> None:
+    status, body = answer
+    discord.interfere = lambda _request: httpx.Response(status, json=body)
+    exit_code = run_contract(
+        settings=settings, artifacts_directory=artifacts, transport=discord.transport
+    )
+    assert exit_code == 1
+    assert [request.method for request in discord.requests] == ["GET"]
+    said = "spam-1" if status == 200 else body["message"]
+    assert said in capsys.readouterr().out
+
+
+async def test_long_wait_after_a_lost_answer_stops(
+    discord: RealDiscord, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Discord may have forgotten the nonce by then, and would post a second message."""
+    posts: list[httpx.Request] = []
+
+    def lose_then_limit(request: httpx.Request) -> httpx.Response | None:
+        if request.method != "POST":
+            return None
+        posts.append(request)
+        if len(posts) == 1:
+            raise httpx.ReadTimeout("too slow")
+        # Neither wait is long, both together are.
+        return httpx.Response(429, json={"retry_after": 40.0})
+
+    discord.interfere = lose_then_limit
+    with pytest.raises(ContractError, match="429"):
+        await discord.differences()
+    assert len(posts) == 3
+    assert discord.waits == [1.0, 40.0]
+    assert "A message without a known id may be left" in capsys.readouterr().out
+
+
+async def test_long_wait_without_a_lost_answer_is_waited_out(
+    discord: RealDiscord,
+) -> None:
+    told_to_wait = [300.0]
+
+    def limit_the_first(request: httpx.Request) -> httpx.Response | None:
+        if request.method != "POST" or not told_to_wait:
+            return None
+        return httpx.Response(429, json={"retry_after": told_to_wait.pop()})
+
+    discord.interfere = limit_the_first
+    assert await discord.differences() == []
+    assert discord.waits == [300.0]
+
+
+async def test_429_without_json_is_tried_again(discord: RealDiscord) -> None:
+    limited: list[httpx.Request] = []
+
+    def limit_the_first(request: httpx.Request) -> httpx.Response | None:
+        if limited:
+            return None
+        limited.append(request)
+        return httpx.Response(429, text="<html>Slow down</html>")
+
+    discord.interfere = limit_the_first
+    assert await discord.differences() == []
+    assert discord.waits == [1.0]
+
+
+async def test_refusal_without_json_is_a_difference(discord: RealDiscord) -> None:
+    def refuse_long_content(request: httpx.Request) -> httpx.Response | None:
+        if b"x" * 2001 not in request.content:
+            return None
+        return httpx.Response(400, text="<html>Bad request</html>")
+
+    discord.interfere = refuse_long_content
+    [difference] = await discord.differences()
+    assert difference.startswith("content over 2000: ")
+    assert "<html>Bad request</html>" in difference
+
+
+async def test_differences_found_before_it_stops_are_printed(
+    discord: RealDiscord, capsys: pytest.CaptureFixture[str]
+) -> None:
+    posts: list[httpx.Request] = []
+
+    def differ_then_forbid(request: httpx.Request) -> httpx.Response | None:
+        if request.method != "POST":
+            return None
+        posts.append(request)
+        status = 400 if len(posts) == 1 else 403
+        return httpx.Response(status, json={"message": "Other"})
+
+    discord.interfere = differ_then_forbid
+    with pytest.raises(ContractError, match="403"):
+        await discord.differences()
+    assert "content over 2000: " in capsys.readouterr().out

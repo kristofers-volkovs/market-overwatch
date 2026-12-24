@@ -32,8 +32,9 @@ browser:
 scenarios: run-db
 	uv run pytest scenarios
 
-# Emptied first: messages of a renamed scenario would be sent too.
+# The artifacts are emptied: messages of a renamed scenario would be sent too.
 discord-contract:
+	uv run python -m scenarios.discord_contract --check-settings
 	rm -rf scenarios/artifacts
 	$(MAKE) scenarios
 	uv run python -m scenarios.discord_contract

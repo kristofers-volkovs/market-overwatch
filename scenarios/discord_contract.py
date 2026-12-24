@@ -7,6 +7,7 @@ cannot reach modals, reply deadlines or double replies, which need a real intera
 import asyncio
 import json
 import secrets
+import signal
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
@@ -36,12 +37,16 @@ from scenarios.harness.discord.state import LOADING, kept_components, kept_conte
 from scenarios.harness.steps import ARTIFACTS_DIRECTORY
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+# The owner approved this channel only.
+APPROVED_CHANNEL_ENDING = "spam-1"
 API_URL = "https://discord.com/api/v10/"
 # Documented: reference (User Agent), the form Discord asks for.
 USER_AGENT = "DiscordBot (https://docs.discord.com/developers, 1.0)"
 TIMEOUT_SECONDS = 15.0
 MAX_ATTEMPTS = 5
 RETRY_SECONDS = 1.0
+# Discord remembers a nonce for "the past few minutes".
+MAX_WAIT_AFTER_LOST_POST_SECONDS = 60.0
 # Answers that are about the bot or the channel, not about the message.
 NOT_ALLOWED_STATUSES = (401, 403, 404)
 
@@ -145,7 +150,8 @@ class RealChannel:
         self, *, client: httpx.AsyncClient, channel_id: int, sleep: Sleep
     ) -> None:
         self.__client = client
-        self.__messages_path = f"channels/{channel_id}/messages"
+        self.__channel_path = f"channels/{channel_id}"
+        self.__messages_path = f"{self.__channel_path}/messages"
         self.__sleep = sleep
         self.__refused = 0
         self.__posted = 0
@@ -157,6 +163,19 @@ class RealChannel:
             f"Sent {self.__refused + self.__posted} messages: {self.__refused} refused,"
             f" {self.__posted} posted, {self.__deleted} deleted."
         )
+
+    async def require_approved(self) -> None:
+        response = await self.__request(method="GET", path=self.__channel_path)
+        if not response.is_success:
+            raise ContractError(
+                f"Discord does not show the bot the channel: {described(response)}"
+            )
+        name = response.json().get("name") or ""
+        if not name.endswith(APPROVED_CHANNEL_ENDING):
+            raise ContractError(
+                f"Nothing is posted in the channel {name!r}:"
+                f" its name does not end in {APPROVED_CHANNEL_ENDING}."
+            )
 
     async def try_message(self, payload: Payload) -> httpx.Response:
         """Discord's answer to the message, which is gone again by then.
@@ -222,23 +241,51 @@ class RealChannel:
         """Ask until Discord answers; not at all, too busy and 5xx are no answers."""
         problem = ""
         wait_seconds = 0.0
+        post_may_be_kept = False
+        waited_since_lost_post = 0.0
         for attempt in range(MAX_ATTEMPTS):
             if attempt:
+                if post_may_be_kept:
+                    waited_since_lost_post += wait_seconds
+                if waited_since_lost_post > MAX_WAIT_AFTER_LOST_POST_SECONDS:
+                    # With its nonce forgotten, the message would be made twice.
+                    raise ContractError(
+                        f"Too long a wait to ask for a lost {method} again: {problem}"
+                    )
                 await self.__sleep(wait_seconds)
             wait_seconds = RETRY_SECONDS
             try:
                 response = await self.__client.request(method, path, json=body)
             except httpx.RequestError as error:
                 problem = type(error).__name__
+                post_may_be_kept = method == "POST"
                 continue
             if response.status_code == 429:
-                wait_seconds = response.json()["retry_after"]
-            elif not response.is_server_error:
+                wait_seconds = seconds_to_wait(response)
+            elif response.is_server_error:
+                post_may_be_kept = method == "POST"
+            else:
                 return response
             problem = f"status {response.status_code}"
         raise ContractError(
             f"No answer from Discord to a {method} in {MAX_ATTEMPTS} tries: {problem}"
         )
+
+
+def seconds_to_wait(limited: httpx.Response) -> float:
+    """What a 429 says; one from in front of Discord may be no JSON."""
+    try:
+        return float(limited.json()["retry_after"])
+    except ValueError, KeyError, TypeError:
+        return RETRY_SECONDS
+
+
+def body_of(response: httpx.Response) -> Any:
+    """The JSON, or the text of an answer that is none."""
+    try:
+        return response.json()
+    except ValueError:
+        return response.text
 
 
 def described(response: httpx.Response) -> str:
@@ -252,18 +299,26 @@ async def find_differences(
     recorded: Sequence[SentMessage],
     sleep: Sleep = asyncio.sleep,
 ) -> list[str]:
-    """Where real Discord and the fake disagree, each naming the rule or message."""
+    """Where real Discord and the fake disagree, each naming the rule or message.
+
+    Printed as they are found: a run that stops early still shows them.
+    """
     channel = RealChannel(client=client, channel_id=channel_id, sleep=sleep)
+    await channel.require_approved()
     differences: list[str] = []
+
+    def report(found: Sequence[str]) -> None:
+        for difference in found:
+            print(difference)
+        differences.extend(found)
+
     try:
         for rule, payload in REFUSED_MESSAGES.items():
             response = await channel.try_message(payload)
-            differences += refusal_differences(
-                rule=rule, payload=payload, response=response
-            )
+            report(refusal_differences(rule=rule, payload=payload, response=response))
         for name, sent in named_messages(recorded).items():
             response = await channel.try_message(message_to_send(sent))
-            differences += message_differences(name=name, sent=sent, response=response)
+            report(message_differences(name=name, sent=sent, response=response))
     finally:
         print(channel.summary)
     return differences
@@ -280,7 +335,7 @@ def refusal_differences(
         fake_answer = (refusal.status, refusal.body)
     else:
         return [f"{rule}: the fake accepts it, Discord answers {described(response)}"]
-    real_answer = (response.status_code, response.json())
+    real_answer = (response.status_code, body_of(response))
     if real_answer == fake_answer:
         return []
     return [f"{rule}: Discord answers {real_answer}, the fake {fake_answer}"]
@@ -386,6 +441,23 @@ def read_recorded_messages(directory: Path) -> list[SentMessage]:
     return recorded
 
 
+def stop_on_termination() -> None:
+    """Let SIGTERM and SIGHUP stop the running task as asyncio lets Ctrl+C.
+
+    The first one cancels it, the second one waits for nothing.
+    """
+    task = asyncio.current_task()
+    assert task is not None
+
+    def stop() -> None:
+        if task.cancelling():
+            raise KeyboardInterrupt
+        task.cancel()
+
+    for termination in (signal.SIGTERM, signal.SIGHUP):
+        asyncio.get_running_loop().add_signal_handler(termination, stop)
+
+
 async def compare_with_discord(
     *,
     token: SecretStr,
@@ -393,6 +465,7 @@ async def compare_with_discord(
     recorded: Sequence[SentMessage],
     transport: httpx.AsyncBaseTransport | None,
 ) -> list[str]:
+    stop_on_termination()
     async with httpx.AsyncClient(
         base_url=API_URL,
         headers={
@@ -407,6 +480,14 @@ async def compare_with_discord(
         )
 
 
+def check_settings(*, settings: ContractSettings) -> int:
+    """The exit code; `make discord-contract` asks before it runs the scenarios."""
+    if settings.DISCORD_CONTRACT_CHANNEL_ID is not None:
+        return AGREES
+    print("Set DISCORD_CONTRACT_CHANNEL_ID in .env to a channel the bot may post in.")
+    return NO_CHANNEL
+
+
 def run_contract(
     *,
     settings: ContractSettings,
@@ -416,10 +497,7 @@ def run_contract(
     """Run the check, print what it found and return the exit code."""
     channel_id = settings.DISCORD_CONTRACT_CHANNEL_ID
     if channel_id is None:
-        print(
-            "Set DISCORD_CONTRACT_CHANNEL_ID in .env to a channel the bot may post in."
-        )
-        return NO_CHANNEL
+        return check_settings(settings=settings)
     try:
         differences = asyncio.run(
             compare_with_discord(
@@ -432,11 +510,9 @@ def run_contract(
     except ContractError as error:
         print(error)
         return DIFFERS
-    except KeyboardInterrupt:
+    except KeyboardInterrupt, asyncio.CancelledError:
         print("Stopped.")
         return INTERRUPTED
-    for difference in differences:
-        print(difference)
     if differences:
         return DIFFERS
     print("No difference between Discord and the fake.")
@@ -444,4 +520,5 @@ def run_contract(
 
 
 if __name__ == "__main__":
-    sys.exit(run_contract(settings=ContractSettings()))
+    check = check_settings if sys.argv[1:] == ["--check-settings"] else run_contract
+    sys.exit(check(settings=ContractSettings()))
