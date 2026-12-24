@@ -296,6 +296,45 @@ class TestFilteredListing:
         assert isinstance(cause, SslvError)
         assert cause.redirected is True
 
+    @pytest.mark.parametrize(
+        ("failing_path", "pages_before"), [(FILTER_PATH, []), (PAGE_TWO_PATH, [1])]
+    )
+    async def test_failure_that_is_no_redirect_propagates_as_it_is(
+        self, failing_path: str, pages_before: list[int]
+    ) -> None:
+        site = FakeFilterSite(filtered_html=with_second_page(html=FILTERED_HTML))
+        page_numbers: list[int] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            filter_posted = bool(site.posted_forms)
+            if filter_posted and request.url.path == failing_path:
+                return httpx.Response(404)
+            return site.respond(request)
+
+        async with sslv_client_over(respond=respond, clock=FakeClock()) as client:
+            scraper = SslvScraper(client=client)
+            target = video_target(
+                scraper=scraper, filters=[PRICE_AT_MOST_300, USED_CONDITION]
+            )
+            with pytest.raises(SslvError, match="HTTP 404"):
+                async for page in scraper.list_pages(target=target, max_pages=20):
+                    page_numbers.append(page.page_number)
+
+        assert page_numbers == pages_before
+
+    async def test_list_stops_at_max_pages(self) -> None:
+        site = FakeFilterSite(filtered_html=with_second_page(html=FILTERED_HTML))
+
+        async with scraper_on(site=site) as scraper:
+            pages = await collect_pages(
+                scraper=scraper,
+                filters=[PRICE_AT_MOST_300, USED_CONDITION],
+                max_pages=1,
+            )
+
+        assert [(page.page_number, page.total_pages) for page in pages] == [(1, 2)]
+        assert requested(site=site)[-1] == ("GET", VIDEO + "filter/")
+
     async def test_filter_matching_nothing_is_an_empty_list(self) -> None:
         site = FakeFilterSite(filtered_html=FILTERED_EMPTY_HTML)
 

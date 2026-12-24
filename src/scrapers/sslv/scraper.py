@@ -2,9 +2,7 @@
 
 import logging
 from collections.abc import AsyncGenerator, Sequence
-from contextlib import aclosing
 from datetime import datetime
-from typing import Protocol
 from urllib.parse import urlsplit
 
 from src.configs import error_context, handle_error
@@ -27,7 +25,7 @@ from src.scrapers.sslv.product_mapping import (
     find_product_class,
     map_generic,
 )
-from src.scrapers.sslv.protocols import SslvClientProtocol
+from src.scrapers.sslv.protocols import SslvClientProtocol, SslvSessionProtocol
 from src.scrapers.sslv.urls import (
     category_path_from_detail_url,
     filter_page_url,
@@ -36,10 +34,6 @@ from src.scrapers.sslv.urls import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-class FetchPage(Protocol):
-    async def __call__(self, *, url: str) -> str: ...
 
 
 def require_filter_echo(
@@ -54,6 +48,36 @@ def require_filter_echo(
             url=page_url,
             retryable=False,
         )
+
+
+async def apply_filter(
+    *, session: SslvSessionProtocol, filter_url: str, posted_filter: dict[str, str]
+) -> str:
+    """Store the filter in the session; the HTML of the first filtered page."""
+    await session.redirect_location(url=filter_url)
+    location = await session.redirect_location(url=filter_url, form=posted_filter)
+    if urlsplit(location).path != urlsplit(filter_url).path:
+        raise SslvError("filter was not stored", url=filter_url, retryable=False)
+    try:
+        return await session.fetch(url=filter_url)
+    except SslvError as exc:
+        if not exc.redirected:
+            raise
+        raise SslvError(
+            "filter was not stored", url=filter_url, retryable=False
+        ) from exc
+
+
+def build_listing_page(
+    *, html: str, page_url: str, page_number: int, total_pages: int
+) -> ListingPage:
+    parsed = parse_listing_rows(html=html, page_url=page_url)
+    return ListingPage(
+        page_number=page_number,
+        total_pages=total_pages,
+        rows=parsed.rows,
+        skipped_rows=parsed.skipped_rows,
+    )
 
 
 def log_early_end(
@@ -112,19 +136,43 @@ class SslvScraper:
     async def __plain_pages(
         self, *, target: ScanTarget, max_pages: int
     ) -> AsyncGenerator[ListingPage]:
-        first_html = await self.__client.fetch(
-            url=list_page_url(target=target, page_number=1)
+        first_url = list_page_url(target=target, page_number=1)
+        first_html = await self.__client.fetch(url=first_url)
+        total_pages = parse_total_pages(html=first_html)
+        yield build_listing_page(
+            html=first_html, page_url=first_url, page_number=1, total_pages=total_pages
         )
-        pages = self.__pages(
-            target=target,
-            max_pages=max_pages,
-            first_html=first_html,
-            fetch=self.__client.fetch,
-            posted_filter=None,
-        )
-        async with aclosing(pages):
-            async for page in pages:
-                yield page
+        for page_number in range(2, min(max_pages, total_pages) + 1):
+            page_url = list_page_url(target=target, page_number=page_number)
+            try:
+                html = await self.__client.fetch(url=page_url)
+            except SslvError as exc:
+                if not exc.redirected:
+                    raise
+                # The list shrank since page 1 (sslv_site.md "Pagination").
+                log_early_end(
+                    page_url=page_url,
+                    reason="redirected",
+                    pages_read=page_number - 1,
+                    total_pages=total_pages,
+                )
+                return
+            page = build_listing_page(
+                html=html,
+                page_url=page_url,
+                page_number=page_number,
+                total_pages=total_pages,
+            )
+            if target.search and not page.rows and not page.skipped_rows:
+                # A search page past the last is empty, not a redirect (sslv_site.md "Pagination").
+                log_early_end(
+                    page_url=page_url,
+                    reason="had no rows",
+                    pages_read=page_number - 1,
+                    total_pages=total_pages,
+                )
+                return
+            yield page
 
     async def __filtered_pages(
         self, *, target: ScanTarget, max_pages: int
@@ -136,101 +184,44 @@ class SslvScraper:
         posted_filter = filter_post_data(
             form=form, filters=target.filters, page_url=list_url
         )
-        filter_url = filter_page_url(target=target, page_number=1)
+        first_url = filter_page_url(target=target, page_number=1)
         # The session block spans the generator, so closing it drops the cookies.
         async with self.__client.session() as session:
-            await session.redirect_location(url=filter_url)
-            location = await session.redirect_location(
-                url=filter_url, form=posted_filter
+            first_html = await apply_filter(
+                session=session, filter_url=first_url, posted_filter=posted_filter
             )
-            if urlsplit(location).path != urlsplit(filter_url).path:
-                raise SslvError(
-                    "filter was not stored", url=filter_url, retryable=False
-                )
-            try:
-                first_html = await session.fetch(url=filter_url)
-            except SslvError as exc:
-                if not exc.redirected:
-                    raise
-                raise SslvError(
-                    "filter was not stored", url=filter_url, retryable=False
-                ) from exc
-            pages = self.__pages(
-                target=target,
-                max_pages=max_pages,
-                first_html=first_html,
-                fetch=session.fetch,
-                posted_filter=posted_filter,
+            require_filter_echo(
+                html=first_html, page_url=first_url, posted_filter=posted_filter
             )
-            async with aclosing(pages):
-                async for page in pages:
-                    yield page
-
-    async def __pages(
-        self,
-        *,
-        target: ScanTarget,
-        max_pages: int,
-        first_html: str,
-        fetch: FetchPage,
-        posted_filter: dict[str, str] | None,
-    ) -> AsyncGenerator[ListingPage]:
-        """Pages from page 1's HTML on; each filtered page must echo `posted_filter`."""
-        total_pages = parse_total_pages(html=first_html)
-        for page_number in range(1, min(max_pages, total_pages) + 1):
-            page_url = (
-                list_page_url(target=target, page_number=page_number)
-                if posted_filter is None
-                else filter_page_url(target=target, page_number=page_number)
+            total_pages = parse_total_pages(html=first_html)
+            yield build_listing_page(
+                html=first_html,
+                page_url=first_url,
+                page_number=1,
+                total_pages=total_pages,
             )
-            if page_number == 1:
-                html = first_html
-            else:
+            for page_number in range(2, min(max_pages, total_pages) + 1):
+                page_url = filter_page_url(target=target, page_number=page_number)
                 try:
-                    html = await fetch(url=page_url)
+                    html = await session.fetch(url=page_url)
                 except SslvError as exc:
                     if not exc.redirected:
                         raise
-                    if posted_filter is not None:
-                        # A lost filter session answers the same way (sslv_site.md "Category Filters").
-                        raise SslvError(
-                            "filter was lost or the list shrank",
-                            url=page_url,
-                            retryable=False,
-                        ) from exc
-                    # The list shrank since page 1 (sslv_site.md "Pagination").
-                    log_early_end(
-                        page_url=page_url,
-                        reason="redirected",
-                        pages_read=page_number - 1,
-                        total_pages=total_pages,
-                    )
-                    return
-            if posted_filter is not None:
+                    # A lost filter session answers the same way (sslv_site.md "Category Filters").
+                    raise SslvError(
+                        "filter was lost or the list shrank",
+                        url=page_url,
+                        retryable=False,
+                    ) from exc
                 require_filter_echo(
                     html=html, page_url=page_url, posted_filter=posted_filter
                 )
-            page = self.__listing_page(
-                html=html,
-                page_url=page_url,
-                page_number=page_number,
-                total_pages=total_pages,
-            )
-            if (
-                page_number > 1
-                and target.search
-                and not page.rows
-                and not page.skipped_rows
-            ):
-                # A search page past the last is empty, not a redirect (sslv_site.md "Pagination").
-                log_early_end(
+                yield build_listing_page(
+                    html=html,
                     page_url=page_url,
-                    reason="had no rows",
-                    pages_read=page_number - 1,
+                    page_number=page_number,
                     total_pages=total_pages,
                 )
-                return
-            yield page
 
     async def fetch_product(
         self, *, row: ListingRow, scraped_at: datetime
@@ -268,14 +259,3 @@ class SslvScraper:
 
     def product_class(self, *, category_path: str) -> type[Product]:
         return find_product_class(category_path=category_path)
-
-    def __listing_page(
-        self, *, html: str, page_url: str, page_number: int, total_pages: int
-    ) -> ListingPage:
-        parsed = parse_listing_rows(html=html, page_url=page_url)
-        return ListingPage(
-            page_number=page_number,
-            total_pages=total_pages,
-            rows=parsed.rows,
-            skipped_rows=parsed.skipped_rows,
-        )
