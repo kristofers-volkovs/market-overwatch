@@ -118,7 +118,7 @@ One word per thing, in the code, the errors and here:
 | **action** | what the owner does at the page: a command, click, pick or submit; named in the error when it fails |
 | **interaction** | what an action sends the bot |
 | **reply** | the bot's first response to an interaction, due within 3 seconds; `callback_type` is its kind |
-| **answer** | the message an action returns: the one the reply made or edited, else the one acted on |
+| **answer** | the message an action returns: the one the reply made or edited, else the one acted on. In the fake Discord and the contract check: what a request gets back |
 | **deferred reply** | a reply that shows "thinking" until the bot fills it |
 | **acknowledged** | a click or pick replied to with type 6: nothing changes on the page |
 | **follow-up** | a later message for the same interaction |

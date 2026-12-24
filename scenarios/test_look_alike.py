@@ -696,9 +696,9 @@ async def test_broken_page(
     app: ScenarioApp, browser: Browser, artifacts_directory: Path
 ) -> None:
     """
-    1. An error of the browser is told with the problems and command errors so far.
-    2. What the page cannot draw is a problem; the step's screenshot is taken all the same.
-    3. When the screenshot fails as well, both are told.
+    An error of the browser is told with the problems and command errors so far. What the
+    page cannot draw is a problem, and the step's screenshot is taken all the same; when
+    that fails as well, both are told.
     """
     page = open_page(browser)
     session = PageSession(

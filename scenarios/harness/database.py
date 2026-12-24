@@ -3,6 +3,7 @@
 Every function acts on the database that `settings.POSTGRES_DB` names.
 """
 
+import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -15,15 +16,16 @@ from scenarios.harness.errors import ScenarioHarnessError
 from src.configs import Settings
 
 MAINTENANCE_DATABASE_NAME = "postgres"
-THROWAWAY_DATABASE_ENDINGS = ("_test", "_scenario")
+# The whole name: it is put into the SQL as it is.
+THROWAWAY_DATABASE_NAME = re.compile(r"[a-z_]+_(test|scenario)")
 
 
 def require_throwaway_database(*, settings: Settings) -> None:
     """The owner's own database, `market_overwatch`, must never be dropped."""
-    if not settings.POSTGRES_DB.endswith(THROWAWAY_DATABASE_ENDINGS):
+    if not THROWAWAY_DATABASE_NAME.fullmatch(settings.POSTGRES_DB):
         raise ScenarioHarnessError(
-            f"database {settings.POSTGRES_DB!r} is not dropped: its name does not end"
-            f" in {' or '.join(THROWAWAY_DATABASE_ENDINGS)}"
+            f"database {settings.POSTGRES_DB!r} is not dropped:"
+            " only lower case names ending in _test or _scenario are"
         )
 
 

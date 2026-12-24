@@ -1,4 +1,5 @@
 import asyncio
+import re
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
@@ -97,7 +98,14 @@ def assert_nothing_is_left_patched() -> None:
 
 class TestDatabase:
     @pytest.mark.parametrize("change", [recreate_database, drop_database])
-    @pytest.mark.parametrize("name", ["market_overwatch", "market_overwatch_test_2"])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "market_overwatch",
+            "market_overwatch_test_2",
+            'market_overwatch" WITH (FORCE) -- _test',
+        ],
+    )
     async def test_a_real_database_is_never_dropped(
         self, settings: Settings, change: ChangeDatabase, name: str
     ) -> None:
@@ -105,7 +113,9 @@ class TestDatabase:
         elsewhere = settings.model_copy(
             update={"POSTGRES_DB": name, "POSTGRES_HOST": "nowhere.invalid"}
         )
-        with pytest.raises(ScenarioHarnessError, match=f"'{name}' is not dropped"):
+        with pytest.raises(
+            ScenarioHarnessError, match=re.escape(f"{name!r} is not dropped")
+        ):
             await change(settings=elsewhere)
 
 

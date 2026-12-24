@@ -667,6 +667,33 @@ async def test_page_is_told_of_a_message_only_once_the_bot_is_answered(
     assert stored_and_shown[0] == (1, 0)
 
 
+async def test_page_is_told_of_a_reply_only_once_the_bot_is_answered(
+    lone_server: FakeDiscordServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with aiohttp.ClientSession() as client:
+        gateway = await connect_as_a_bot(client=client, server=lone_server)
+        interacting = asyncio.create_task(
+            lone_server.interact(interaction_type=COMMAND_INTERACTION, data={})
+        )
+        callback, _ = await receive_interaction(gateway=gateway, server=lone_server)
+        shown_while_answering: list[int] = []
+        write_eof = web.Response.write_eof
+
+        async def count_and_write(response: web.Response, data: bytes = b"") -> None:
+            shown_while_answering.append(len(lone_server.look_alike_page.messages))
+            await write_eof(response, data)
+
+        monkeypatch.setattr(web.Response, "write_eof", count_and_write)
+        reply = {"type": SEND_MESSAGE, "data": {"content": "hello"}}
+        async with client.post(callback, json=reply) as response:
+            assert response.status == 200
+        await interacting
+        # Only the first: aiohttp calls it again once the handler has returned.
+        assert shown_while_answering[0] == 0
+        assert len(lone_server.look_alike_page.messages) == 1
+        await gateway.close()
+
+
 async def test_page_state_that_cannot_be_sent_is_a_problem() -> None:
     async with (
         running_server() as server,

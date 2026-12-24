@@ -113,7 +113,7 @@ class FakeDiscordServer:
         self.__interactions: dict[str, Interaction] = {}  # by token
 
     async def start(self) -> None:
-        application = web.Application(middlewares=[self.__answer])
+        application = web.Application(middlewares=[self.__answer_errors])
         router = application.router
         router.add_get(GATEWAY_PATH, self.__gateway.handle)
         router.add_get(f"{API_PREFIX}/users/@me", self.__current_user)
@@ -287,7 +287,7 @@ class FakeDiscordServer:
         interaction.settled.set()
 
     @web.middleware
-    async def __answer(
+    async def __answer_errors(
         self, request: web.Request, handler: Handler
     ) -> web.StreamResponse:
         """Answer a request; a refusal and anything the fake cannot do are problems."""
@@ -404,11 +404,11 @@ class FakeDiscordServer:
             await send_now(request=request, response=response)
             self.__page.open_modal(interaction=interaction, data=data)
         else:
-            # A copy: a later edit is not shown before it is answered either.
-            message = replace(interaction.original_response)
-            await send_now(request=request, response=response)
-            self.__page.show_message(
-                message=message, closes_modal=interaction.type == MODAL_INTERACTION
+            await self.__send_and_show(
+                request=request,
+                response=response,
+                message=interaction.original_response,
+                closes_modal=interaction.type == MODAL_INTERACTION,
             )
         interaction.settled.set()
         return response
@@ -448,8 +448,11 @@ class FakeDiscordServer:
     def __callback_answer(
         self, *, interaction: Interaction, data: dict[str, Any]
     ) -> dict[str, Any]:
-        """Documented: interactions/receiving-and-responding (Interaction Callback
-        Response Object)."""
+        """What the bot gets back for its reply; records the message it holds.
+
+        Documented: interactions/receiving-and-responding (Interaction Callback
+        Response Object).
+        """
         callback: dict[str, Any] = {
             "id": str(interaction.id),
             "type": interaction.type,
@@ -536,8 +539,19 @@ class FakeDiscordServer:
         self, *, request: web.Request, payload: dict[str, Any], message: Message
     ) -> web.Response:
         response = json_answer(self.__record_message(payload=payload, message=message))
+        await self.__send_and_show(request=request, response=response, message=message)
+        return response
+
+    async def __send_and_show(
+        self,
+        *,
+        request: web.Request,
+        response: web.Response,
+        message: Message,
+        closes_modal: bool = False,
+    ) -> None:
+        """Send the bot its answer, then show the message on the page."""
         # A copy: a later edit is not shown before it is answered either.
         answered_message = replace(message)
         await send_now(request=request, response=response)
-        self.__page.show_message(message=answered_message)
-        return response
+        self.__page.show_message(message=answered_message, closes_modal=closes_modal)
