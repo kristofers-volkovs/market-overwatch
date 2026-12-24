@@ -241,6 +241,10 @@ class ShownMessage:
         await self.__session.catch_up()
         return await self.__node.locator(".body").inner_text()
 
+    async def has_components(self) -> bool:
+        await self.__session.catch_up()
+        return await self.__components.count() > 0
+
     async def buttons(self) -> list[ShownButton]:
         await self.__session.catch_up()
         shown = await self.__buttons.evaluate_all(BUTTONS_OF_NODES)
@@ -456,9 +460,17 @@ class DiscordOwner:
         """The page with its newest message in view; taken also when the page is broken."""
         try:
             await self.__session.catch_up()
-        finally:
-            await self.__page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
-            await self.__page.screenshot(path=path, animations="disabled")
+        except Exception as error:
+            try:
+                await self.__take_picture(path=path)
+            except Exception as picture_error:
+                error.add_note(f"no picture: {picture_error}")
+            raise
+        await self.__take_picture(path=path)
+
+    async def __take_picture(self, *, path: Path) -> None:
+        await self.__page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
+        await self.__page.screenshot(path=path, animations="disabled")
 
     async def __next_message(
         self,

@@ -3,8 +3,11 @@
 import csv
 import io
 import re
+from collections.abc import Mapping
+from typing import Protocol
 
-from scenarios.harness.legacy.fake_discord import ChannelMessage
+from scenarios.harness.app import ScenarioApp
+from scenarios.harness.discord.owner import ShownMessage
 from scenarios.harness.sslv_pages import LIST_URL
 
 START_LABEL = "Start"
@@ -28,11 +31,25 @@ COMMON_COLUMNS = [
 VIDEO_CARD_COLUMNS = ["brand", "model", "memory_mb", "slot", "condition"]
 
 
-def csv_rows(*, message: ChannelMessage) -> list[dict[str, str]]:
+class HasFiles(Protocol):
+    """A message with attachments, at the page or from the old driver."""
+
+    @property
+    def files(self) -> Mapping[str, bytes]: ...
+
+
+async def run_scrape(*, app: ScenarioApp, **options: str | int) -> ShownMessage:
+    """Type /scrape; the ephemeral message its deferred reply became."""
+    reply = await app.discord.command("scrape", **options)
+    assert reply.ephemeral is True, options
+    return reply
+
+
+def csv_rows(*, message: HasFiles) -> list[dict[str, str]]:
     [csv_bytes] = message.files.values()
     return list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"))))
 
 
-def csv_header(*, message: ChannelMessage) -> list[str]:
+def csv_header(*, message: HasFiles) -> list[str]:
     [csv_bytes] = message.files.values()
     return next(csv.reader(io.StringIO(csv_bytes.decode("utf-8"))))

@@ -48,7 +48,8 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
     async with app.step("2. /ping replies with health"):
         reply = await app.discord.command("ping")
         assert reply.ephemeral is True
-        *health, latency = (await reply.text()).split("\n")
+        assert await reply.text() == reply.content
+        *health, latency = reply.content.split("\n")
         assert health == [
             "Pong!",
             "Database: reachable",

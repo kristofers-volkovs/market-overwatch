@@ -279,8 +279,10 @@ class TestCommands:
     async def test_subcommand_and_its_option(self, components_app: ScenarioApp) -> None:
         quiet = await components_app.discord.command("echo quiet")
         assert await quiet.text() == "shh"
+        assert not await quiet.has_components()
         said = await components_app.discord.command("echo say", text="hi")
         assert await said.text() == "said hi"
+        assert await said.has_components()
         clicked = await said.click(label="Again")
         assert await clicked.text() == "second view clicked"
 
@@ -804,6 +806,13 @@ class TestBrowser:
             async with app.step("1. broken page"):
                 await app.discord.command("act")
         assert "01-broken-page.png" in file_names(artifacts_directory)
+        with pytest.raises(
+            ScenarioHarnessError, match=r"the page broke.*emoji"
+        ) as told:
+            # A directory is no picture's path.
+            await app.discord.screenshot(path=artifacts_directory)
+        [note] = told.value.__notes__
+        assert note.startswith("no picture: ")
 
 
 class TestSteps:

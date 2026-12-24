@@ -1,9 +1,7 @@
 import re
 from decimal import Decimal
 
-from scenarios.harness.legacy.app import ScenarioApp
-from scenarios.harness.legacy.commands import invoke_scrape
-from scenarios.harness.legacy.steps import step
+from scenarios.harness.app import ScenarioApp
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
@@ -14,6 +12,7 @@ from scenarios.harness.scrape_command import (
     VIDEO_CSV_FILENAME,
     csv_header,
     csv_rows,
+    run_scrape,
 )
 from scenarios.harness.sslv_pages import (
     DETAIL_DESCRIPTION,
@@ -56,14 +55,13 @@ def summary_line(*, opening: str, errors: int) -> re.Pattern[str]:
 
 
 async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
-    """Invoke /scrape on a category, press Start on its filter prompt; the started text."""
-    prompt = await invoke_scrape(app=app, **options)
-    started = await app.discord.click(message=prompt, label=START_LABEL)
-    assert started.content is not None, prompt.content
+    """Type /scrape on a category, press Start on its filter prompt; the started text."""
+    prompt = await run_scrape(app=app, **options)
+    started = await prompt.click(label=START_LABEL)
     return started.content
 
 
-async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
+async def test_scrape_to_csv(app: ScenarioApp) -> None:
     """
     1. Boot: /scrape takes url, search and pages.
     2. A detail URL, a search URL and a foreign URL are refused at once, without
@@ -88,16 +86,14 @@ async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
     9. An unserved category still cannot be read: its filter form fails, so
        nothing starts.
     """
-    legacy_app.sslv.serve(url=LIST_URL, html=LIST_HTML)
-    legacy_app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
-    legacy_app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
-    legacy_app.sslv.fail(url=FAILING_DETAIL_URL, status_code=404)
+    app.sslv.serve(url=LIST_URL, html=LIST_HTML)
+    app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
+    app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
+    app.sslv.fail(url=FAILING_DETAIL_URL, status_code=404)
 
-    with step("1. boot: /scrape takes url, search, pages"):
+    async with app.step("1. boot: /scrape takes url, search, pages"):
         [scrape] = [
-            command
-            for command in legacy_app.discord.registered_commands
-            if command["name"] == "scrape"
+            command for command in app.server.commands if command["name"] == "scrape"
         ]
         assert [
             (
@@ -114,34 +110,38 @@ async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
             ("pages", 4, False, 1, 20),
         ]
 
-    with step("2. a detail, a search and a foreign URL are refused at once"):
+    async with app.step("2. a detail, a search and a foreign URL are refused at once"):
         for bad_url in (FIXTURE_ADS[0].url, SEARCH_URL, FOREIGN_URL):
-            refused = await invoke_scrape(app=legacy_app, url=bad_url)
+            refused = await run_scrape(app=app, url=bad_url)
             assert refused.content.startswith("Cannot scrape that URL:"), (
                 refused.content
             )
-            assert refused.components == [], bad_url
-        assert legacy_app.sslv.requests == []
+            # Not equal: the page marks the preview of the link in the foreign URL's refusal.
+            assert refused.content in await refused.text()
+            assert not await refused.has_components(), bad_url
+        assert app.sslv.requests == []
 
-    with step("3. a pasted URL in another shape starts a scrape of the sell list"):
-        prompt = await invoke_scrape(app=legacy_app, url=PASTED_URL)
+    async with app.step(
+        "3. a pasted URL in another shape starts a scrape of the sell list"
+    ):
+        prompt = await run_scrape(app=app, url=PASTED_URL)
         assert prompt.content == NO_FILTERS_PROMPT
-        legacy_app.sslv.pause()
-        started = await legacy_app.discord.click(message=prompt, label=START_LABEL)
+        app.sslv.pause()
+        started = await prompt.click(label=START_LABEL)
         assert started.content == f"Scrape started: <{LIST_URL}>{STARTED_TAIL}"
 
-    with step("4. a second /scrape waits while the first runs"):
+    async with app.step("4. a second /scrape waits while the first runs"):
         # A search reads no filter form, so no handler is held by the pause.
-        queued = await invoke_scrape(app=legacy_app, search="rtx 3060")
+        queued = await run_scrape(app=app, search="rtx 3060")
         assert queued.content == (
             f"Scrape queued behind 1 scan(s): <{SITE_WIDE_SEARCH_URL}>,"
             " search rtx 3060, 1 page(s)."
             " The CSV will be posted in this channel when its turn comes."
         )
 
-    with step("5. the summary and CSV arrive as a channel message"):
-        legacy_app.sslv.resume()
-        message = await legacy_app.discord.wait_for_channel_message()
+    async with app.step("5. the summary and CSV arrive as a channel message"):
+        app.sslv.resume()
+        message = await app.discord.next_channel_message()
         first_line, *error_lines = message.content.splitlines()
         assert summary_line(opening="Scrape finished:", errors=1).fullmatch(
             first_line
@@ -151,6 +151,7 @@ async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
         ]
         [filename] = message.files
         assert VIDEO_CSV_FILENAME.fullmatch(filename), filename
+        assert filename in await message.text()
         [csv_bytes] = message.files.values()
         assert csv_header(message=message) == COMMON_COLUMNS + VIDEO_CARD_COLUMNS
         rows = csv_rows(message=message)
@@ -168,15 +169,16 @@ async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
         ]
         assert [row["url"] for row in rows] == [ad.url for ad in FETCHED_ADS]
         assert rows[0]["title"] == FIXTURE_ADS[0].title
-        search_message = await legacy_app.discord.wait_for_channel_message()
+        search_message = await app.discord.next_channel_message()
         assert search_message.content.startswith(
             f"Scrape finished: {SITE_WIDE_SEARCH_URL} | search rtx 3060 | pages 1 | "
         ), search_message.content
         [search_filename] = search_message.files
         assert SEARCH_CSV_FILENAME.fullmatch(search_filename), search_filename
-        await legacy_app.wait_for_scans_to_end()
+        assert search_filename in await search_message.text()
+        await app.wait_for_scans_to_end()
 
-    with step("6. ss.lv was used politely"):
+    async with app.step("6. ss.lv was used politely"):
         expected_urls = [
             LIST_URL,
             LIST_URL,
@@ -184,23 +186,22 @@ async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
             SITE_WIDE_SEARCH_URL,
         ]
         assert [
-            str(request.url)
-            for request in legacy_app.sslv.requests[: len(expected_urls)]
+            str(request.url) for request in app.sslv.requests[: len(expected_urls)]
         ] == expected_urls
-        for request in legacy_app.sslv.requests:
+        for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
-            assert request.headers["user-agent"] == legacy_app.settings.SSLV_USER_AGENT
+            assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT
 
-    with step("7. the description as written"):
+    async with app.step("7. the description as written"):
         assert DETAIL_DESCRIPTION.replace("\n", "<br>") in DETAIL_HTML
         assert DETAIL_DESCRIPTION.encode("utf-8") in csv_bytes
 
-    with step("8. a failed list page gives a partial result"):
-        legacy_app.sslv.fail(url=LIST_URL + "page2.html", status_code=404)
-        requests_before = len(legacy_app.sslv.requests)
-        started_text = await start_scrape(app=legacy_app, url=LIST_URL, pages=20)
+    async with app.step("8. a failed list page gives a partial result"):
+        app.sslv.fail(url=LIST_URL + "page2.html", status_code=404)
+        requests_before = len(app.sslv.requests)
+        started_text = await start_scrape(app=app, url=LIST_URL, pages=20)
         assert ", 20 page(s), " in started_text, started_text
-        message = await legacy_app.discord.wait_for_channel_message()
+        message = await app.discord.next_channel_message()
         first_line, *error_lines = message.content.splitlines()
         assert summary_line(
             opening="Scrape stopped early (a list page failed):", errors=2
@@ -210,9 +211,9 @@ async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
         ), error_lines
         assert error_lines[1].startswith(DETAIL_FAILURE_LINE), error_lines
         assert len(csv_rows(message=message)) == ROW_COUNT - 1
-        await legacy_app.wait_for_scans_to_end()
+        await app.wait_for_scans_to_end()
         assert [
-            str(request.url) for request in legacy_app.sslv.requests[requests_before:]
+            str(request.url) for request in app.sslv.requests[requests_before:]
         ] == [
             LIST_URL,
             LIST_URL,
@@ -220,13 +221,14 @@ async def test_scrape_to_csv(legacy_app: ScenarioApp) -> None:
             *(ad.url for ad in FIXTURE_ADS),
         ]
 
-    with step("9. an unserved category still cannot be read"):
-        requests_before = len(legacy_app.sslv.requests)
-        refused = await invoke_scrape(app=legacy_app, url=UNSERVED_LIST_URL)
+    async with app.step("9. an unserved category still cannot be read"):
+        requests_before = len(app.sslv.requests)
+        refused = await run_scrape(app=app, url=UNSERVED_LIST_URL)
         assert refused.content == (
             "Could not read the filters for that category. See the log."
         )
-        assert refused.components == []
+        assert await refused.text() == refused.content
+        assert not await refused.has_components()
         assert [
-            str(request.url) for request in legacy_app.sslv.requests[requests_before:]
+            str(request.url) for request in app.sslv.requests[requests_before:]
         ] == [UNSERVED_LIST_URL]
