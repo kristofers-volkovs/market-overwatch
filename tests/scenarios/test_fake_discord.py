@@ -411,7 +411,11 @@ async def test_answers_components_as_discord_does(booted_app: BootedApp) -> None
         view.add_item(discord.ui.Button(label="Off", custom_id="off", disabled=True))
         view.add_item(
             discord.ui.Select(
-                custom_id="pick", options=[discord.SelectOption(label="One")]
+                custom_id="pick",
+                options=[
+                    discord.SelectOption(label="One", default=True),
+                    discord.SelectOption(label="Two"),
+                ],
             )
         )
         await interaction.response.send_message("components", view=view)
@@ -420,7 +424,9 @@ async def test_answers_components_as_discord_does(booted_app: BootedApp) -> None
     [sent] = booted_app.server.sent_messages
     sent_button = sent.payload["components"][0]["components"][0]
     assert sent_button["disabled"] is False
-    assert "required" in sent.payload["components"][1]["components"][0]
+    sent_select = sent.payload["components"][1]["components"][0]
+    assert "required" in sent_select
+    assert sent_select["options"][1]["default"] is False
 
     buttons, selects = sent.answer["components"]
     on, off = buttons["components"]
@@ -431,6 +437,10 @@ async def test_answers_components_as_discord_does(booted_app: BootedApp) -> None
     assert off["disabled"] is True
     assert "disabled" not in select
     assert "required" not in select
+    assert select["options"] == [
+        {"label": "One", "value": "One", "default": True},
+        {"label": "Two", "value": "Two"},
+    ]
 
 
 async def test_edit_that_would_leave_nothing_is_refused(booted_app: BootedApp) -> None:

@@ -95,6 +95,8 @@ def kept_components(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]
 
     Documented: components/reference, a component without an `id` gets the next number.
     Observed 2026-12-23: `disabled: false` and `required` are left out.
+    Observed 2026-12-24: so is an option's `default: false`.
+    Assumed: `default: true` is kept.
     """
     numbers = itertools.count(1)
 
@@ -105,9 +107,15 @@ def kept_components(components: Sequence[dict[str, Any]]) -> list[dict[str, Any]
             result.pop("disabled", None)
         if "components" in result:
             result["components"] = [kept(nested) for nested in result["components"]]
+        if "options" in result:
+            result["options"] = [kept_option(option) for option in result["options"]]
         return result
 
     return [kept(component) for component in components]
+
+
+def kept_option(option: dict[str, Any]) -> dict[str, Any]:
+    return {name: value for name, value in option.items() if name != "default" or value}
 
 
 def message_object(*, message: Message, attachments_url: str) -> dict[str, Any]:
