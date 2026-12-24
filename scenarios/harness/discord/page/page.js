@@ -1,5 +1,6 @@
 "use strict";
 // Draws the state the fake Discord sends and sends it what the owner does.
+// A function named draw... returns nodes; one named show... changes the document.
 // Text from the bot reaches the document only as text nodes: never use innerHTML here.
 
 // Documented: components/reference, interactions/receiving-and-responding
@@ -31,7 +32,7 @@ const log = document.getElementById("log");
 const composer = document.getElementById("composer");
 
 let state = null;
-let sentCount = 0;
+let lastInteractionNumber = 0;
 // What a select shows is kept here only, by message and custom_id.
 const pickedValues = new Map();
 let openSelect = null;
@@ -42,11 +43,11 @@ let closedModalId = null;
 const socket = new WebSocket(`ws://${location.host}/page-socket`);
 socket.onmessage = (event) => {
   state = JSON.parse(event.data);
-  drawNames();
+  showNames();
   const wasAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM_PIXELS;
-  drawEntries();
+  showEntries();
   if (wasAtBottom) log.scrollTop = log.scrollHeight;
-  drawModal();
+  showModal();
   if (!composer.hasChildNodes()) showMessageBox();
   document.body.dataset.revision = state.revision;
 };
@@ -58,7 +59,7 @@ addEventListener("error", (event) => {
   socket.send(JSON.stringify({ problem: event.message }));
 });
 addEventListener("keydown", (event) => {
-  if (event.key === "Escape") escape();
+  if (event.key === "Escape") closeTopmost();
 });
 addEventListener("click", (event) => {
   if (!event.target.closest(".select")) closeSelect();
@@ -75,20 +76,20 @@ function unsupported(what) {
 }
 
 function sendInteraction({ type, data, messageId = null, commandLabel = null }) {
-  sentCount += 1;
+  lastInteractionNumber += 1;
   socket.send(
     JSON.stringify({
-      number: sentCount,
+      interaction_number: lastInteractionNumber,
       type,
       data,
       message_id: messageId,
       command_label: commandLabel,
     }),
   );
-  document.body.dataset.sent = sentCount;
+  document.body.dataset.interactionNumber = lastInteractionNumber;
 }
 
-function escape() {
+function closeTopmost() {
   if (drawnModal) closeModal();
   else if (openSelect) closeSelect();
   else showMessageBox();
@@ -154,7 +155,7 @@ function sizeText(bytes) {
 
 // --- Messages
 
-function drawNames() {
+function showNames() {
   const { server, channel, bot, owner } = state.names;
   document.getElementById("server-letter").textContent = server[0];
   document.getElementById("server-name").textContent = server;
@@ -166,7 +167,7 @@ function drawNames() {
 }
 
 /** Only changed entries are replaced, so a control about to be clicked stays in place. */
-function drawEntries() {
+function showEntries() {
   state.entries.forEach((entry, index) => {
     const grouped = continuesGroup(entry, state.entries[index - 1]);
     const source = JSON.stringify([entry, grouped]);
@@ -181,7 +182,7 @@ function drawEntries() {
 
 function redrawEntry(entryId) {
   drawnEntries.get(entryId).source = null;
-  drawEntries();
+  showEntries();
 }
 
 /** Channel messages shortly after one another share one header. */
@@ -435,7 +436,7 @@ function closeSelect() {
 
 // --- Modal
 
-function drawModal() {
+function showModal() {
   const modal = state.modal?.id === closedModalId ? null : state.modal;
   if (drawnModal && drawnModal.id !== modal?.id) {
     drawnModal.node.remove();
@@ -456,7 +457,7 @@ function drawModal() {
 
 function closeModal() {
   closedModalId = drawnModal.id;
-  drawModal();
+  showModal();
 }
 
 function drawDialog(modal) {
@@ -548,7 +549,7 @@ function runnableCommands() {
     }
     runnable.push({
       path,
-      name: path.map((step) => step.name).join(" "),
+      name: path.map((part) => part.name).join(" "),
       description: node.description,
       options: node.options ?? [],
     });
@@ -562,13 +563,13 @@ function showMessageBox() {
   const input = element("input", {
     placeholder: label,
     autocomplete: "off",
-    oninput: () => drawMenu(input.value),
+    oninput: () => showCommandMenu(input.value),
     ariaLabel: label,
   });
   composer.replaceChildren(element("div", { className: "box" }, input));
 }
 
-function drawMenu(typed) {
+function showCommandMenu(typed) {
   const matching = typed
     ? runnableCommands().filter(({ name }) => `/${name}`.startsWith(typed))
     : [];
@@ -577,11 +578,11 @@ function drawMenu(typed) {
     description: command.description,
     onpick: () => showCommandForm(command),
   }));
-  drawPopup({ title: state.names.bot, name: "Commands", options });
+  showPopup({ title: state.names.bot, name: "Commands", options });
 }
 
 /** Replaces the list over the message box; without options there is none. */
-function drawPopup({ title, name, options }) {
+function showPopup({ title, name, options }) {
   composer.querySelector(".popup")?.remove();
   if (!options.length) return;
   const heading = element("div", { className: "popup-title" }, title);
@@ -618,22 +619,22 @@ function showCommandForm(command) {
     pillBox.append(
       element("label", { className: "pill" }, element("span", {}, option.name), input),
     );
-    drawOptionMenu();
+    showCommandOptions();
     input.focus();
   };
-  const drawOptionMenu = () => {
-    const left = command.options.filter((option) => !pills.some((pill) => pill.option === option));
-    const options = left.map((option) => ({
+  const showCommandOptions = () => {
+    const unused = command.options.filter((option) => !pills.some((pill) => pill.option === option));
+    const options = unused.map((option) => ({
       name: option.name,
       description: option.description,
       onpick: () => addPill(option),
     }));
-    drawPopup({ title: "Options", name: "Options", options });
+    showPopup({ title: "Options", name: "Options", options });
   };
 
   command.options.forEach(requireKnownOption);
   composer.replaceChildren(form, problem);
-  drawOptionMenu();
+  showCommandOptions();
   command.options.filter((option) => option.required).forEach(addPill);
   (pills[0]?.input ?? end).focus();
 }
@@ -657,7 +658,7 @@ function submitCommand({ command, pills, problem }) {
   }));
   const [root, ...nested] = command.path;
   const options = nested.reduceRight(
-    (inner, step) => [{ name: step.name, type: step.type, options: inner }],
+    (inner, part) => [{ name: part.name, type: part.type, options: inner }],
     values,
   );
   sendInteraction({

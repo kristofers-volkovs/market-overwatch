@@ -58,7 +58,7 @@ class SendInteraction(Protocol):
 
 @dataclass(slots=True, kw_only=True)
 class OpenModal:
-    id: int  # of the interaction it answered
+    interaction_id: int  # which it answered
     message_id: int | None  # the message its button or select is on
     data: dict[str, Any]
     failed_interaction_id: int | None = None
@@ -93,9 +93,9 @@ class LookAlikePage:
         self.__commands: list[dict[str, Any]] = []
         self.__messages: dict[int, Message] = {}
         self.__failed_commands: list[Interaction] = []
-        self.__failures: dict[int, int] = {}  # message id -> interaction id
+        self.__failed_interaction_ids: dict[int, int] = {}  # by message id
         self.__modal: OpenModal | None = None
-        self.__interactions: dict[int, Interaction] = {}  # by the page's own number
+        self.__interactions: dict[int, Interaction] = {}  # by interaction number
 
     def add_routes(self, router: web.UrlDispatcher) -> None:
         for path, (filename, content_type) in PAGE_FILES.items():
@@ -127,9 +127,9 @@ class LookAlikePage:
     def message(self, message_id: int) -> Message:
         return self.__messages[message_id]
 
-    def interaction(self, number: int) -> Interaction | None:
-        """The page's interaction of that number, once the bot has been sent it."""
-        return self.__interactions.get(number)
+    def interaction(self, interaction_number: int) -> Interaction | None:
+        """By the page's own number for it, once the bot has been sent it."""
+        return self.__interactions.get(interaction_number)
 
     def announce_change(self) -> None:
         self.__revision += 1
@@ -148,7 +148,7 @@ class LookAlikePage:
 
     def open_modal(self, *, interaction: Interaction, data: dict[str, Any]) -> None:
         self.__modal = OpenModal(
-            id=interaction.id,
+            interaction_id=interaction.id,
             message_id=None if interaction.message is None else interaction.message.id,
             data=data,
         )
@@ -159,7 +159,7 @@ class LookAlikePage:
         if interaction.type == MODAL_INTERACTION and self.__modal is not None:
             self.__modal.failed_interaction_id = interaction.id
         elif interaction.message is not None:
-            self.__failures[interaction.message.id] = interaction.id
+            self.__failed_interaction_ids[interaction.message.id] = interaction.id
         else:
             self.__failed_commands.append(interaction)
         self.announce_change()
@@ -204,21 +204,24 @@ class LookAlikePage:
                 return
             await changed.wait()
 
-    async def __receive(self, sent: dict[str, Any]) -> None:
-        if "problem" in sent:
-            self.__report_problem(f"page: {sent['problem']}")
+    async def __receive(self, received: dict[str, Any]) -> None:
+        if "problem" in received:
+            self.__report_problem(f"page: {received['problem']}")
             return
-        message_id = None if sent["message_id"] is None else int(sent["message_id"])
+        message_id = (
+            None if received["message_id"] is None else int(received["message_id"])
+        )
         # A new attempt takes away the word of the failed one.
         if message_id is not None:
-            self.__failures.pop(message_id, None)
+            self.__failed_interaction_ids.pop(message_id, None)
         if self.__modal is not None:
             self.__modal.failed_interaction_id = None
-        self.__interactions[sent["number"]] = await self.__send_interaction(
-            interaction_type=sent["type"],
-            data=sent["data"],
+        interaction_number = received["interaction_number"]
+        self.__interactions[interaction_number] = await self.__send_interaction(
+            interaction_type=received["type"],
+            data=received["data"],
             message_id=message_id,
-            command_label=sent["command_label"],
+            command_label=received["command_label"],
         )
         self.announce_change()
 
@@ -252,14 +255,16 @@ class LookAlikePage:
                 message=message, attachments_url=ATTACHMENTS_PATH
             ),
             "from_interaction": message.from_interaction,
-            "failed_interaction": text_id(self.__failures.get(message.id)),
+            "failed_interaction": text_id(
+                self.__failed_interaction_ids.get(message.id)
+            ),
         }
 
     def __modal_state(self) -> dict[str, Any] | None:
         if self.__modal is None:
             return None
         return {
-            "id": str(self.__modal.id),
+            "id": str(self.__modal.interaction_id),
             "message_id": text_id(self.__modal.message_id),
             "data": self.__modal.data,
             "failed_interaction": text_id(self.__modal.failed_interaction_id),

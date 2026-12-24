@@ -19,7 +19,7 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 |-----------|--------|-------|
 | The same option picked again: the client sends nothing, so the bot never learns of it. `choose` raises `Discord sends nothing when the shown option is picked again` | ASSUMED, the strict reading | `drawOptions` in `page.js` |
 | The same after `This interaction failed`: under this strict reading the option that failed cannot be picked again either, only another one first | ASSUMED, follows from the row above | `drawOptions` in `page.js` |
-| The shown option of an optional select (`min_values` 0, the minimum and maximum of a range) picked again: not supported. Discord may clear the select and send no values; nobody has seen it. The page sends nothing, and `choose` raises `picking the shown option of an optional select again is not supported` | UNKNOWN | `OPTIONAL_OPTION_PICKED_AGAIN` in `owner.py` |
+| The shown option of an optional select (`min_values` 0, the minimum and maximum of a range) picked again: not supported. Discord may clear the select and send no values; nobody has seen it. The page sends nothing, and `choose` raises `picking the shown option of an optional select again is not supported` | UNKNOWN | `OPTIONAL_SELECT_PICKED_AGAIN` in `owner.py` |
 | A select keeps showing the picked option after a modal it opened is submitted, refused or cancelled, and after an edit that keeps its `custom_id` | ASSUMED | `pickedValues` in `page.js` |
 | What it shows is remembered in the client only, by message and `custom_id`: an edit that brings a new `custom_id` starts it empty | ASSUMED; a web search supports only that the choice is kept in the client and not at Discord | `pickedValues` in `page.js` |
 | An option sent with `default` is shown until another is picked | ASSUMED | `drawSelect` in `page.js` |
@@ -46,7 +46,7 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 | Only the owner sees an ephemeral message | documented: `resources/message` (Message Flags) | the page has one reader |
 | It is tinted, with `Only you can see this • Dismiss message` under it | ASSUMED | `drawEphemeralNote` in `page.js` |
 | `<owner> used /command` stands over a command's first reply, without the options | ASSUMED | `drawCommandLine` in `page.js` |
-| A modal covers the page: nothing else can be clicked | ASSUMED | `.backdrop` in `page.css`, `clear_the_way` in `owner.py` |
+| A modal covers the page: nothing else can be clicked | ASSUMED | `.backdrop` in `page.css`, `close_open_lists` in `owner.py` |
 | A follow-up is a message of its own, ephemeral when sent so | documented: `interactions/receiving-and-responding` (Create Followup Message) | `drawEntry` in `page.js` |
 
 ## Text
@@ -66,8 +66,8 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 
 | Behaviour | Status | Where |
 |-----------|--------|-------|
-| Typing `/` lists each command by its full name with its description, subcommands one by one | ASSUMED | `drawMenu` in `page.js` |
-| Typing on keeps the commands that start with what is typed (Discord may match more loosely, and order them otherwise) | ASSUMED | `drawMenu` in `page.js` |
+| Typing `/` lists each command by its full name with its description, subcommands one by one | ASSUMED | `showCommandMenu` in `page.js` |
+| Typing on keeps the commands that start with what is typed (Discord may match more loosely, and order them otherwise) | ASSUMED | `showCommandMenu` in `page.js` |
 | Required options are there at once, the others are picked from a list | ASSUMED | `showCommandForm` in `page.js` |
 | A required option left empty, or a number that is none or out of its range, is not sent. The texts are the page's own | ASSUMED | `optionProblem` in `page.js` |
 

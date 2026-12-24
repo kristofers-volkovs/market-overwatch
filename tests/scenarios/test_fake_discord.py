@@ -654,7 +654,9 @@ async def test_page_is_told_of_a_message_only_once_the_bot_is_answered(
     write_eof = web.Response.write_eof
 
     async def count_and_write(response: web.Response, data: bytes = b"") -> None:
-        stored_and_shown.append((len(server.messages), len(server.page.messages)))
+        stored_and_shown.append(
+            (len(server.messages), len(server.look_alike_page.messages))
+        )
         await write_eof(response, data)
 
     monkeypatch.setattr(web.Response, "write_eof", count_and_write)
@@ -670,10 +672,10 @@ async def test_page_state_that_cannot_be_sent_is_a_problem() -> None:
         client.ws_connect(f"{server.page_url}page-socket") as page,
     ):
         await page.receive_json()
-        server.page.show_commands([{"name": object()}])
+        server.look_alike_page.show_commands([{"name": object()}])
         async with asyncio.timeout(PAGE_TIMEOUT_SECONDS):
             while not server.problems:
-                await server.page.next_change.wait()
+                await server.look_alike_page.next_change.wait()
         [problem] = server.problems
         assert problem.startswith("page: TypeError: ")
 

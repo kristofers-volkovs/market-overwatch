@@ -167,7 +167,7 @@ class FakeDiscordServer:
         return f"http://{self.__started_address()}/"
 
     @property
-    def page(self) -> LookAlikePage:
+    def look_alike_page(self) -> LookAlikePage:
         """What the look-alike page is shown."""
         return self.__page
 

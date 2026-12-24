@@ -17,7 +17,7 @@ from pytest_mock import MockerFixture
 from scenarios.harness.app import ScenarioApp, run_scenario_app
 from scenarios.harness.browser import launch_browser, open_local_page
 from scenarios.harness.discord.owner import (
-    OPTIONAL_OPTION_PICKED_AGAIN,
+    OPTIONAL_SELECT_PICKED_AGAIN,
     SAME_OPTION_PICKED,
     PageSession,
     ShownButton,
@@ -544,7 +544,7 @@ async def test_selects(components_app: ScenarioApp) -> None:
         for option in ("Alpha", "Beta"):
             same = await prompt.choose(placeholder="Maybe a letter", option=option)
             assert await same.text() == PROMPT_CONTENT
-        with pytest.raises(ScenarioHarnessError, match=OPTIONAL_OPTION_PICKED_AGAIN):
+        with pytest.raises(ScenarioHarnessError, match=OPTIONAL_SELECT_PICKED_AGAIN):
             await prompt.choose(placeholder="Maybe a letter", option="Beta")
         assert select.picks == [["Alpha"], ["Beta"]]
 
@@ -630,12 +630,12 @@ async def test_acting_after_a_failed_action(components_app: ScenarioApp) -> None
         refused_option_value,
         command_menu,
     ):
-        for act in (click, options, choose, command):
+        for action in (click, options, choose, command):
             await leave_open()
             try:
-                await act()
+                await action()
             except Exception as error:
-                error.add_note(f"{act.__name__} after {leave_open.__name__}")
+                error.add_note(f"{action.__name__} after {leave_open.__name__}")
                 raise
 
 
@@ -697,15 +697,15 @@ async def test_broken_page(
 ) -> None:
     """
     1. An error of the browser is told with the problems and command errors so far.
-    2. What the page cannot draw is a problem; the step's picture is taken all the same.
-    3. When the picture fails as well, both are told.
+    2. What the page cannot draw is a problem; the step's screenshot is taken all the same.
+    3. When the screenshot fails as well, both are told.
     """
     page = open_page(browser)
     session = PageSession(
-        page=page, server=app.server, command_errors=app.command_errors
+        browser_page=page, server=app.server, command_errors=app.command_errors
     )
 
-    async def act() -> None:
+    async def perform() -> None:
         await page.evaluate("fetch('/nowhere').then(answer => answer.status)")
         app.command_errors.append(RuntimeError("boom"))
         await page.locator("#absent").click(timeout=1)
@@ -720,7 +720,9 @@ async def test_broken_page(
             match=r"(?s)^press: .*Timeout.*GET /nowhere.*RuntimeError: boom",
         ),
     ):
-        await session.interact(name="press", act=act, why_nothing_sent=why_nothing_sent)
+        await session.interact(
+            action="press", perform=perform, why_nothing_sent=why_nothing_sent
+        )
 
     async def reply(interaction: BotInteraction) -> None:
         view = discord.ui.View()
@@ -736,10 +738,10 @@ async def test_broken_page(
     assert "01-broken-page.png" in file_names(artifacts_directory)
 
     with pytest.raises(ScenarioHarnessError, match=r"the page broke.*emoji") as told:
-        # A directory is no picture's path.
+        # A directory is no screenshot's path.
         await app.owner.screenshot(path=artifacts_directory)
     [note] = told.value.__notes__
-    assert note.startswith("no picture: ")
+    assert note.startswith("no screenshot: ")
 
 
 async def test_failed_scenario_leaves_its_screenshots_and_messages(

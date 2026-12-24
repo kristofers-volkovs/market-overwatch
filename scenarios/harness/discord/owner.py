@@ -23,7 +23,7 @@ from scenarios.harness.errors import ScenarioHarnessError
 REPLY_TIMEOUT_SECONDS = 10.0
 DRAW_TIMEOUT_SECONDS = 5.0
 SAME_OPTION_PICKED = "Discord sends nothing when the shown option is picked again"
-OPTIONAL_OPTION_PICKED_AGAIN = (
+OPTIONAL_SELECT_PICKED_AGAIN = (
     "picking the shown option of an optional select again is not supported:"
     " what Discord does then is unknown"
 )
@@ -35,7 +35,7 @@ number => document.body.dataset.problem
 SCROLL_TO_NEWEST_MESSAGE = """
 () => { const log = document.getElementById("log"); log.scrollTop = log.scrollHeight; }
 """
-NAMES_OF_NODES = "nodes => nodes.map(node => node.getAttribute('aria-label'))"
+ARIA_LABELS = "nodes => nodes.map(node => node.getAttribute('aria-label'))"
 BUTTONS_OF_NODES = """
 nodes => nodes.map(node => ({label: node.textContent, disabled: node.disabled}))
 """
@@ -53,12 +53,12 @@ class PageSession:
     def __init__(
         self,
         *,
-        page: Page,
+        browser_page: Page,
         server: FakeDiscordServer,
         command_errors: Sequence[Exception],
     ) -> None:
-        self.page = page
-        self.shown = server.page
+        self.browser_page = browser_page
+        self.look_alike_page = server.look_alike_page
         self.__server = server
         self.__command_errors = command_errors
         # How many of each list an error has named, or an earlier action left behind.
@@ -66,65 +66,67 @@ class PageSession:
         self.__unexpected_problems_told = 0
         self.__command_errors_told = 0
 
-    async def catch_up(self) -> None:
+    async def wait_until_drawn(self) -> None:
         """Wait until the page shows the server's latest state."""
-        revision = self.shown.revision
+        revision = self.look_alike_page.revision
         try:
-            shows = await self.page.wait_for_function(
+            shows = await self.browser_page.wait_for_function(
                 PAGE_SHOWS_REVISION, arg=revision, timeout=DRAW_TIMEOUT_SECONDS * 1000
             )
         except PlaywrightTimeoutError:
-            raise self.__failure(
+            raise self.__error_with_problems(
                 f"the page did not show revision {revision}"
                 f" within {DRAW_TIMEOUT_SECONDS} seconds"
             ) from None
         problem = await shows.json_value()
         if problem is not True:
-            raise self.__failure(f"the page broke: {problem}")
+            raise self.__error_with_problems(f"the page broke: {problem}")
 
     async def interact(
         self,
         *,
-        name: str,
-        act: Callable[[], Awaitable[None]],
+        action: str,
+        perform: Callable[[], Awaitable[None]],
         why_nothing_sent: Callable[[], Awaitable[str]],
     ) -> Interaction:
-        """Act on the page, then wait for the bot's answer and for the page to show it."""
-        self.__raise_new_problem(name)
+        """Perform the action, then wait for the bot's answer and for the page to show it."""
+        self.__raise_new_problem(action)
         self.__problems_told = len(self.__server.problems)
         self.__command_errors_told = len(self.__command_errors)
-        sent_before = await self.__sent_count()
+        number_before = await self.__last_interaction_number()
         try:
-            await act()
+            await perform()
         except PlaywrightError as error:
-            raise self.__failure(f"{name}: {error.message}") from error
+            raise self.__error_with_problems(f"{action}: {error.message}") from error
         # The page sends while it handles the click or key, so by now it has or never will.
-        number = await self.__sent_count()
-        if number == sent_before:
-            raise self.__failure(f"{name}: {await why_nothing_sent()}")
+        number = await self.__last_interaction_number()
+        if number == number_before:
+            raise self.__error_with_problems(f"{action}: {await why_nothing_sent()}")
 
         def settled() -> Interaction | None:
-            interaction = self.shown.interaction(number)
+            interaction = self.look_alike_page.interaction(number)
             if interaction is None or not interaction.settled.is_set():
                 return None
             return interaction
 
         interaction = await self.wait_for(
             settled,
-            name=name,
+            name=action,
             missing="no answer",
             timeout_seconds=REPLY_TIMEOUT_SECONDS,
         )
         if interaction.expired:
-            await self.catch_up()
-            failure = self.page.locator(f'[data-failed-interaction="{interaction.id}"]')
-            raise self.__failure(f"{name}: {await failure.inner_text()}")
+            await self.wait_until_drawn()
+            failure = self.browser_page.locator(
+                f'[data-failed-interaction="{interaction.id}"]'
+            )
+            raise self.__error_with_problems(f"{action}: {await failure.inner_text()}")
         if interaction.original_response is not None:
             await self.__wait_until_no_longer_thinking(
-                message_id=interaction.original_response.id, name=name
+                message_id=interaction.original_response.id, action=action
             )
-        await self.catch_up()
-        self.__raise_new_problem(name)
+        await self.wait_until_drawn()
+        self.__raise_new_problem(action)
         return interaction
 
     async def wait_for[Found](
@@ -139,56 +141,58 @@ class PageSession:
         try:
             async with asyncio.timeout(timeout_seconds):
                 while True:
-                    change = self.shown.next_change
+                    change = self.look_alike_page.next_change
                     found = find()
                     if found is not None:
                         return found
                     self.__raise_new_problem(name)
                     await change.wait()
         except TimeoutError:
-            raise self.__failure(
+            raise self.__error_with_problems(
                 f"{name}: {missing} within {timeout_seconds} seconds"
             ) from None
 
     async def modal_title(self) -> str | None:
-        await self.catch_up()
-        dialog = self.page.get_by_role("dialog")
+        await self.wait_until_drawn()
+        dialog = self.browser_page.get_by_role("dialog")
         if await dialog.count() == 0:
             return None
         return await dialog.get_by_role("heading").inner_text()
 
-    async def clear_the_way(self) -> None:
+    async def close_open_lists(self) -> None:
         """Close a list or command an earlier action left open; a modal is an error."""
         title = await self.modal_title()
         if title is not None:
             raise ScenarioHarnessError(f"the modal {title!r} is open over the page")
         # Escape closes one thing at a time: a select's list, then a half typed command.
         for _ in range(2):
-            await self.page.keyboard.press("Escape")
+            await self.browser_page.keyboard.press("Escape")
 
     async def __wait_until_no_longer_thinking(
-        self, *, message_id: int, name: str
+        self, *, message_id: int, action: str
     ) -> None:
-        def answered() -> Message | None:
-            message = self.shown.message(message_id)
+        def filled_reply() -> Message | None:
+            message = self.look_alike_page.message(message_id)
             return None if message.loading else message
 
         await self.wait_for(
-            answered,
-            name=name,
+            filled_reply,
+            name=action,
             missing='still "thinking", no answer',
             timeout_seconds=REPLY_TIMEOUT_SECONDS,
         )
 
-    async def __sent_count(self) -> int:
-        count: int = await self.page.evaluate("Number(document.body.dataset.sent ?? 0)")
-        return count
+    async def __last_interaction_number(self) -> int:
+        number: int = await self.browser_page.evaluate(
+            "Number(document.body.dataset.interactionNumber ?? 0)"
+        )
+        return number
 
     def __raise_new_problem(self, name: str) -> None:
         if len(self.__server.unexpected_problems) > self.__unexpected_problems_told:
-            raise self.__failure(name)
+            raise self.__error_with_problems(name)
 
-    def __failure(self, text: str) -> ScenarioHarnessError:
+    def __error_with_problems(self, text: str) -> ScenarioHarnessError:
         """The error with every problem and command error not yet told of."""
         problems = self.__server.problems[self.__problems_told :]
         errors = self.__command_errors[self.__command_errors_told :]
@@ -215,7 +219,7 @@ class ShownMessage:
         self.__session = session
         self.__id = message_id
         self.__callback_type = callback_type
-        self.__node = session.page.locator(f'[data-entry-id="{message_id}"]')
+        self.__node = session.browser_page.locator(f'[data-entry-id="{message_id}"]')
 
     @property
     def id(self) -> int:
@@ -241,34 +245,34 @@ class ShownMessage:
 
     @property
     def __message(self) -> Message:
-        return self.__session.shown.message(self.__id)
+        return self.__session.look_alike_page.message(self.__id)
 
     async def text(self) -> str:
         """As the page shows it: the text, marks of link previews and attachments."""
-        await self.__session.catch_up()
+        await self.__session.wait_until_drawn()
         return await self.__node.locator(".body").inner_text()
 
     async def has_components(self) -> bool:
-        await self.__session.catch_up()
+        await self.__session.wait_until_drawn()
         return await self.__components.count() > 0
 
     async def buttons(self) -> list[ShownButton]:
-        await self.__session.catch_up()
+        await self.__session.wait_until_drawn()
         shown = await self.__buttons.evaluate_all(BUTTONS_OF_NODES)
         return [ShownButton(**button) for button in shown]
 
     async def options(self, *, placeholder: str) -> list[str]:
         """The labels a select offers when opened."""
-        await self.__session.clear_the_way()
+        await self.__session.close_open_lists()
         select = await self.__select(placeholder=placeholder)
         await select.click()
-        labels = await option_names(self.__options(placeholder=placeholder))
+        labels = await aria_labels(self.__options(placeholder=placeholder))
         await select.click()
         return labels
 
     async def click(self, *, label: str) -> ShownMessage:
         """Click a button; the message the bot answered with, or else this one."""
-        await self.__session.clear_the_way()
+        await self.__session.close_open_lists()
         buttons = await self.buttons()
         number = position_of(
             name=label,
@@ -284,27 +288,27 @@ class ShownMessage:
                 f"button {label!r} is disabled; the message has: {shown}"
             )
         return await self.__interact(
-            name=f"button {label!r}",
-            act=self.__buttons.nth(number).click,
+            action=f"button {label!r}",
+            perform=self.__buttons.nth(number).click,
             nothing_sent="the page sent nothing",
         )
 
     async def choose(self, *, placeholder: str, option: str) -> ShownMessage:
         """Pick an option by its label; the message answered with, or else this one."""
-        await self.__session.clear_the_way()
+        await self.__session.close_open_lists()
         select = await self.__select(placeholder=placeholder)
         is_optional = await select.get_attribute("aria-required") == "false"
         await select.click()
-        found = await only_named(
+        found = await node_named(
             nodes=self.__options(placeholder=placeholder),
             name=option,
             place=f"select {placeholder!r}",
         )
         return await self.__interact(
-            name=f"option {option!r} of select {placeholder!r}",
-            act=found.click,
+            action=f"option {option!r} of select {placeholder!r}",
+            perform=found.click,
             nothing_sent=(
-                OPTIONAL_OPTION_PICKED_AGAIN if is_optional else SAME_OPTION_PICKED
+                OPTIONAL_SELECT_PICKED_AGAIN if is_optional else SAME_OPTION_PICKED
             ),
         )
 
@@ -321,9 +325,9 @@ class ShownMessage:
         return listbox.get_by_role("option")
 
     async def __select(self, *, placeholder: str) -> Locator:
-        await self.__session.catch_up()
+        await self.__session.wait_until_drawn()
         selects = self.__components.get_by_role("combobox")
-        select = await only_named(
+        select = await node_named(
             nodes=selects, name=placeholder, place="the message's selects"
         )
         if await select.is_disabled():
@@ -331,15 +335,17 @@ class ShownMessage:
         return select
 
     async def __interact(
-        self, *, name: str, act: Callable[[], Awaitable[None]], nothing_sent: str
+        self, *, action: str, perform: Callable[[], Awaitable[None]], nothing_sent: str
     ) -> ShownMessage:
         async def why_nothing_sent() -> str:
             return nothing_sent
 
         interaction = await self.__session.interact(
-            name=name, act=act, why_nothing_sent=why_nothing_sent
+            action=action, perform=perform, why_nothing_sent=why_nothing_sent
         )
-        return shown_message(session=self.__session, interaction=interaction, name=name)
+        return shown_message(
+            session=self.__session, interaction=interaction, action=action
+        )
 
 
 class DiscordOwner:
@@ -353,19 +359,19 @@ class DiscordOwner:
         self.__page = page
         self.__address = server.page_url
         self.__session = PageSession(
-            page=page, server=server, command_errors=command_errors
+            browser_page=page, server=server, command_errors=command_errors
         )
         self.__returned_ids: set[int] = set()  # of channel messages and follow-ups
 
     async def open(self) -> None:
         await self.__page.goto(self.__address)
-        await self.__session.catch_up()
+        await self.__session.wait_until_drawn()
 
     async def command_menu(self, *, typed: str) -> dict[str, str]:
         """The commands offered for what is typed: name with its slash -> description."""
         await self.__type_in_message_box(typed)
         options = self.__menu("Commands")
-        names = await option_names(options)
+        names = await aria_labels(options)
         descriptions = await options.locator(".option-description").all_inner_texts()
         return dict(zip(names, descriptions, strict=True))
 
@@ -377,7 +383,7 @@ class DiscordOwner:
         shown_name = f"/{name}"
         # Only the slash: the menu lists every command, also when this one is not there.
         await self.__type_in_message_box("/")
-        entry = await only_named(
+        entry = await node_named(
             nodes=self.__menu("Commands"), name=shown_name, place="the command menu"
         )
         await entry.click()
@@ -388,12 +394,12 @@ class DiscordOwner:
             )
 
         interaction = await self.__session.interact(
-            name=shown_name,
-            act=partial(self.__page.keyboard.press, "Enter"),
+            action=shown_name,
+            perform=partial(self.__page.keyboard.press, "Enter"),
             why_nothing_sent=self.__page.locator(".command-problem").inner_text,
         )
         return shown_message(
-            session=self.__session, interaction=interaction, name=shown_name
+            session=self.__session, interaction=interaction, action=shown_name
         )
 
     async def modal_title(self) -> str | None:
@@ -405,11 +411,11 @@ class DiscordOwner:
         title = await self.__session.modal_title()
         if title is None:
             raise ScenarioHarnessError("no modal is open")
-        name = f"modal {title!r}"
+        action = f"modal {title!r}"
         dialog = self.__page.get_by_role("dialog")
         inputs = dialog.get_by_role("textbox")
         for label, value in values.items():
-            field = await only_named(nodes=inputs, name=label, place=name)
+            field = await node_named(nodes=inputs, name=label, place=action)
             await field.fill(value)
 
         async def input_problems() -> str:
@@ -418,11 +424,13 @@ class DiscordOwner:
             )
 
         interaction = await self.__session.interact(
-            name=name,
-            act=dialog.get_by_role("button", name="Submit", exact=True).click,
+            action=action,
+            perform=dialog.get_by_role("button", name="Submit", exact=True).click,
             why_nothing_sent=input_problems,
         )
-        return shown_message(session=self.__session, interaction=interaction, name=name)
+        return shown_message(
+            session=self.__session, interaction=interaction, action=action
+        )
 
     async def next_channel_message(
         self, *, timeout_seconds: float = 5.0
@@ -448,16 +456,16 @@ class DiscordOwner:
     async def screenshot(self, *, path: Path) -> None:
         """The page with its newest message in view; taken also when the page is broken."""
         try:
-            await self.__session.catch_up()
+            await self.__session.wait_until_drawn()
         except Exception as error:
             try:
-                await self.__take_picture(path=path)
-            except Exception as picture_error:
-                error.add_note(f"no picture: {picture_error}")
+                await self.__take_screenshot(path=path)
+            except Exception as screenshot_error:
+                error.add_note(f"no screenshot: {screenshot_error}")
             raise
-        await self.__take_picture(path=path)
+        await self.__take_screenshot(path=path)
 
-    async def __take_picture(self, *, path: Path) -> None:
+    async def __take_screenshot(self, *, path: Path) -> None:
         await self.__page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
         await self.__page.screenshot(path=path, animations="disabled")
 
@@ -469,7 +477,7 @@ class DiscordOwner:
         timeout_seconds: float,
     ) -> ShownMessage:
         def next_wanted() -> Message | None:
-            for message in self.__session.shown.messages:
+            for message in self.__session.look_alike_page.messages:
                 if is_wanted(message) and message.id not in self.__returned_ids:
                     return message
             return None
@@ -481,7 +489,7 @@ class DiscordOwner:
             timeout_seconds=timeout_seconds,
         )
         self.__returned_ids.add(found.id)
-        await self.__session.catch_up()
+        await self.__session.wait_until_drawn()
         return ShownMessage(session=self.__session, message_id=found.id)
 
     def __menu(self, name: str) -> Locator:
@@ -489,7 +497,7 @@ class DiscordOwner:
         return listbox.get_by_role("option")
 
     async def __type_in_message_box(self, text: str) -> None:
-        await self.__session.clear_the_way()
+        await self.__session.close_open_lists()
         await self.__page.get_by_role("textbox", name="Message #").fill(text)
 
     async def __fill_option(
@@ -498,7 +506,7 @@ class DiscordOwner:
         field = form.get_by_role("textbox", name=option, exact=True)
         # A required option's field is there from the start.
         if await field.count() == 0:
-            entry = await only_named(
+            entry = await node_named(
                 nodes=self.__menu("Options"),
                 name=option,
                 place=f"{command}'s options",
@@ -507,13 +515,13 @@ class DiscordOwner:
         await field.fill(value)
 
 
-async def option_names(nodes: Locator) -> list[str]:
-    names: list[str] = await nodes.evaluate_all(NAMES_OF_NODES)
-    return names
+async def aria_labels(nodes: Locator) -> list[str]:
+    labels: list[str] = await nodes.evaluate_all(ARIA_LABELS)
+    return labels
 
 
-async def only_named(*, nodes: Locator, name: str, place: str) -> Locator:
-    names = await option_names(nodes)
+async def node_named(*, nodes: Locator, name: str, place: str) -> Locator:
+    names = await aria_labels(nodes)
     return nodes.nth(position_of(name=name, names=names, place=place))
 
 
@@ -529,12 +537,12 @@ def position_of(*, name: str, names: Sequence[str], place: str) -> int:
 
 
 def shown_message(
-    *, session: PageSession, interaction: Interaction, name: str
+    *, session: PageSession, interaction: Interaction, action: str
 ) -> ShownMessage:
     # A modal is no message: the owner goes on with the one it was opened from.
     message = interaction.original_response or interaction.message
     if message is None:
-        raise ScenarioHarnessError(f"{name} was answered with a modal, not a message")
+        raise ScenarioHarnessError(f"{action} was answered with a modal, not a message")
     return ShownMessage(
         session=session,
         message_id=message.id,

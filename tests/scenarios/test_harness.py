@@ -327,19 +327,19 @@ def file_names(directory: Path) -> list[str]:
     return sorted(path.name for path in directory.iterdir())
 
 
-async def write_picture(*, path: Path) -> None:
-    await asyncio.to_thread(path.write_bytes, b"picture")
+async def write_screenshot(*, path: Path) -> None:
+    await asyncio.to_thread(path.write_bytes, b"screenshot")
 
 
-async def fail_to_take_a_picture(*, path: Path) -> None:
-    error = OSError(f"no picture at {path.name}")
+async def fail_to_take_a_screenshot(*, path: Path) -> None:
+    error = OSError(f"no screenshot at {path.name}")
     error.add_note("why there is none")
     raise error
 
 
 class TestScreenshotSteps:
     async def test_each_step_leaves_a_screenshot(self, tmp_path: Path) -> None:
-        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_picture)
+        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_screenshot)
         async with steps.step("1. boot"):
             assert file_names(tmp_path) == []
         async with steps.step("2. /ping"):
@@ -353,7 +353,7 @@ class TestScreenshotSteps:
     async def test_failing_step_leaves_a_screenshot_and_its_title(
         self, tmp_path: Path, error_type: type[BaseException]
     ) -> None:
-        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_picture)
+        steps = ScenarioSteps(directory=tmp_path, take_screenshot=write_screenshot)
         with pytest.raises(error_type) as raised:
             async with steps.step("1. /ping"):
                 raise error_type("wrong")
@@ -364,23 +364,23 @@ class TestScreenshotSteps:
         self, tmp_path: Path
     ) -> None:
         steps = ScenarioSteps(
-            directory=tmp_path, take_screenshot=fail_to_take_a_picture
+            directory=tmp_path, take_screenshot=fail_to_take_a_screenshot
         )
         with pytest.raises(AssertionError, match="wrong") as raised:
             async with steps.step("1. /ping"):
                 raise AssertionError("wrong")
         assert raised.value.__notes__ == [
             "scenario step failed: 1. /ping",
-            "at its screenshot: OSError: no picture at 01-ping.png\nwhy there is none",
+            "at its screenshot: OSError: no screenshot at 01-ping.png\nwhy there is none",
         ]
 
     async def test_broken_screenshot_fails_a_step_that_passed(
         self, tmp_path: Path
     ) -> None:
         steps = ScenarioSteps(
-            directory=tmp_path, take_screenshot=fail_to_take_a_picture
+            directory=tmp_path, take_screenshot=fail_to_take_a_screenshot
         )
-        with pytest.raises(OSError, match="no picture") as raised:
+        with pytest.raises(OSError, match="no screenshot") as raised:
             async with steps.step("1. /ping"):
                 pass
         assert raised.value.__notes__ == [
@@ -392,7 +392,7 @@ class TestScreenshotSteps:
         directory = tmp_path / "artifacts" / "test_ping"
         for title in ("1. old", "1. new"):
             empty_directory(directory)
-            steps = ScenarioSteps(directory=directory, take_screenshot=write_picture)
+            steps = ScenarioSteps(directory=directory, take_screenshot=write_screenshot)
             async with steps.step(title):
                 pass
         assert file_names(directory) == ["01-new.png"]
