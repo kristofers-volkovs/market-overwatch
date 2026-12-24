@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock
 import pytest
 from pytest_mock import MockerFixture
 
-from src.products import GenericProduct, ListingRow, ScrapedProduct, VideoCard
+from src.products import (
+    GenericProduct,
+    ListingRow,
+    ScrapedProduct,
+    VideoCard,
+)
 from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
 from src.scrapers.sslv import SslvError, SslvScraper, product_mapping
 from src.scrapers.sslv.list_parser import SSLV_SOURCE, parse_total_pages

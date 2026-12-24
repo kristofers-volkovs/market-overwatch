@@ -7,10 +7,6 @@ class InvalidScrapeTargetError(BaseAppError):
     """The scraper rejected the URL; msg is its reason."""
 
 
-class ScrapeAlreadyRunningError(BaseAppError):
-    """A scrape is still running; only one runs at a time."""
-
-
 class FilterFormError(BaseAppError):
     """The filter form could not be read, or the scraper refused the filters."""
 
@@ -21,3 +17,15 @@ class FilterInputError(BaseAppError):
 
 class UnknownSourceError(BaseAppError):
     """No scraper is registered for a product's source; a wiring mistake."""
+
+
+class DuplicateTargetError(BaseAppError):
+    """An equal target is already watched."""
+
+
+class TargetNotFoundError(BaseAppError):
+    """No such target, or it was removed."""
+
+
+class ScanAlreadyQueuedError(BaseAppError):
+    """The target has a scan waiting or running."""

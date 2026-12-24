@@ -62,3 +62,7 @@ class ScraperProtocol(Protocol):
     def to_product(self, *, scraped: ScrapedProduct) -> Product:
         """The typed product for the product's own category; never raises on a value."""
         ...
+
+    def product_class(self, *, category_path: str) -> type[Product]:
+        """The class to_product gives for products of this category path; GenericProduct when unmapped."""
+        ...

@@ -1,3 +1,15 @@
-"""Repositories: one per ORM model, stateless, session passed per call. None exist yet."""
+"""Repositories: one per ORM model, stateless, session passed per call."""
 
-__all__: list[str] = []
+from src.db.repositories.overwatch_targets import OverwatchTargetRepository
+from src.db.repositories.products import ProductRepository
+from src.db.repositories.reads import ReadRepository
+from src.db.repositories.scans import ScanRepository
+from src.db.repositories.snapshots import SnapshotRepository
+
+__all__ = [
+    "OverwatchTargetRepository",
+    "ProductRepository",
+    "ReadRepository",
+    "ScanRepository",
+    "SnapshotRepository",
+]

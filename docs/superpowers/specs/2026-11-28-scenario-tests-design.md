@@ -19,7 +19,7 @@ The proof of concept delivers the harness and one scenario, `/ping`.
 ## Non-goals
 
 - Scenarios for commands that do not exist yet.
-- Buttons, select menus, modals, autocomplete, deferred replies and follow-ups. The harness should not make them hard to add, but none are built now. (Changed 2026-12-06 in chunk 2: the harness handles deferred replies, edits of the original response, button clicks, select choices and modal submits, and `FakeSslvSite` plays the ss.lv filter session. Autocomplete and follow-ups are still not built. How to use them: "Scenario Tests" in `agent_docs/testing.md`.)
+- Buttons, select menus, modals, autocomplete, deferred replies and follow-ups. The harness should not make them hard to add, but none are built now. (Changed 2026-12-06 in chunk 2: the harness handles deferred replies, edits of the original response, button clicks, select choices and modal submits, and `FakeSslvSite` plays the ss.lv filter session. Autocomplete and follow-ups are still not built. How to use them: "Scenario Tests" in `agent_docs/testing.md`.) (Chunk 4: `invoke` takes a subcommand as `"overwatch add"`, `message_sent` reads the components of a message a reply sent, and `wait_for_scans_to_end` waits for the scan queue, since a scan of a target posts nothing to wait for. Follow-ups are still not built, so the texts `/overwatch list` sends as follow-ups are covered by unit tests only.)
 - ss.lv in scenarios. Not part of this work. (Changed 2026-11-29 in chunk 1: scenarios fake ss.lv with `FakeSslvSite`, serving saved pages through `build_app`'s `sslv_transport` seam. Was: later scenarios fetch live ss.lv and check the shape of the result (owner's decision).)
 - Testing the gateway connection, the real token, or how Discord renders a message. Those stay with the owner's manual check.
 
@@ -110,7 +110,7 @@ State checks go straight to the scenario database with SQL through a session the
 
 1. Boot.
    - `alembic_version` in the scenario database equals `head_revision`.
-   - The sync request went to the guild route for the configured guild id and contains exactly the commands the application defines (`ping`; `scrape` since chunk 1), with their descriptions.
+   - The sync request went to the guild route for the configured guild id and contains exactly the commands the application defines (`ping`; `scrape` since chunk 1; `overwatch` since chunk 4), with their descriptions.
 2. Invoke `/ping`.
    - One callback recorded, a message reply, ephemeral.
    - Content has `Pong!`, `Database: reachable`, `Migration revision: <head_revision>`.

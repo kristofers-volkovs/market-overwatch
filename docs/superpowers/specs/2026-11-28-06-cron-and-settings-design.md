@@ -60,6 +60,10 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 4. Deep due: queue a deep scan (20 pages). Otherwise shallow due: queue a shallow scan (1 page). When both are due only the deep scan runs, which is the collision rule.
 5. A target already queued or running is skipped: the scheduler asks the coordinator first and logs nothing for it.
 
+- Since chunk 4 a scan of a stored target is `TargetScanService.scan_target(target_id=, kind=, page_limit=)`, and `ScanKind` already has `shallow` and `deep`; "Scan N" and Add queue `deep` with 20 pages. Every `scans` row has `started_at`. `ScanRepository.last_finished_at_by_target` serves the list's last scan (latest finish, any status); the start-time query above is new. A queued scan of a target removed meanwhile is skipped with no `scans` row. `OverwatchTargetRepository.list_active` gives the targets not deleted, oldest first. `OverwatchService.request_scan` is "Scan N"'s path: always `deep`, and it raises when the target is already queued, so the scheduler needs its own way to queue a kind and a page limit. The deep page limit is `MAX_PAGES` (`app/listing.py`).
+- Add and "Scan N" write `deep` rows like the schedule's, so pressing "Scan N" moves the target's next deep scan a full interval on. (Call: it is a full pass either way.)
+- A scheduled scan posts nothing to the channel, like every scan of a target since chunk 4 (owner, 2026-12-12).
+- A shallow scan writes reads only for the ads on page 1. An ad further down gets no read from it; that says nothing about whether it is still listed.
 - A failed or partial scan counts as done for timing; the target is tried again at the next interval, not immediately. This includes a target whose stored filter ss.lv no longer offers (chunk 4): it fails at every interval until the owner removes it, and each failure is in `/workers history`.
 - A shallow scan of a filtered target is four list requests, not one: the form read, the session start, the POST and the filtered page (chunk 2). A plain category or a search is one. At the 2-second request spacing that is about 6 extra seconds per filtered target per hour.
 - Because due times come from the `scans` table, a restart continues where it left off, and an overdue target is scanned once.
@@ -83,4 +87,4 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 
 ## Left to the builder
 
-How the loop is started and cancelled in `build_app`, the query shape for latest scan times, wording.
+How the loop is started and cancelled in `build_app`, (it must stop before the scan queue or pool is closed, so it queues nothing into a closed one), the query shape for latest scan times, wording.

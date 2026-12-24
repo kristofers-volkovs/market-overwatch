@@ -114,6 +114,17 @@ def find_mapper(*, category_path: str) -> ProductMapper:
     return CATEGORY_MAPPERS[max(matching, key=len)] if matching else map_generic
 
 
+MAPPER_PRODUCT_CLASSES: dict[ProductMapper, type[Product]] = {
+    map_video_card: VideoCard,
+    map_flat: Flat,
+    map_generic: GenericProduct,
+}
+
+
+def find_product_class(*, category_path: str) -> type[Product]:
+    return MAPPER_PRODUCT_CLASSES[find_mapper(category_path=category_path)]
+
+
 def common_fields(*, scraped: ScrapedProduct) -> CommonFields:
     values = values_by_key(scraped=scraped)
     return CommonFields(

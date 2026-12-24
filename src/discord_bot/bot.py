@@ -5,7 +5,8 @@ import logging
 import discord
 from discord.ext import commands
 
-from src.app import ScrapeService, StatusService
+from src.app import OverwatchService, ScrapeService, StatusService
+from src.discord_bot.cogs.overwatch import OverwatchCog
 from src.discord_bot.cogs.scrape import ScrapeCog
 from src.discord_bot.cogs.status import StatusCog
 from src.discord_bot.notifier import ChannelNotifier
@@ -20,6 +21,7 @@ class OverwatchBot(commands.Bot):
         intents: discord.Intents,
         status_service: StatusService,
         scrape_service: ScrapeService,
+        overwatch_service: OverwatchService,
         scrape_notifier: ChannelNotifier,
         guild_id: int | None,
     ) -> None:
@@ -30,12 +32,14 @@ class OverwatchBot(commands.Bot):
         )
         self.__status_service = status_service
         self.__scrape_service = scrape_service
+        self.__overwatch_service = overwatch_service
         self.__guild_id = guild_id
         scrape_notifier.bind(client=self)
 
     async def setup_hook(self) -> None:
         await self.add_cog(StatusCog(status_service=self.__status_service))
         await self.add_cog(ScrapeCog(scrape_service=self.__scrape_service))
+        await self.add_cog(OverwatchCog(overwatch_service=self.__overwatch_service))
         await self.__sync_commands()
 
     async def on_ready(self) -> None:
@@ -56,6 +60,7 @@ def build_bot(
     *,
     status_service: StatusService,
     scrape_service: ScrapeService,
+    overwatch_service: OverwatchService,
     scrape_notifier: ChannelNotifier,
     guild_id: int | None,
 ) -> OverwatchBot:
@@ -66,6 +71,7 @@ def build_bot(
         intents=intents,
         status_service=status_service,
         scrape_service=scrape_service,
+        overwatch_service=overwatch_service,
         scrape_notifier=scrape_notifier,
         guild_id=guild_id,
     )

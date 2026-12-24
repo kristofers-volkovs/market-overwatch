@@ -13,6 +13,7 @@ START_LABEL = "Start"
 NO_FILTERS_PROMPT = f"Filters for <{LIST_URL}>, 1 page(s)\nNo filters yet."
 STARTED_TAIL = ", 1 page(s), about 1 min. The CSV will be posted in this channel."
 VIDEO_CSV_FILENAME = re.compile(r"sslv-video-\d{8}-\d{6}\.csv")
+SEARCH_CSV_FILENAME = re.compile(r"sslv-search-\d{8}-\d{6}\.csv")
 COMMON_COLUMNS = [
     "source",
     "source_id",

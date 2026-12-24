@@ -22,7 +22,7 @@ from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_discord import FakeDiscordServer
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import SCENARIO_DATABASE_NAME
-from src.app import SCRAPE_TASK_NAME
+from src.app import SCAN_QUEUE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
@@ -32,7 +32,7 @@ DROP_SCENARIO_DATABASE = (
     f'DROP DATABASE IF EXISTS "{SCENARIO_DATABASE_NAME}" WITH (FORCE)'
 )
 CREATE_SCENARIO_DATABASE = f'CREATE DATABASE "{SCENARIO_DATABASE_NAME}"'
-SCRAPE_END_TIMEOUT_SECONDS = 5.0
+SCANS_END_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -44,19 +44,21 @@ class ScenarioApp:
     session_factory: async_sessionmaker[AsyncSession]
     discord: DiscordDriver
 
-    async def wait_for_scrape_to_end(self) -> None:
-        """Wait until the background scrape task has returned, past its channel message."""
-        scrape_tasks = [
-            task for task in asyncio.all_tasks() if task.get_name() == SCRAPE_TASK_NAME
+    async def wait_for_scans_to_end(self) -> None:
+        """Wait until the scan queue's task has returned, past its last channel message."""
+        queue_tasks = [
+            task
+            for task in asyncio.all_tasks()
+            if task.get_name() == SCAN_QUEUE_TASK_NAME
         ]
-        if not scrape_tasks:
+        if not queue_tasks:
             return
         _, still_running = await asyncio.wait(
-            scrape_tasks, timeout=SCRAPE_END_TIMEOUT_SECONDS
+            queue_tasks, timeout=SCANS_END_TIMEOUT_SECONDS
         )
         if still_running:
             raise ScenarioHarnessError(
-                f"the scrape did not end within {SCRAPE_END_TIMEOUT_SECONDS} seconds"
+                f"the scans did not end within {SCANS_END_TIMEOUT_SECONDS} seconds"
             )
 
 

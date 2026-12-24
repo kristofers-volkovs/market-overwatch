@@ -12,14 +12,13 @@ from src.app import (
     FilterForm,
     FilterFormError,
     InvalidScrapeTargetError,
-    ScrapeAlreadyRunningError,
     ScrapeService,
     ScrapeStarted,
 )
 from src.discord_bot.cogs import ScrapeCog
 from src.discord_bot.filter_view import FilterPrompt
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
-from tests.discord_bot.conftest import CHANNEL_ID
+from tests.discord_bot.conftest import CHANNEL_ID, NewInteraction
 
 type ScrapeCallback = Callable[
     [ScrapeCog, discord.Interaction[discord.Client], str | None, str | None, int],
@@ -29,7 +28,6 @@ type ScrapeCallback = Callable[
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 DISCORD_MESSAGE_LIMIT = 2000
-ALREADY_RUNNING_REPLY = "A scrape is already running. Wait for its CSV, then try again."
 PRICE = FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT)
 CONDITION = FilterField(
     key="condition",
@@ -60,11 +58,9 @@ def cog(scrape_service_mock: AsyncMock) -> ScrapeCog:
 
 
 @pytest.fixture
-def component_interaction(mocker: MockerFixture) -> MagicMock:
+def component_interaction(new_interaction: NewInteraction) -> MagicMock:
     """A second interaction: a press on the filter prompt."""
-    mock: MagicMock = mocker.MagicMock(spec=discord.Interaction)
-    mock.response = mocker.AsyncMock(spec=discord.InteractionResponse)
-    return mock
+    return new_interaction()
 
 
 def with_fields(*, scrape_service_mock: AsyncMock) -> None:
@@ -304,6 +300,20 @@ class TestStartWithoutPrompt:
             ", 20 page(s), about 21 min. The CSV will be posted in this channel."
         )
 
+    async def test_queued_scrape_says_so(
+        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
+    ) -> None:
+        scrape_service_mock.start_scrape.return_value = ScrapeStarted(
+            target_url=URL, pages=1, estimated_seconds=62.0, scans_ahead=2
+        )
+
+        await invoke_scrape(cog=cog, interaction=interaction, pages=1)
+
+        assert original_reply(interaction=interaction) == (
+            f"Scrape queued behind 2 scan(s): <{URL}>, 1 page(s)."
+            " The CSV will be posted in this channel when its turn comes."
+        )
+
     async def test_estimate_is_at_least_one_minute(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
@@ -360,7 +370,7 @@ class TestFilterPrompt:
 
     async def test_start_passes_the_chosen_filters(
         self,
-        mocker: MockerFixture,
+        new_interaction: NewInteraction,
         cog: ScrapeCog,
         scrape_service_mock: AsyncMock,
         interaction: MagicMock,
@@ -372,8 +382,7 @@ class TestFilterPrompt:
         )
         await invoke_scrape(cog=cog, interaction=interaction)
         prompt = shown_prompt(interaction=interaction)
-        edit_interaction = mocker.MagicMock(spec=discord.Interaction)
-        edit_interaction.response = mocker.AsyncMock(spec=discord.InteractionResponse)
+        edit_interaction = new_interaction()
         await prompt.range_submitted(
             interaction=edit_interaction, field=PRICE, minimum="", maximum="300"
         )
@@ -414,28 +423,6 @@ class TestFilterPrompt:
         assert confirm_reply(interaction=component_interaction) == (
             f"Scrape started: <{URL}>, filters Cena: max 300, Stāv.: lietota,"
             " 1 page(s), about 1 min. The CSV will be posted in this channel."
-        )
-
-    async def test_already_running_at_start_is_reported_in_the_prompt(
-        self,
-        cog: ScrapeCog,
-        scrape_service_mock: AsyncMock,
-        interaction: MagicMock,
-        component_interaction: MagicMock,
-    ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
-        scrape_service_mock.start_scrape.side_effect = ScrapeAlreadyRunningError(
-            "a scrape is already running"
-        )
-        await invoke_scrape(cog=cog, interaction=interaction)
-        prompt = shown_prompt(interaction=interaction)
-
-        await prompt.confirm(interaction=component_interaction)
-        await prompt.confirm(interaction=component_interaction)
-
-        scrape_service_mock.start_scrape.assert_awaited_once()
-        component_interaction.response.edit_message.assert_awaited_once_with(
-            content=ALREADY_RUNNING_REPLY, view=None, suppress_embeds=True
         )
 
     async def test_refused_filters_at_start_are_reported_in_the_prompt(
@@ -545,18 +532,6 @@ class TestRefusals:
         assert "FilterFormError: could not read the filter form" in [
             record.getMessage() for record in caplog.records
         ]
-
-    async def test_already_running_reply(
-        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
-    ) -> None:
-        scrape_service_mock.describe_filters.side_effect = ScrapeAlreadyRunningError(
-            "a scrape is already running"
-        )
-
-        await invoke_scrape(cog=cog, interaction=interaction)
-
-        assert original_reply(interaction=interaction) == ALREADY_RUNNING_REPLY
-        scrape_service_mock.start_scrape.assert_not_awaited()
 
     async def test_unexpected_error_reply_has_no_internals(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock

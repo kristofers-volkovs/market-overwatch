@@ -179,6 +179,9 @@ class FakeDiscordServer:
         await self.__callback_events[interaction_id].wait()
         return self.__callbacks[interaction_id]
 
+    def channel_message_count(self, *, channel_id: int) -> int:
+        return len(self.__channel_messages[channel_id])
+
     async def wait_for_channel_message(
         self, *, channel_id: int, index: int
     ) -> ChannelMessage:

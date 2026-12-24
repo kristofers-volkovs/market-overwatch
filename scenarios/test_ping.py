@@ -8,15 +8,21 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
     1. Boot the application on an empty database.
     2. Invoke /ping.
     """
-    with step("1. boot: database migrated, /ping and /scrape registered for the guild"):
+    with step(
+        "1. boot: database migrated, /ping, /scrape and /overwatch registered for the guild"
+    ):
         async with app.session_factory() as session:
             assert (
                 await session.scalar(text("SELECT version_num FROM alembic_version"))
                 == head_revision
             )
         commands = app.discord.registered_commands
-        assert [command["name"] for command in commands] == ["ping", "scrape"]
-        ping, scrape = commands
+        assert [command["name"] for command in commands] == [
+            "ping",
+            "scrape",
+            "overwatch",
+        ]
+        ping, scrape, _ = commands
         assert ping["description"] == "Check the bot, database and migration state."
         assert ping.get("options", []) == []
         assert scrape["description"] == (

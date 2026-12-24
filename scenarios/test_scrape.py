@@ -1,12 +1,11 @@
 import re
 from decimal import Decimal
 
-from sqlalchemy import text
-
 from scenarios.harness import ScenarioApp, step
 from scenarios.harness.scrape_command import (
     COMMON_COLUMNS,
     NO_FILTERS_PROMPT,
+    SEARCH_CSV_FILENAME,
     START_LABEL,
     STARTED_TAIL,
     VIDEO_CARD_COLUMNS,
@@ -16,10 +15,13 @@ from scenarios.harness.scrape_command import (
     invoke_scrape,
 )
 from scenarios.harness.sslv_pages import (
+    DETAIL_DESCRIPTION,
     DETAIL_HTML,
     DETAIL_URL_PREFIX,
     LIST_HTML,
     LIST_URL,
+    SEARCH_HTML,
+    SITE_WIDE_SEARCH_URL,
     VIDEO_CATEGORY_PATH,
     fixture_list_rows,
 )
@@ -28,12 +30,6 @@ PASTED_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/tod
 SEARCH_URL = "https://www.ss.lv/lv/search-result/?q=rtx"
 FOREIGN_URL = "https://example.com/lv/x/"
 UNSERVED_LIST_URL = "https://www.ss.lv/lv/transport/cars/sell/"
-# The synthetic description in video_detail.html, its `<br>` breaks as newlines.
-FIXTURE_DESCRIPTION = (
-    "Pārdodu video karti, strādā bez problēmām.\n"
-    "Spēlēm vairs nelietoju, kastītes nav.\n"
-    "Apskate pēc vienošanās."
-)
 FIXTURE_ADS, BANNER_ROW_COUNT = fixture_list_rows(html=LIST_HTML)
 ROW_COUNT = len(FIXTURE_ADS)
 FAILING_DETAIL_URL = FIXTURE_ADS[1].url
@@ -68,38 +64,40 @@ async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
 
 async def test_scrape_to_csv(app: ScenarioApp) -> None:
     """
-    1. Boot: /ping and /scrape are registered with their options.
+    1. Boot: /scrape takes url, search and pages.
     2. A detail URL, a search URL and a foreign URL are refused at once, without
        touching ss.lv.
     3. A pasted URL in another shape (period, buy, page 2) opens the filter
        prompt of the category's sell list; with ss.lv paused, Start starts a
        scrape of it, 1 page.
-    4. A second /scrape is refused while the first runs.
+    4. A second /scrape, a search, waits while the first runs: its reply says
+       it is queued behind 1 scan.
     5. ss.lv resumes; the summary and CSV arrive as a channel message. One
        detail page fails with 404: it is reported and its row left out. The
-       CSV has the common columns, then the video card columns.
-    6. ss.lv saw the list page twice (the filter form, then the list), then
-       each row's detail page in list order; no cookie sent, the settings'
-       User-Agent on every request.
+       CSV has the common columns, then the video card columns. Then the
+       queued search's summary and CSV arrive.
+    6. Before the search, ss.lv saw the list page twice (the filter form, then
+       the list), then each row's detail page in list order; no cookie sent,
+       the settings' User-Agent on every request.
     7. Each row carries the detail page's description as written, line breaks
-       kept; nothing stored in the database.
+       kept.
     8. With 20 pages asked and page 2 failing, the result is partial: page 1's
        rows still arrive as a CSV, and page 3 is never requested. Every list
        page is read before any detail page.
-    9. The one-scrape guard is free again: a scrape of an unserved category is
-       not refused as busy; its filter form cannot be read, so nothing starts.
+    9. An unserved category still cannot be read: its filter form fails, so
+       nothing starts.
     """
     app.sslv.serve(url=LIST_URL, html=LIST_HTML)
+    app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
     app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
     app.sslv.fail(url=FAILING_DETAIL_URL, status_code=404)
 
-    with step(
-        "1. boot: /ping and /scrape registered, /scrape takes url, search, pages"
-    ):
-        commands = {
-            command["name"]: command for command in app.discord.registered_commands
-        }
-        assert list(commands) == ["ping", "scrape"]
+    with step("1. boot: /scrape takes url, search, pages"):
+        [scrape] = [
+            command
+            for command in app.discord.registered_commands
+            if command["name"] == "scrape"
+        ]
         assert [
             (
                 option["name"],
@@ -108,7 +106,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
                 option.get("min_value"),
                 option.get("max_value"),
             )
-            for option in commands["scrape"]["options"]
+            for option in scrape["options"]
         ] == [
             ("url", 3, False, None, None),
             ("search", 3, False, None, None),
@@ -131,10 +129,13 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         started = await app.discord.click(message=prompt, label=START_LABEL)
         assert started.content == f"Scrape started: <{LIST_URL}>{STARTED_TAIL}"
 
-    with step("4. a second /scrape is refused while the first runs"):
-        busy = await invoke_scrape(app=app, url=LIST_URL)
-        assert busy.content == (
-            "A scrape is already running. Wait for its CSV, then try again."
+    with step("4. a second /scrape waits while the first runs"):
+        # A search reads no filter form, so no handler is held by the pause.
+        queued = await invoke_scrape(app=app, search="rtx 3060")
+        assert queued.content == (
+            f"Scrape queued behind 1 scan(s): <{SITE_WIDE_SEARCH_URL}>,"
+            " search rtx 3060, 1 page(s)."
+            " The CSV will be posted in this channel when its turn comes."
         )
 
     with step("5. the summary and CSV arrive as a channel message"):
@@ -158,7 +159,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             assert row["category_path"] == VIDEO_CATEGORY_PATH
             assert Decimal(row["price"]) > 0, row["price"]
             assert row["currency"] == "EUR"
-            assert row["description"] == FIXTURE_DESCRIPTION
+            assert row["description"] == DETAIL_DESCRIPTION
             assert row["brand"] == "Gigabyte"
             assert row["memory_mb"] == "3072"
         assert [row["source_id"] for row in rows] == [
@@ -166,29 +167,31 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         ]
         assert [row["url"] for row in rows] == [ad.url for ad in FETCHED_ADS]
         assert rows[0]["title"] == FIXTURE_ADS[0].title
-        await app.wait_for_scrape_to_end()
+        search_message = await app.discord.wait_for_channel_message()
+        assert search_message.content.startswith(
+            f"Scrape finished: {SITE_WIDE_SEARCH_URL} | search rtx 3060 | pages 1 | "
+        ), search_message.content
+        [search_filename] = search_message.files
+        assert SEARCH_CSV_FILENAME.fullmatch(search_filename), search_filename
+        await app.wait_for_scans_to_end()
 
     with step("6. ss.lv was used politely"):
-        assert [str(request.url) for request in app.sslv.requests] == [
+        expected_urls = [
             LIST_URL,
             LIST_URL,
             *(ad.url for ad in FIXTURE_ADS),
+            SITE_WIDE_SEARCH_URL,
         ]
+        assert [
+            str(request.url) for request in app.sslv.requests[: len(expected_urls)]
+        ] == expected_urls
         for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT
 
-    with step("7. the description as written, nothing stored"):
-        assert FIXTURE_DESCRIPTION.replace("\n", "<br>") in DETAIL_HTML
-        assert FIXTURE_DESCRIPTION.encode("utf-8") in csv_bytes
-        async with app.session_factory() as session:
-            tables = await session.scalars(
-                text(
-                    "SELECT table_name FROM information_schema.tables"
-                    " WHERE table_schema = 'public'"
-                )
-            )
-            assert list(tables) == ["alembic_version"]
+    with step("7. the description as written"):
+        assert DETAIL_DESCRIPTION.replace("\n", "<br>") in DETAIL_HTML
+        assert DETAIL_DESCRIPTION.encode("utf-8") in csv_bytes
 
     with step("8. a failed list page gives a partial result"):
         app.sslv.fail(url=LIST_URL + "page2.html", status_code=404)
@@ -205,7 +208,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         ), error_lines
         assert error_lines[1].startswith(DETAIL_FAILURE_LINE), error_lines
         assert len(csv_rows(message=message)) == ROW_COUNT - 1
-        await app.wait_for_scrape_to_end()
+        await app.wait_for_scans_to_end()
         assert [
             str(request.url) for request in app.sslv.requests[requests_before:]
         ] == [
@@ -215,7 +218,7 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             *(ad.url for ad in FIXTURE_ADS),
         ]
 
-    with step("9. the guard is free again"):
+    with step("9. an unserved category still cannot be read"):
         requests_before = len(app.sslv.requests)
         refused = await invoke_scrape(app=app, url=UNSERVED_LIST_URL)
         assert refused.content == (
