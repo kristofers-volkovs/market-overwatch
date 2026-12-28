@@ -1,9 +1,17 @@
 name: market-overwatch
 
+# Docker's json-file driver never rotates by default.
+x-logging: &rotated-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *rotated-logs
     env_file:
       - .env
     healthcheck:
@@ -20,6 +28,7 @@ services:
   app:
     build: .
     restart: unless-stopped
+    logging: *rotated-logs
     env_file:
       - .env
     environment:

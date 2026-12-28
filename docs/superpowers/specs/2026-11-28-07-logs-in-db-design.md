@@ -27,10 +27,13 @@ A Discord view for logs. Cleaning any other table.
 ### Table
 
 ```
-logs  id, created_at, level, logger, message, scan_id (nullable)
+logs  id, created_at, level, logger, location, message, traceback (nullable), scan_id (nullable)
 ```
 
 Indexed on `created_at` and on `scan_id`.
+
+- `location` is `filename:lineno` from the record, as the console prints it. `handle_error` sets it to where the exception was raised, not to where it was logged, so it cannot be worked out from `logger`.
+- `traceback` is the formatted `exc_info` of a record that has one, else empty. Without it the ERROR record `handle_error` writes for an unexpected exception is saved as the bare text `Trace:`. The `errors` table (chunk 5) does not replace it: it holds only what the application catches and saves itself, not what libraries such as discord.py log.
 
 ### Writing
 
@@ -55,6 +58,7 @@ The console output stays as it is.
 ## Tests
 
 - Handler and writer against the real database: batching, scan id from the context, level filter, SQLAlchemy loggers excluded.
+- `location` is the raise site for an error logged by `handle_error`; `traceback` is filled for a record with `exc_info` and empty for one without.
 - Queue overflow and a failing write, neither raising.
 - Cleaner with a fake clock: deletes only rows past retention.
 
