@@ -23,16 +23,24 @@ from scenarios.harness.discord.rules import (
     DEFER_MESSAGE,
     DEFER_UPDATE,
     EPHEMERAL,
+    IS_COMPONENTS_V2,
     MODAL_INTERACTION,
     OPEN_MODAL,
     REPLY_DEADLINE_SECONDS,
     SEND_MESSAGE,
     SUPPRESS_EMBEDS,
+    TEXT_DISPLAY,
     TEXT_INPUT,
     UPDATE_MESSAGE,
 )
 from scenarios.harness.discord.server import FakeDiscordServer
-from scenarios.harness.discord.state import Interaction, Message
+from scenarios.harness.discord.state import (
+    Interaction,
+    Message,
+    MessageOrigin,
+    MessageStore,
+    SnowflakeSource,
+)
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.ids import APPLICATION_ID, CHANNEL_ID, GUILD_ID
 from scenarios.harness.throwaway_commands import (
@@ -517,6 +525,25 @@ async def test_edit_sets_and_clears_suppress_embeds(booted_app: BootedApp) -> No
     suppress = False
     await press(app=booted_app, prompt=prompt)
     assert prompt.flags == EPHEMERAL
+
+
+@pytest.mark.parametrize("flags", [{}, {"flags": 0}], ids=["no flags", "flags 0"])
+def test_a_layout_cannot_become_plain_text(flags: dict[str, int]) -> None:
+    messages = MessageStore(snowflakes=SnowflakeSource())
+    components = [{"type": TEXT_DISPLAY, "content": "layout"}]
+    message = messages.create(
+        payload={"flags": IS_COMPONENTS_V2, "components": components},
+        files={},
+        origin=MessageOrigin.CHANNEL_MESSAGE,
+    )
+    with pytest.raises(ScenarioHarnessError, match="a layout has no content"):
+        messages.edit(
+            message=message,
+            payload={"content": "text", "components": []} | flags,
+            files={},
+        )
+    assert (message.flags, message.content) == (IS_COMPONENTS_V2, "")
+    assert message.components[0]["content"] == "layout"
 
 
 async def test_channel_message_with_a_file(booted_app: BootedApp) -> None:

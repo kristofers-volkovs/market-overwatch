@@ -1,4 +1,3 @@
-import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -34,16 +33,15 @@ from scenarios.harness.scrape_command import (
 )
 from scenarios.harness.sslv_pages import (
     DETAIL_DESCRIPTION,
-    DETAIL_HTML,
     DETAIL_URL_PREFIX,
     FILTER_URL,
     FILTERED_ADS,
     FILTERED_HTML,
-    LIST_HTML,
     LIST_URL,
     SEARCH_HTML,
     SITE_WIDE_SEARCH_URL,
     VIDEO_CATEGORY_PATH,
+    serve_filtered_video_category,
     with_row_price,
 )
 
@@ -54,14 +52,11 @@ TARGET_ADDED_MESSAGE = (
     " its data will be under /overwatch list."
 )
 NO_FILTERS_ADD_PROMPT = f"Filters for <{LIST_URL}>\nNo filters yet."
-TARGET_TEXT = re.compile(
-    re.escape(
-        f"### [Video card]({LIST_URL})\n"
-        "-# electronics / computers / completing-pc / video\n"
-        f"**Filters:** {FILTER_SUMMARY}\n"
-        f"**Saved ads:** {AD_COUNT} · **Last scan:** "
-    )
-    + r"<t:(\d+):f>"
+TARGET_TEXT_BEFORE_SCAN_TIME = (
+    f"### [Video card]({LIST_URL})\n"
+    "-# electronics / computers / completing-pc / video\n"
+    f"**Filters:** {FILTER_SUMMARY}\n"
+    f"**Saved ads:** {AD_COUNT} · **Last scan:** "
 )
 LIST_BUTTONS = [
     ShownButton(label="CSV", disabled=False),
@@ -72,7 +67,10 @@ CONFIRMATION_BUTTONS = [
     ShownButton(label="Stop watching", disabled=False),
     ShownButton(label="Keep it", disabled=False),
 ]
-SCAN_QUEUED_MESSAGE = f"Scan of **Video card** ({FILTER_SUMMARY}) queued."
+SCAN_QUEUED_MESSAGE = (
+    "Scan of **Video card** (electronics / computers / completing-pc / video;"
+    f" {FILTER_SUMMARY}) queued."
+)
 CHANGED_PRICE = Decimal(999)
 # (key, minimum, maximum, value) of Cena max 300 and Stāv. lietota.
 STORED_FILTERS = {("topt[8]", None, "300", None), ("opt[352]", None, None, "6752")}
@@ -126,9 +124,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     10. Keep it: the list again; Stop watching, twice: the empty list, no buttons. The
        target is marked deleted, its products, snapshots, reads and scans stay.
     """
-    app.sslv.serve(url=LIST_URL, html=LIST_HTML)
-    app.sslv.serve_filter(list_url=LIST_URL, html=FILTERED_HTML)
-    app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
+    serve_filtered_video_category(app.sslv)
     app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
 
     async with app.step(
@@ -222,12 +218,12 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         listing = await run_overwatch_list(app=app)
         heading, target_text, _ = listing.texts
         assert heading == "## Watched targets"
-        target_text_match = TARGET_TEXT.fullmatch(target_text)
-        assert target_text_match is not None, target_text
         [(finished_at,)] = await query_rows(
             app=app, sql="SELECT finished_at FROM scans"
         )
-        assert int(target_text_match.group(1)) == int(finished_at.timestamp())
+        assert target_text == (
+            f"{TARGET_TEXT_BEFORE_SCAN_TIME}<t:{int(finished_at.timestamp())}:f>"
+        )
         shown_lines = (await listing.text()).splitlines()
         assert shown_lines[:2] == ["Watched targets", "Video card"]
         assert f"Filters: {FILTER_SUMMARY}" in shown_lines

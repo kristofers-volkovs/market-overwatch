@@ -71,13 +71,13 @@ def is_same_target(*, first: ScanTarget, second: ScanTarget) -> bool:
 
 
 def category_name(*, product_class: type[Product], category_path: str) -> str:
-    """`Video card` from the class, else `Pc` from the end of `electronics/computers/pc`."""
-    name = (
-        category_path.rpartition("/")[2]
-        if product_class is GenericProduct
-        else product_class.product_type
-    )
-    return name.replace("-", " ").replace("_", " ").capitalize()
+    """`Video card` from the class, else `Computers / pc` from `electronics/computers/pc`."""
+    if product_class is not GenericProduct:
+        return product_class.product_type.replace("_", " ").capitalize()
+    # The last part alone may say little: a district, or `all`.
+    top_category, _, parts_below = category_path.partition("/")
+    name = parts_below or top_category
+    return name.replace("/", " / ").replace("-", " ").capitalize()
 
 
 class OverwatchService:

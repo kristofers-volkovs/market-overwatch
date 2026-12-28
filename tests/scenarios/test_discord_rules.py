@@ -448,9 +448,18 @@ def test_a_layout_of_texts_separators_and_buttons() -> None:
         (layout(container(*[text_display()] * 40)), "components is at most 40"),
         (layout(*[text_display("x" * 2001)] * 2), "texts is at most 4000"),
         (layout(container(container(text_display()))), "unknown component type"),
+        (layout(container()), "at least one component"),
         (layout(row(button(1)), container(row(button(1)))), "a row Discord refuses"),
     ],
-    ids=["content", "empty", "components", "texts", "nested containers", "custom id"],
+    ids=[
+        "content",
+        "empty",
+        "components",
+        "texts",
+        "nested containers",
+        "empty container",
+        "custom id",
+    ],
 )
 def test_a_broken_layout(payload: dict[str, Any], match: str) -> None:
     with pytest.raises(ScenarioHarnessError, match=match):

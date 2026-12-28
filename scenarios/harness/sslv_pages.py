@@ -7,7 +7,7 @@ from pathlib import Path
 from selectolax.lexbor import LexborHTMLParser
 
 from scenarios.harness.errors import ScenarioHarnessError
-from scenarios.harness.fake_sslv import FILTER_SEGMENT
+from scenarios.harness.fake_sslv import FILTER_SEGMENT, FakeSslvSite
 
 FIXTURES_DIRECTORY = (
     Path(__file__).resolve().parents[2] / "tests/scrapers/sslv/fixtures"
@@ -81,3 +81,10 @@ FILTERED_HTML = read_fixture("video_list_filtered.html")
 FILTERED_ADS, _ = fixture_list_rows(html=FILTERED_HTML)
 SEARCH_HTML = read_fixture("search_list.html")
 SITE_WIDE_SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
+
+
+def serve_filtered_video_category(site: FakeSslvSite) -> None:
+    """The video list, its filter session and every ad's detail page."""
+    site.serve(url=LIST_URL, html=LIST_HTML)
+    site.serve_filter(list_url=LIST_URL, html=FILTERED_HTML)
+    site.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)

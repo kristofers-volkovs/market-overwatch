@@ -178,17 +178,16 @@ def check_layout(*, payload: Mapping[str, Any], has_files: bool) -> None:
     )
     require_at_most(
         name="the length of a layout's texts",
-        number=sum(len(text) for text in layout_texts(components)),
+        number=sum(len(text) for text in layout_texts(every_component)),
         limit=MAX_LAYOUT_TEXT_LENGTH,
     )
     seen_custom_ids: set[str] = set()
     for component in components:
-        require_component_type(
-            component=component,
-            known_types=[CONTAINER, TEXT_DISPLAY, SEPARATOR, ACTION_ROW],
-        )
-        nested = component["components"] if component["type"] == CONTAINER else []
-        for part in nested or [component]:
+        is_container = component["type"] == CONTAINER
+        parts = component["components"] if is_container else [component]
+        if not parts:
+            raise ScenarioHarnessError("a container has at least one component")
+        for part in parts:
             require_component_type(
                 component=part, known_types=[TEXT_DISPLAY, SEPARATOR, ACTION_ROW]
             )
@@ -206,11 +205,11 @@ def with_nested(
         yield from with_nested(component.get("components") or [])
 
 
-def layout_texts(components: Iterable[Mapping[str, Any]]) -> list[str]:
-    """The texts of a layout, from top to bottom."""
+def layout_texts(every_component: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The texts of a layout, from top to bottom; `every_component` as `with_nested` gives."""
     return [
         required_text(source=component, field="content")
-        for component in with_nested(components)
+        for component in every_component
         if component["type"] == TEXT_DISPLAY
     ]
 

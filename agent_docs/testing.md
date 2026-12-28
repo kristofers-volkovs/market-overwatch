@@ -107,7 +107,7 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 | `texts` | the texts of a layout (a message of components only, as `/overwatch list`), from the server; its `content` is empty |
 | `callback_type` | how the bot answered the action that returned this message |
 | `await buttons()`, `options(placeholder=)`, `has_components()` | the buttons (`ShownButton`: label, disabled; the label of an icon is its emoji), the labels a select offers, whether there are any |
-| `click(label=, below=)`, `choose(placeholder=, option=)` | acts; returns the message the bot answered with, or this one when it was edited, only acknowledged, or a modal opened. `below` names a text of a layout when several buttons have the label: the first one after it |
+| `click(label=, below=)`, `choose(placeholder=, option=)` | acts; returns the message the bot answered with, or this one when it was edited, only acknowledged, or a modal opened. `below` names a text of a layout when several buttons have the label: only the row right after that text counts |
 
 - An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)`, or `click_to_redraw(message=, label=)`, which clicks and also checks that the callback was type 7 (both in `redraw.py`). The returned message's `callback_type` is how the bot answered that action.
 - Picking the option a select still shows is an error: Discord is assumed to send nothing then (`discord_client.md` "Selects"). Pick another one first, as `add_price_and_condition` does.

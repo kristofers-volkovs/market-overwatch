@@ -305,22 +305,24 @@ function drawEphemeralNote() {
 // --- Buttons and selects
 
 function drawComponents(message) {
-  const rows = message.components.map((component) => drawLayout(component, message.id));
+  const drawnComponents = message.components.map((component) =>
+    drawTopLevelComponent(component, message.id),
+  );
   return element(
     "div",
     { className: "components", role: "group", ariaLabel: "Components" },
-    ...rows,
+    ...drawnComponents,
   );
 }
 
 /** What stands on its own in a message: a row, or a part of a layout. */
-function drawLayout(component, messageId) {
+function drawTopLevelComponent(component, messageId) {
   switch (component.type) {
     case ACTION_ROW:
       return element(
         "div",
         { className: "row" },
-        ...component.components.map((nested) => drawComponent(nested, messageId)),
+        ...component.components.map((nested) => drawRowComponent(nested, messageId)),
       );
     case TEXT_DISPLAY:
       return element("div", { className: "text-display" }, ...drawLines(component.content));
@@ -330,7 +332,7 @@ function drawLayout(component, messageId) {
       const container = element(
         "div",
         { className: "container" },
-        ...component.components.map((nested) => drawLayout(nested, messageId)),
+        ...component.components.map((nested) => drawTopLevelComponent(nested, messageId)),
       );
       const colour = (component.accent_color ?? 0).toString(16).padStart(6, "0");
       container.style.borderLeftColor = `#${colour}`;
@@ -352,11 +354,11 @@ function drawLines(text) {
   return text.split("\n").map((line) => {
     const style = LINE_STYLES.find(({ start }) => line.startsWith(start));
     const shown = style ? line.slice(style.start.length) : line;
-    return element("div", { className: style?.className ?? "line" }, drawText(shown));
+    return element("div", style ? { className: style.className } : {}, drawText(shown));
   });
 }
 
-function drawComponent(component, messageId) {
+function drawRowComponent(component, messageId) {
   if (component.emoji?.id) unsupported("a custom emoji on a component");
   if (component.emoji && component.type !== BUTTON) unsupported("an emoji on a select");
   if (component.type === BUTTON) return drawButton(component, messageId);

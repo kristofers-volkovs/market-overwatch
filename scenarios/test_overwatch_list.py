@@ -12,12 +12,9 @@ from scenarios.harness.overwatch_command import (
 )
 from scenarios.harness.redraw import click_to_redraw
 from scenarios.harness.sslv_pages import (
-    DETAIL_HTML,
-    DETAIL_URL_PREFIX,
-    FILTERED_HTML,
-    LIST_HTML,
     LIST_URL,
     SEARCH_HTML,
+    serve_filtered_video_category,
 )
 
 SEARCHES = ["rtx 3060", "rtx 3070", "rtx 3080", "rtx 3090", "rx 6800"]
@@ -36,9 +33,7 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
     4. Next: the sixth target alone, page 2 of 2.
     5. The stop icon below it, confirmed: page 1 again, without a second page.
     """
-    app.sslv.serve(url=LIST_URL, html=LIST_HTML)
-    app.sslv.serve_filter(list_url=LIST_URL, html=FILTERED_HTML)
-    app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
+    serve_filtered_video_category(app.sslv)
     for search in SEARCHES:
         app.sslv.serve(
             url=f"https://www.ss.lv/lv/search-result/sell/?q={quote_plus(search)}",
@@ -59,8 +54,9 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
         assert first.startswith(f"### [Video card]({LIST_URL})\n")
         assert f"**Filters:** {FILTER_SUMMARY}\n" in first
         assert [search_text.partition("]")[0] for search_text in searches] == [
-            f"### [“{search}” in all of ss.lv" for search in SEARCHES[:4]
+            f"### “{search}” in [all of ss.lv" for search in SEARCHES[:4]
         ]
+        first_page_texts = listing.texts
         labels = [button.label for button in await listing.buttons()]
         assert labels == [
             *["CSV", "🔄", "🗑️"] * 5,
@@ -92,5 +88,16 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
     async with app.step("5. without it there is one page and no page buttons"):
         await click_to_redraw(message=listing, label="🗑️")
         await click_to_redraw(message=listing, label="Stop watching")
-        assert len(target_texts(listing)) == 5
-        assert "Page" not in await listing.text()
+        *first_targets, _explanation, _page_number = first_page_texts
+        # The third target was scanned again, so only its last scan may differ.
+        assert [shown.splitlines()[0] for shown in target_texts(listing)] == [
+            shown.splitlines()[0] for shown in first_targets[1:]
+        ]
+        assert [button.label for button in await listing.buttons()] == [
+            *["CSV", "🔄", "🗑️"] * 5
+        ]
+        async with app.session_factory() as session:
+            removed_searches = await session.scalars(
+                text("SELECT search FROM overwatch_targets WHERE is_deleted")
+            )
+            assert removed_searches.all() == [SEARCHES[4]]

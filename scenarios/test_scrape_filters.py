@@ -21,15 +21,14 @@ from scenarios.harness.scrape_command import (
     run_scrape,
 )
 from scenarios.harness.sslv_pages import (
-    DETAIL_HTML,
     DETAIL_URL_PREFIX,
     FILTER_URL,
     FILTERED_ADS,
-    FILTERED_HTML,
     LIST_HTML,
     LIST_URL,
     SEARCH_HTML,
     SITE_WIDE_SEARCH_URL,
+    serve_filtered_video_category,
 )
 
 CATEGORY_SEARCH_URL = (
@@ -79,9 +78,7 @@ async def test_scrape_with_filters_and_search(app: ScenarioApp) -> None:
        the CSV is named sslv-video-... and has the video card columns.
     9. /scrape with neither option: refused, ss.lv untouched.
     """
-    app.sslv.serve(url=LIST_URL, html=LIST_HTML)
-    app.sslv.serve_filter(list_url=LIST_URL, html=FILTERED_HTML)
-    app.sslv.serve_prefix(url_prefix=DETAIL_URL_PREFIX, html=DETAIL_HTML)
+    serve_filtered_video_category(app.sslv)
     app.sslv.serve(url=SITE_WIDE_SEARCH_URL, html=SEARCH_HTML)
     app.sslv.serve(url=CATEGORY_SEARCH_URL, html=LIST_HTML)
 

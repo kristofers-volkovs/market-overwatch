@@ -112,8 +112,19 @@ def buttons(*, view: BaseView) -> list[discord.ui.Button[Any]]:
     ]
 
 
+def button_label(button: discord.ui.Button[Any]) -> str:
+    """The label, or the emoji of a button that is only an icon."""
+    return button.label or str(button.emoji)
+
+
+def button_labels(*, view: BaseView) -> list[str]:
+    return [button_label(button) for button in buttons(view=view)]
+
+
 def button_labeled(*, view: BaseView, label: str) -> discord.ui.Button[Any]:
-    [button] = [button for button in buttons(view=view) if button.label == label]
+    [button] = [
+        button for button in buttons(view=view) if button_label(button) == label
+    ]
     return button
 
 

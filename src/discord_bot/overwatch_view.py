@@ -27,8 +27,9 @@ from src.discord_bot.permissions import missing_posting_permissions_reply
 LIST_VIEW_TIMEOUT_SECONDS = 900.0
 # Five targets stay under the 4000 characters of a message's texts with these caps.
 MAX_LINKED_URL_LENGTH = 250
-MAX_LIST_SEARCH_LENGTH = 50
-MAX_LIST_FILTERS_LENGTH = 200
+MAX_LIST_SEARCH_LENGTH = 100
+MAX_LIST_CATEGORY_LENGTH = 80
+MAX_LIST_FILTERS_LENGTH = 120
 EMPTY_LIST_MESSAGE = "No overwatch targets. Add one with /overwatch add."
 TARGET_REMOVED_MESSAGE = "That target was removed."
 LIST_HEADING = "## Watched targets"
@@ -46,35 +47,44 @@ LIST_COLOUR = discord.Colour.blurple()
 WARNING_COLOUR = discord.Colour.red()
 
 
-def target_name(*, target: OverwatchTargetSummary) -> str:
-    """`Video card`, or `“rtx 3060” in Video card` for a search."""
-    category_name = target.category_name or "all of ss.lv"
-    if not target.search:
-        return category_name
-    search = shorten(text=target.search, limit=MAX_LIST_SEARCH_LENGTH)
-    return f"“{search}” in {category_name}"
+def category_line(*, target: OverwatchTargetSummary) -> str:
+    """Where on ss.lv it is: `electronics / computers / pc`."""
+    path = target.category_path.replace("/", " / ")
+    return shorten(text=path, limit=MAX_LIST_CATEGORY_LENGTH)
 
 
-def target_filters(*, target: OverwatchTargetSummary) -> str:
+def filters_line(*, target: OverwatchTargetSummary) -> str:
     return shorten(text=", ".join(target.filter_lines), limit=MAX_LIST_FILTERS_LENGTH)
 
 
+def target_name(*, target: OverwatchTargetSummary, linked: bool) -> str:
+    """`Video card`, or `“rtx 3060” in Video card` for a search."""
+    name = shorten(
+        text=target.category_name or "all of ss.lv", limit=MAX_LIST_CATEGORY_LENGTH
+    )
+    # Only the category is the link: search words could hold a link of their own.
+    if linked and len(target.target_url) <= MAX_LINKED_URL_LENGTH:
+        name = f"[{name}]({target.target_url})"
+    if not target.search:
+        return name
+    return f"“{shorten(text=target.search, limit=MAX_LIST_SEARCH_LENGTH)}” in {name}"
+
+
 def target_label(*, target: OverwatchTargetSummary) -> str:
-    """The name with the filters, which tell two targets of one category apart."""
-    name = f"**{target_name(target=target)}**"
-    return f"{name} ({target_filters(target=target)})" if target.filter_lines else name
+    """The name with category and filters, which tell two targets of one name apart."""
+    name = f"**{target_name(target=target, linked=False)}**"
+    details = [category_line(target=target), filters_line(target=target)]
+    shown_details = "; ".join(filter(None, details))
+    return f"{name} ({shown_details})" if shown_details else name
 
 
 def target_text(*, target: OverwatchTargetSummary) -> str:
     """The linked name, where on ss.lv it is, its filters, and what is saved of it."""
-    name = target_name(target=target)
-    if len(target.target_url) <= MAX_LINKED_URL_LENGTH:
-        name = f"[{name}]({target.target_url})"
-    lines = [f"### {name}"]
+    lines = [f"### {target_name(target=target, linked=True)}"]
     if target.category_path:
-        lines.append(f"-# {target.category_path.replace('/', ' / ')}")
+        lines.append(f"-# {category_line(target=target)}")
     if target.filter_lines:
-        lines.append(f"**Filters:** {target_filters(target=target)}")
+        lines.append(f"**Filters:** {filters_line(target=target)}")
     # Discord shows <t:UNIX:f> in the reader's own time zone.
     last_scan = (
         f"<t:{int(target.last_scan_at.timestamp())}:f>"
@@ -129,7 +139,7 @@ class OverwatchListView(discord.ui.LayoutView):
             await interaction.response.send_message(reply, ephemeral=True)
 
     def __show_page(self, *, page: OverwatchTargetPage) -> None:
-        self.__page = page
+        self.__page_number = page.page_number
         items: list[discord.ui.Item[Any]] = [discord.ui.TextDisplay(LIST_HEADING)]
         for target in page.targets:
             items += [
@@ -239,7 +249,7 @@ class OverwatchListView(discord.ui.LayoutView):
                     CallbackButton(
                         label=KEEP_LABEL,
                         on_click=partial(
-                            self.__redraw_list, page_number=self.__page.page_number
+                            self.__redraw_list, page_number=self.__page_number
                         ),
                     ),
                 ),
@@ -257,7 +267,7 @@ class OverwatchListView(discord.ui.LayoutView):
         await self.__overwatch_service.remove_target(target_id=target.target_id)
         # The service clamps the page, so a page emptied by this removal shows the one before.
         await self.__redraw_list(
-            interaction=interaction, page_number=self.__page.page_number
+            interaction=interaction, page_number=self.__page_number
         )
 
     async def __send_csv(
@@ -272,7 +282,7 @@ class OverwatchListView(discord.ui.LayoutView):
             return
         # Redrawing answers the press at once; building the CSV may take longer.
         await self.__redraw_list(
-            interaction=interaction, page_number=self.__page.page_number
+            interaction=interaction, page_number=self.__page_number
         )
         channel_id = interaction.channel_id
         if channel_id is None:

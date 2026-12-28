@@ -18,6 +18,7 @@ from src.app import (
     ScanAlreadyQueuedError,
     TargetNotFoundError,
 )
+from src.app.overwatch_service import category_name
 from src.db import (
     OverwatchTarget,
     Read,
@@ -336,6 +337,22 @@ class TestListTargets:
             ("Video card", "electronics/computers/video"),
             ("Things", "other/things"),
         ]
+
+    @pytest.mark.parametrize(
+        ("category_path", "expected_name"),
+        [
+            ("real-estate/homes/riga-region/all", "Homes / riga region / all"),
+            ("electronics", "Electronics"),
+            ("", ""),
+        ],
+    )
+    def test_name_of_a_category_without_a_product_class(
+        self, category_path: str, expected_name: str
+    ) -> None:
+        assert (
+            category_name(product_class=GenericProduct, category_path=category_path)
+            == expected_name
+        )
 
     async def test_target_text_as_stored(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget

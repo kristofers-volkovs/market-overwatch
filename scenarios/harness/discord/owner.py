@@ -16,12 +16,7 @@ from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from scenarios.harness.browser import scroll_to_newest_message
-from scenarios.harness.discord.rules import (
-    BUTTON,
-    TEXT_DISPLAY,
-    layout_texts,
-    with_nested,
-)
+from scenarios.harness.discord.rules import layout_texts, with_nested
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message, MessageOrigin
 from scenarios.harness.errors import ScenarioHarnessError
@@ -247,7 +242,7 @@ class ShownMessage:
     @property
     def texts(self) -> list[str]:
         """The texts of a layout as the bot sent them, from the server."""
-        return layout_texts(self.__message.components)
+        return layout_texts(with_nested(self.__message.components))
 
     @property
     def ephemeral(self) -> bool:
@@ -273,8 +268,7 @@ class ShownMessage:
 
     async def buttons(self) -> list[ShownButton]:
         await self.__session.wait_until_drawn()
-        shown = await self.__buttons.evaluate_all(BUTTONS_OF_NODES)
-        return [ShownButton(**button) for button in shown]
+        return await shown_buttons(self.__buttons)
 
     async def options(self, *, placeholder: str) -> list[str]:
         """The labels a select offers when opened."""
@@ -288,15 +282,16 @@ class ShownMessage:
     async def click(self, *, label: str, below: str | None = None) -> ShownMessage:
         """Click a button; the message the bot answered with, or else this one.
 
-        `below` tells buttons of one label apart: the first one after that text.
+        `below` tells buttons of one label apart: only the row right after that text of
+        a layout counts.
         """
         await self.__session.close_open_lists()
-        buttons = await self.buttons()
+        nodes = self.__buttons if below is None else await self.__buttons_below(below)
+        buttons = await shown_buttons(nodes)
         number = position_of(
             name=label,
             names=[button.label for button in buttons],
-            place="the message's buttons",
-            start=None if below is None else self.__buttons_above(below),
+            place="the message's buttons" if below is None else f"the row of {below!r}",
         )
         if buttons[number].disabled:
             shown = ", ".join(
@@ -308,7 +303,7 @@ class ShownMessage:
             )
         return await self.__interact(
             action=f"button {label!r}",
-            perform=self.__buttons.nth(number).click,
+            perform=nodes.nth(number).click,
             nothing_sent="the page sent nothing",
         )
 
@@ -331,15 +326,17 @@ class ShownMessage:
             ),
         )
 
-    def __buttons_above(self, text: str) -> int:
-        """How many buttons a layout has before its only text that holds `text`."""
-        parts = list(with_nested(self.__message.components))
-        [text_index] = [
-            index
-            for index, part in enumerate(parts)
-            if part["type"] == TEXT_DISPLAY and text in part["content"]
-        ]
-        return sum(part["type"] == BUTTON for part in parts[:text_index])
+    async def __buttons_below(self, text: str) -> Locator:
+        """The buttons of the row that follows the layout's only text with `text`."""
+        shown_texts = self.__components.locator(".text-display")
+        texts = await shown_texts.all_inner_texts()
+        matching = [number for number, shown in enumerate(texts) if text in shown]
+        if len(matching) != 1:
+            raise ScenarioHarnessError(
+                f"{len(matching)} texts with {text!r}; the layout has: {texts}"
+            )
+        row = shown_texts.nth(matching[0]).locator("xpath=following-sibling::*[1]")
+        return row.and_(self.__components.locator(".row")).get_by_role("button")
 
     @property
     def __buttons(self) -> Locator:
@@ -560,15 +557,13 @@ async def node_named(*, nodes: Locator, name: str, place: str) -> Locator:
     return nodes.nth(position_of(name=name, names=names, place=place))
 
 
-def position_of(
-    *, name: str, names: Sequence[str], place: str, start: int | None = None
-) -> int:
-    """Where the only one of that name is; the error lists what is there.
+async def shown_buttons(nodes: Locator) -> list[ShownButton]:
+    shown = await nodes.evaluate_all(BUTTONS_OF_NODES)
+    return [ShownButton(**button) for button in shown]
 
-    With `start` there may be more: the first one from there on.
-    """
-    if start is not None and name in names[start:]:
-        return names.index(name, start)
+
+def position_of(*, name: str, names: Sequence[str], place: str) -> int:
+    """Where the only one of that name is; the error lists what is there."""
     count = names.count(name)
     if count != 1:
         raise ScenarioHarnessError(

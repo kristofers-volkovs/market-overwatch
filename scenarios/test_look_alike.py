@@ -813,3 +813,39 @@ async def test_a_video_is_recorded(
     ):
         await app.owner.command("ping")
     assert video_path.stat().st_size > 0
+
+
+async def test_a_button_below_a_text(app: ScenarioApp) -> None:
+    """Of two buttons with one label the one in the row after a text is clicked."""
+    pressed: list[str] = []
+
+    def button(name: str) -> discord.ui.Button[discord.ui.LayoutView]:
+        async def record(interaction: BotInteraction) -> None:
+            pressed.append(name)
+            await interaction.response.defer()
+
+        created: discord.ui.Button[discord.ui.LayoutView] = discord.ui.Button(
+            label="Press"
+        )
+        created.callback = record  # type: ignore[method-assign]
+        return created
+
+    async def reply(interaction: BotInteraction) -> None:
+        view = discord.ui.LayoutView()
+        for name in ("first", "second"):
+            view.add_item(discord.ui.TextDisplay(f"the {name}"))
+            view.add_item(discord.ui.ActionRow(button(name)))
+        view.add_item(discord.ui.TextDisplay("the end"))
+        await interaction.response.send_message(view=view)
+
+    message = await run_act(app=app, act=reply)
+    await message.click(label="Press", below="second")
+    assert pressed == ["second"]
+    for below, error in (
+        ("the end", "no 'Press' in the row of 'the end'"),
+        ("the", "3 texts with 'the'"),
+        ("third", "0 texts with 'third'"),
+    ):
+        with pytest.raises(ScenarioHarnessError, match=error):
+            await message.click(label="Press", below=below)
+    assert pressed == ["second"]
