@@ -15,7 +15,12 @@ from src.app import (
     TargetNotFoundError,
 )
 from src.discord_bot.overwatch_view import OverwatchListView
-from tests.discord_bot.conftest import CHANNEL_ID, NewInteraction
+from tests.discord_bot.conftest import (
+    CHANNEL_ID,
+    NewInteraction,
+    button_labeled,
+    buttons,
+)
 
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
@@ -81,17 +86,6 @@ def press(new_interaction: NewInteraction) -> MagicMock:
     return new_interaction()
 
 
-def buttons(*, view: discord.ui.View) -> list[discord.ui.Button[discord.ui.View]]:
-    return [child for child in view.children if isinstance(child, discord.ui.Button)]
-
-
-def button_labeled(
-    *, view: discord.ui.View, label: str
-) -> discord.ui.Button[discord.ui.View]:
-    [button] = [button for button in buttons(view=view) if button.label == label]
-    return button
-
-
 async def click(*, view: discord.ui.View, label: str, interaction: MagicMock) -> None:
     await button_labeled(view=view, label=label).callback(interaction)
 
@@ -109,9 +103,9 @@ def ephemeral_reply(*, interaction: MagicMock) -> str:
         *interaction.followup.send.await_args_list,
     ]
     assert len(calls) == 1
-    args, kwargs = calls[0]
-    assert kwargs["ephemeral"] is True
-    content: str = args[0]
+    positional_arguments, keyword_arguments = calls[0]
+    assert keyword_arguments["ephemeral"] is True
+    content: str = positional_arguments[0]
     return content
 
 
@@ -179,7 +173,7 @@ class TestRender:
 
 
 class TestPaging:
-    async def test_prev_disabled_on_the_first_page(
+    async def test_previous_button_disabled_on_the_first_page(
         self, view: OverwatchListView
     ) -> None:
         assert button_labeled(view=view, label="◀ Prev").disabled is True
@@ -212,7 +206,7 @@ class TestPaging:
         assert view.render().startswith("Overwatch targets, page 2/2\n6. ")
         assert "CSV 6" in [button.label for button in buttons(view=view)]
 
-    async def test_prev_asks_for_the_previous_page(
+    async def test_previous_button_asks_for_the_previous_page(
         self, overwatch_service_mock: AsyncMock, press: MagicMock
     ) -> None:
         view = OverwatchListView(
@@ -464,13 +458,13 @@ class TestCsv:
         press.client.get_partial_messageable.assert_called_once_with(CHANNEL_ID)
         channel = channel_of(interaction=press)
         channel.send.assert_awaited_once()
-        args, kwargs = channel.send.await_args
-        assert args[0] == (
+        positional_arguments, keyword_arguments = channel.send.await_args
+        assert positional_arguments[0] == (
             f"Overwatch CSV, target 1: <{URL}>, search 3060,"
             " filters Cena: max 300, Stāv.: lietota | products 37"
         )
-        assert kwargs["suppress_embeds"] is True
-        attachment = kwargs["file"]
+        assert keyword_arguments["suppress_embeds"] is True
+        attachment = keyword_arguments["file"]
         assert isinstance(attachment, discord.File)
         assert attachment.filename == CSV.filename
         assert attachment.fp.read() == CSV.content
@@ -488,8 +482,8 @@ class TestCsv:
 
         await click(view=view, label="CSV 2", interaction=press)
 
-        args, _ = channel_of(interaction=press).send.await_args
-        assert args[0] == (
+        positional_arguments, _ = channel_of(interaction=press).send.await_args
+        assert positional_arguments[0] == (
             f"Overwatch CSV, target 2: <{SEARCH_URL}>, search rtx 3060 | products 34"
             "\n3 row(s) could not be built. See the log."
         )
@@ -508,6 +502,23 @@ class TestCsv:
 
         press.response.edit_message.assert_awaited_once()
         assert ephemeral_reply(interaction=press) == "Target 2 has no products yet."
+        channel_of(interaction=press).send.assert_not_awaited()
+
+    async def test_no_product_that_could_be_built(
+        self,
+        view: OverwatchListView,
+        overwatch_service_mock: AsyncMock,
+        press: MagicMock,
+    ) -> None:
+        overwatch_service_mock.build_csv.return_value = TargetCsv(
+            csv_file=None, product_count=0, products_left_out=4
+        )
+
+        await click(view=view, label="CSV 2", interaction=press)
+
+        assert ephemeral_reply(interaction=press) == (
+            "4 row(s) could not be built. See the log."
+        )
         channel_of(interaction=press).send.assert_not_awaited()
 
     async def test_missing_permission_builds_nothing(

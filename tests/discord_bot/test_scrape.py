@@ -16,9 +16,17 @@ from src.app import (
     ScrapeStarted,
 )
 from src.discord_bot.cogs import ScrapeCog
-from src.discord_bot.filter_view import FilterPrompt
-from src.products import FilterChoice, FilterField, FilterKind, FilterValue
-from tests.discord_bot.conftest import CHANNEL_ID, NewInteraction
+from tests.discord_bot.conftest import (
+    CHANNEL_ID,
+    CONDITION,
+    CONDITION_USED,
+    PRICE,
+    PRICE_MAXIMUM_300,
+    NewInteraction,
+    confirm_reply,
+    original_reply,
+    shown_prompt,
+)
 
 type ScrapeCallback = Callable[
     [ScrapeCog, discord.Interaction[discord.Client], str | None, str | None, int],
@@ -28,20 +36,6 @@ type ScrapeCallback = Callable[
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 DISCORD_MESSAGE_LIMIT = 2000
-PRICE = FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT)
-CONDITION = FilterField(
-    key="condition",
-    label="Stāv.",
-    kind=FilterKind.CHOICE,
-    choices=(
-        FilterChoice(value="new", label="jauna"),
-        FilterChoice(value="used", label="lietota"),
-    ),
-)
-PRICE_MAX_300 = FilterValue(key="price", label="Cena", maximum="300", display="max 300")
-CONDITION_USED = FilterValue(
-    key="condition", label="Stāv.", value="used", display="lietota"
-)
 
 
 @pytest.fixture
@@ -55,12 +49,6 @@ def scrape_service_mock(mocker: MockerFixture) -> AsyncMock:
 @pytest.fixture
 def cog(scrape_service_mock: AsyncMock) -> ScrapeCog:
     return ScrapeCog(scrape_service=scrape_service_mock)
-
-
-@pytest.fixture
-def component_interaction(new_interaction: NewInteraction) -> MagicMock:
-    """A second interaction: a press on the filter prompt."""
-    return new_interaction()
 
 
 def with_fields(*, scrape_service_mock: AsyncMock) -> None:
@@ -89,33 +77,6 @@ def sent_reply(*, interaction: MagicMock) -> str:
     args, kwargs = interaction.response.send_message.await_args
     assert kwargs["ephemeral"] is True
     content: str = args[0]
-    return content
-
-
-def original_reply(*, interaction: MagicMock) -> str:
-    """The text the deferred reply was edited to, after checking it carries no view."""
-    interaction.edit_original_response.assert_awaited_once()
-    kwargs = interaction.edit_original_response.await_args.kwargs
-    assert "view" not in kwargs
-    content: str = kwargs["content"]
-    return content
-
-
-def shown_prompt(*, interaction: MagicMock) -> FilterPrompt:
-    interaction.edit_original_response.assert_awaited_once()
-    kwargs = interaction.edit_original_response.await_args.kwargs
-    prompt = kwargs["view"]
-    assert isinstance(prompt, FilterPrompt)
-    assert kwargs["content"] == prompt.render()
-    return prompt
-
-
-def confirm_reply(*, interaction: MagicMock) -> str:
-    """The text the prompt was edited to on Start, after checking the view is gone."""
-    interaction.response.edit_message.assert_awaited_once()
-    kwargs = interaction.response.edit_message.await_args.kwargs
-    assert kwargs["view"] is None
-    content: str = kwargs["content"]
     return content
 
 
@@ -397,7 +358,7 @@ class TestFilterPrompt:
             search=None,
             pages=2,
             channel_id=CHANNEL_ID,
-            filters=(PRICE_MAX_300, CONDITION_USED),
+            filters=(PRICE_MAXIMUM_300, CONDITION_USED),
         )
 
     async def test_started_text_lists_filters(

@@ -1,17 +1,22 @@
 """Service-test fixtures: services wired to the per-test transactional session factory."""
 
 import asyncio
+import csv
+import io
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from datetime import datetime
 from decimal import Decimal
 from itertools import count
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy import FromClause, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app import (
+    SCAN_QUEUE_TASK_NAME,
     OverwatchService,
     ScanQueue,
     ScraperRegistry,
@@ -99,6 +104,32 @@ async def product_from_row(*, row: ListingRow, scraped_at: datetime) -> ScrapedP
     )
 
 
+def queue_tasks() -> list[asyncio.Task[object]]:
+    return [
+        task for task in asyncio.all_tasks() if task.get_name() == SCAN_QUEUE_TASK_NAME
+    ]
+
+
+async def wait_for_queue_to_end() -> None:
+    [task] = queue_tasks()
+    await asyncio.wait_for(task, timeout=1)
+
+
+async def table_rows(
+    *, session: AsyncSession, table: FromClause
+) -> list[dict[str, Any]]:
+    """Every row of `table` by id, read by SQL past the session's identity map."""
+    result = await session.execute(select(table).order_by(table.c.id))
+    return [dict(row._mapping) for row in result]
+
+
+def read_csv(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
+    """The header, then each row by column."""
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8"), newline=""))
+    rows = list(reader)
+    return list(reader.fieldnames or []), rows
+
+
 def generic_product(*, scraped: ScrapedProduct) -> Product:
     return GenericProduct.model_validate(scraped.model_dump())
 
@@ -123,12 +154,11 @@ def scraper_mock(mocker: MockerFixture) -> MagicMock:
     mock: MagicMock = mocker.MagicMock(spec=ScraperProtocol)
     mock.source = "sslv"
     mock.resolve_target.return_value = TARGET
-    mock.read_filter_fields.return_value = []
+    mock.read_filter_fields.return_value = ()
     mock.with_filters.side_effect = target_with_filters
     fetch_product: AsyncMock = mocker.AsyncMock(side_effect=product_from_row)
     mock.fetch_product = fetch_product
     mock.to_product.side_effect = generic_product
-    mock.product_class.return_value = GenericProduct
     return mock
 
 

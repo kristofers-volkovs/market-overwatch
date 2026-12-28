@@ -43,7 +43,7 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 |----------|------|
 | ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/scrapers/sslv/`). Sleep and clock injected — tests never really sleep, retry waits included. Filtered scans: `FakeFilterSite` in `test_filtered_scan.py` plays the GET, POST, GET steps |
 | `SslvClientProtocol` in scraper tests | `mocker.AsyncMock(spec=SslvClientProtocol)` returning saved pages |
-| `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock` (its `to_product` gives a `GenericProduct`, `product_class` gives `GenericProduct`), `notifier_mock` fixtures in `tests/app/conftest.py`; `scraper_registry` is a real `ScraperRegistry` on `scraper_mock`; `target_resolver` and `scan_queue` are real |
+| `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock` (its `to_product` gives a `GenericProduct`), `notifier_mock` fixtures in `tests/app/conftest.py`; `scraper_registry` is a real `ScraperRegistry` on `scraper_mock`; `target_resolver` and `scan_queue` are real |
 | Services built in `tests/app/conftest.py` | `scrape_service`; `target_scan_service` on real repositories and a fixed clock; `overwatch_service` on real repositories, the real queue and `target_scan_service_mock` (`AsyncMock(spec=TargetScanService)`, scans nothing) |
 | Protocol deps in service tests | `mocker.AsyncMock(spec=<Protocol>)` (pytest-mock) |
 | Database in service tests | Real — `session_factory` fixture |

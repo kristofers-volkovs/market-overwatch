@@ -7,7 +7,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import FromClause, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app import TargetScanService, TargetScanStats
@@ -27,19 +26,12 @@ from tests.app.conftest import (
     make_page,
     make_row,
     product_from_row,
+    table_rows,
 )
 from tests.conftest import FIXED_NOW, TARGET, AddStoredTarget
 
 PAGE_LIMIT = 5
 DETAIL_FIELDS = (RawField(key="condition", label="Stāvoklis:", value="lietota"),)
-
-
-async def table_rows(
-    *, session: AsyncSession, table: FromClause
-) -> list[dict[str, Any]]:
-    """Every row of `table` by id, read by SQL past the session's identity map."""
-    result = await session.execute(select(table).order_by(table.c.id))
-    return [dict(row._mapping) for row in result]
 
 
 async def products(*, session: AsyncSession) -> list[dict[str, Any]]:
@@ -282,7 +274,10 @@ class TestScanStoredTarget:
         await scan(service=target_scan_service, target=second_target)
 
         assert len(await snapshots(session=session)) == 1
-        assert (await reads(session=session))[-1]["snapshot_id"] == first_snapshot_id
+        assert [read["snapshot_id"] for read in await reads(session=session)] == [
+            first_snapshot_id,
+            first_snapshot_id,
+        ]
 
         serve_pages(
             pages=[
@@ -327,8 +322,10 @@ class TestScanStoredTarget:
         await scan(service=target_scan_service, target=target)
 
         assert len(await snapshots(session=session)) == 1
-        assert (await reads(session=session))[-1]["snapshot_id"] == old_snapshot_id
         second_scan = (await scans(session=session))[1]
+        _, second_read = await reads(session=session)
+        assert second_read["scan_id"] == second_scan["id"]
+        assert second_read["snapshot_id"] == old_snapshot_id
         assert second_scan["status"] == "finished"
         assert second_scan["stats"]["errors"] == ["ScraperError: detail a1 down"]
         assert second_scan["stats"]["seen_products"] == 1

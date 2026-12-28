@@ -56,7 +56,7 @@ Parsers (ss.lv HTML → Pydantic, selectolax `LexborHTMLParser`) and mappers (`S
 - Generic `BaseRepository[ModelType]` in `db/repositories/base.py`: `add` (adds and flushes, so the id is set) and `get_by_id`. Concrete repos extend it, set `_model`, and implement a Protocol from `db/repositories/protocols.py`, each extending the generic `RepositoryProtocol[ModelType]`.
 - Methods take `*, session: AsyncSession, ...`. Repos never hold a session, never commit. Stateless: one instance each, built in `build_app`.
 - Single-row state changes flush inside method; bulk inserts do not flush — caller's commit applies them.
-- Small single-purpose methods reading like named query or one state mutation: `get_by_id`, `get_latest`, `list_active`, `mark_deleted`, `complete`.
+- Small single-purpose methods reading like named query or one state mutation: `get_active`, `get_latest`, `list_active`, `mark_deleted`, `complete`.
 - No business logic: no orchestration across repos, no decision *when* to change state, no HTTP. Repo may enforce *whether* a state change is locally valid (check source state, raise `StorageError`: `mark_deleted` on a deleted target, `complete` on a scan not running). Service decides when.
 - A snapshot is never updated after insert: `SnapshotRepository` has no method that changes one.
 
@@ -71,7 +71,7 @@ All in `src.configs.exceptions` unless noted.
 - `handle_error(exc)` — single renderer for any exception. Per chain link one ERROR line (head, then `  caused by [n] ...`), each followed by its notes outermost first as `while ...`; every line reports the link's raise site as `(file:line)`. Then `Trace:` with full traceback: DEBUG when head is `BaseAppError`, ERROR otherwise (likely bug).
 - Package errors subclass `BaseAppError` in that package's `exceptions.py`: `db` → `StorageError`, `MigrationError`; `scrapers` → `ScraperError`, with each source's error under it (`scrapers/sslv` → `SslvError`); `app` → `InvalidScrapeTargetError`, `FilterFormError` (the form could not be read: owner told `Could not read the filters for that category. See the log.`; or the scraper refused the filters at Start or Add: `Could not apply those filters. See the log.`), `FilterInputError` (owner's filter input unusable; `msg` is shown to the owner as is, starting with the field label), `DuplicateTargetError` (an equal target is already watched), `TargetNotFoundError` (no such target, or it was removed), `ScanAlreadyQueuedError` (the target has a scan waiting or running) — what `discord_bot` catches; and `UnknownSourceError` (`ScraperRegistry` has no scraper for a product's source, a wiring mistake), which `ScrapeService` reports as an error line and a target's CSV as a left-out row; `discord_bot` never catches it by name.
 - Layers above a scraper catch `ScraperError`, never a source's subclass. `TargetResolver` (shared by `ScrapeService` and `OverwatchService`) re-raises a rejected URL as `InvalidScrapeTargetError(exc.msg)` and a failed `read_filter_fields` or `with_filters` as `FilterFormError` from the cause.
-- Raise with cause: `raise StorageError("...") from exc`. Do not repeat the cause's text in the message; it is logged as the next `caused by` link.
+- Raise with cause: `raise StorageError("...") from error`. Do not repeat the cause's text in the message; it is logged as the next `caused by` link.
 
 `SslvError` adds keyword-only `url`, `status_code`, `retryable`; `compose_message()` pipe-joined. Property `redirected` is true for status 301, 302, 303, 307, 308; `SslvScraper.list_pages` ends the list on one after page 1 (`sslv_site.md` "Pagination").
 
@@ -92,7 +92,7 @@ All in `src.configs.exceptions` unless noted.
 
 ## Naming and Comments
 
-- Names explain themselves: `seconds_since_last_request`, not `delta` or `t`. No abbreviations (`cfg`, `req`, `res`, `impl`), no single letters outside comprehensions and tiny lambdas.
+- Names explain themselves: `seconds_since_last_request`, not `delta` or `t`. No abbreviations (`cfg`, `req`, `res`, `impl`, `exc`), no single letters outside comprehensions and tiny lambdas.
 - Functions named for what they do or return (`wait_for_database`, `collect_chain`); booleans read as statements (`database_ok`, `retryable`).
 - Prefer a named intermediate variable over a comment explaining an expression.
 - Comments short: one line. Say *why*, never *what* the code already says. No commented-out code, no change history, no section banners.

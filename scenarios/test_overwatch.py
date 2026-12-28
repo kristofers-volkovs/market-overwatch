@@ -119,7 +119,9 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     7. One row's price changed on the served filtered page, Scan 1: N + 1
        snapshots, one detail request for that ad; its newest read points at
        the new snapshot, its first snapshot still holds the old price.
-    8. /scrape search:rtx 3060: its CSV arrives; no table changed, no scan row.
+    8. Scan 1 held at ss.lv, then /scrape search:rtx 3060: queued behind that
+       scan. Released, the CSV arrives; the tables hold what the scan wrote
+       (N reads, one scan row) and nothing of the scrape.
     9. Remove 1 on a new list: the confirmation, in its place.
     10. Back: the list again; Remove 1, Remove: the empty list, no buttons. The
        target is marked deleted, its products, snapshots, reads and scans stay.
@@ -254,8 +256,8 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         created_at_by_source_id = dict(
             await query_rows(
                 app=app,
-                sql="SELECT p.source_id, s.created_at FROM snapshots s"
-                " JOIN products p ON p.id = s.product_id",
+                sql="SELECT products.source_id, snapshots.created_at FROM snapshots"
+                " JOIN products ON products.id = snapshots.product_id",
             )
         )
         for row in rows:
@@ -292,8 +294,9 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         changed_ad = FILTERED_ADS[0]
         [(old_price,)] = await query_rows(
             app=app,
-            sql="SELECT s.price FROM snapshots s JOIN products p ON p.id = s.product_id"
-            " WHERE p.source_id = :source_id",
+            sql="SELECT snapshots.price FROM snapshots JOIN products"
+            " ON products.id = snapshots.product_id"
+            " WHERE products.source_id = :source_id",
             source_id=changed_ad.source_id,
         )
         assert old_price != CHANGED_PRICE
@@ -318,30 +321,40 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         assert detail_requests(app=app, since=requests_before) == [changed_ad.url]
         snapshots = await query_rows(
             app=app,
-            sql="SELECT s.id, s.price FROM snapshots s"
-            " JOIN products p ON p.id = s.product_id"
-            " WHERE p.source_id = :source_id ORDER BY s.id",
+            sql="SELECT snapshots.id, snapshots.price FROM snapshots"
+            " JOIN products ON products.id = snapshots.product_id"
+            " WHERE products.source_id = :source_id ORDER BY snapshots.id",
             source_id=changed_ad.source_id,
         )
         [(_, first_price), (new_snapshot_id, new_price)] = snapshots
         assert (first_price, new_price) == (old_price, CHANGED_PRICE)
         [(newest_read_snapshot_id,)] = await query_rows(
             app=app,
-            sql="SELECT r.snapshot_id FROM reads r"
-            " JOIN products p ON p.id = r.product_id"
-            " WHERE p.source_id = :source_id ORDER BY r.id DESC LIMIT 1",
+            sql="SELECT reads.snapshot_id FROM reads"
+            " JOIN products ON products.id = reads.product_id"
+            " WHERE products.source_id = :source_id ORDER BY reads.id DESC LIMIT 1",
             source_id=changed_ad.source_id,
         )
         assert newest_read_snapshot_id == new_snapshot_id
 
-    async with app.step("8. /scrape search posts its CSV and writes nothing"):
+    async with app.step(
+        "8. /scrape waits behind a scan, posts its CSV, writes nothing"
+    ):
         counts_before = await table_counts(app=app)
-        await run_scrape(app=app, search="rtx 3060")
+        app.sslv.pause()
+        await listing.click(label="Scan 1")
+        reply = await run_scrape(app=app, search="rtx 3060")
+        assert reply.content.startswith("Scrape queued behind 1 scan(s): ")
+        app.sslv.resume()
         message = await app.owner.next_channel_message()
         [filename] = message.files
         assert SEARCH_CSV_FILENAME.fullmatch(filename), filename
         await app.wait_for_scans_to_end()
-        assert await table_counts(app=app) == counts_before
+        assert await table_counts(app=app) == {
+            **counts_before,
+            "reads": counts_before["reads"] + AD_COUNT,
+            "scans": counts_before["scans"] + 1,
+        }
 
     async with app.step("9. Remove 1 asks before it removes"):
         counts_before = await table_counts(app=app)

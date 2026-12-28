@@ -21,11 +21,11 @@ def snapshot_repository() -> SnapshotRepository:
     return SnapshotRepository()
 
 
-def public_methods(cls: type) -> set[str]:
+def public_methods(inspected_class: type) -> set[str]:
     return {
         name
-        for name in dir(cls)
-        if not name.startswith("_") and callable(getattr(cls, name))
+        for name in dir(inspected_class)
+        if not name.startswith("_") and callable(getattr(inspected_class, name))
     }
 
 

@@ -3,21 +3,11 @@ import logging
 
 import pytest
 
-from src.app import SCAN_QUEUE_TASK_NAME, ScanQueue
+from src.app import ScanQueue
 from src.app.scan_queue import ScanJob
+from tests.app.conftest import queue_tasks, wait_for_queue_to_end
 
 TIMEOUT_SECONDS = 1
-
-
-def queue_tasks() -> list[asyncio.Task[object]]:
-    return [
-        task for task in asyncio.all_tasks() if task.get_name() == SCAN_QUEUE_TASK_NAME
-    ]
-
-
-async def wait_for_queue_to_end() -> None:
-    [task] = queue_tasks()
-    await asyncio.wait_for(task, timeout=TIMEOUT_SECONDS)
 
 
 def recording_job(*, name: str, events: list[str]) -> ScanJob:

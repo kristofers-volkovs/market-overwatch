@@ -25,8 +25,8 @@ class TestRunMigrations:
         self, connection: AsyncConnection
     ) -> None:
         differences = await connection.run_sync(
-            lambda sync_connection: compare_metadata(
-                MigrationContext.configure(sync_connection), Base.metadata
+            lambda synchronous_connection: compare_metadata(
+                MigrationContext.configure(synchronous_connection), Base.metadata
             )
         )
 

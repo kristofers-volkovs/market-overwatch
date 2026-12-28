@@ -25,8 +25,8 @@ class TargetResolver:
         target = self.__resolve_target(url=url, search=search)
         try:
             return self.__scraper.with_filters(target=target, filters=filters)
-        except ScraperError as exc:
-            raise FilterFormError("the filters could not be applied") from exc
+        except ScraperError as error:
+            raise FilterFormError("the filters could not be applied") from error
 
     async def read_filter_form(
         self, *, url: str | None, search: str | None
@@ -38,12 +38,12 @@ class TargetResolver:
                 "reading the filter form", target_url=target.display_url
             ):
                 fields = await self.__scraper.read_filter_fields(target=target)
-        except ScraperError as exc:
-            raise FilterFormError("could not read the filter form") from exc
-        return FilterForm(target_url=target.display_url, fields=tuple(fields))
+        except ScraperError as error:
+            raise FilterFormError("could not read the filter form") from error
+        return FilterForm(target_url=target.display_url, fields=fields)
 
     def __resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget:
         try:
             return self.__scraper.resolve_target(url=url, search=search)
-        except ScraperError as exc:
-            raise InvalidScrapeTargetError(exc.msg) from exc
+        except ScraperError as error:
+            raise InvalidScrapeTargetError(error.msg) from error

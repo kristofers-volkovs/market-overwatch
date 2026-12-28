@@ -1,6 +1,5 @@
 """The /overwatch list message: one page of targets with CSV, Scan and Remove buttons."""
 
-import io
 from functools import partial
 from typing import Any
 
@@ -11,12 +10,14 @@ from src.app import (
     OverwatchTargetPage,
     OverwatchTargetSummary,
     ScanAlreadyQueuedError,
+    TargetCsv,
     TargetNotFoundError,
 )
 from src.configs import handle_error
-from src.discord_bot.filter_view import CallbackButton
+from src.discord_bot.callback_button import CallbackButton
 from src.discord_bot.formatting import (
     UNEXPECTED_ERROR_MESSAGE,
+    csv_attachment,
     describe_target,
     link_without_preview,
     shorten,
@@ -59,6 +60,24 @@ def target_lines(*, target: OverwatchTargetSummary) -> str:
         f"{first_line}\n   {filters} · last scan {last_scan}"
         f" · products {target.product_count}"
     )
+
+
+def rows_left_out_line(*, count: int) -> str:
+    return f"{count} row(s) could not be built. See the log."
+
+
+def target_csv_text(*, target: OverwatchTargetSummary, target_csv: TargetCsv) -> str:
+    """The channel message the CSV is attached to."""
+    target_description = describe_target(
+        url=target.target_url, search=target.search, filter_lines=target.filter_lines
+    )
+    text = (
+        f"Overwatch CSV, target {target.number}: {target_description}"
+        f" | products {target_csv.product_count}"
+    )
+    if target_csv.products_left_out:
+        text += f"\n{rows_left_out_line(count=target_csv.products_left_out)}"
+    return text
 
 
 class OverwatchListView(discord.ui.View):
@@ -223,27 +242,16 @@ class OverwatchListView(discord.ui.View):
             target_id=target.target_id
         )
         if target_csv.csv_file is None:
-            await interaction.followup.send(
-                f"Target {target.number} has no products yet.", ephemeral=True
+            reply = (
+                rows_left_out_line(count=target_csv.products_left_out)
+                if target_csv.products_left_out
+                else f"Target {target.number} has no products yet."
             )
+            await interaction.followup.send(reply, ephemeral=True)
             return
-        target_description = describe_target(
-            url=target.target_url,
-            search=target.search,
-            filter_lines=target.filter_lines,
-        )
-        text = (
-            f"Overwatch CSV, target {target.number}: {target_description}"
-            f" | products {target_csv.product_count}"
-        )
-        if target_csv.products_left_out:
-            text += (
-                f"\n{target_csv.products_left_out} row(s) could not be built."
-                " See the log."
-            )
-        attachment = discord.File(
-            io.BytesIO(target_csv.csv_file.content),
-            filename=target_csv.csv_file.filename,
-        )
         channel = interaction.client.get_partial_messageable(channel_id)
-        await channel.send(text, file=attachment, suppress_embeds=True)
+        await channel.send(
+            target_csv_text(target=target, target_csv=target_csv),
+            file=csv_attachment(csv_file=target_csv.csv_file),
+            suppress_embeds=True,
+        )

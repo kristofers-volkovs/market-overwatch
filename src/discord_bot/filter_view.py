@@ -16,7 +16,12 @@ from src.app import (
     build_text_value,
     filter_line,
 )
-from src.discord_bot.formatting import link_without_preview, shorten
+from src.discord_bot.callback_button import CallbackButton
+from src.discord_bot.formatting import (
+    MAX_MESSAGE_LENGTH,
+    link_without_preview,
+    shorten,
+)
 from src.products import FilterField, FilterKind, FilterValue
 
 logger = logging.getLogger(__name__)
@@ -38,12 +43,6 @@ class SubmitFilters(Protocol):
     def __call__(self, *, filters: tuple[FilterValue, ...]) -> Awaitable[str]: ...
 
 
-class OnClick(Protocol):
-    def __call__(
-        self, *, interaction: discord.Interaction[discord.Client]
-    ) -> Awaitable[None]: ...
-
-
 class FilterPrompt(discord.ui.View):
     """Ephemeral filter message; confirming edits it into the reply of `submit_filters`."""
 
@@ -53,8 +52,8 @@ class FilterPrompt(discord.ui.View):
         form: FilterForm,
         confirm_label: str,
         submit_filters: SubmitFilters,
+        already_confirmed_reply: str,
         pages: int | None = None,
-        already_confirmed_reply: str = "Already started.",
     ) -> None:
         super().__init__(timeout=FILTER_PROMPT_TIMEOUT_SECONDS)
         self.__target_url = form.target_url
@@ -180,11 +179,11 @@ class FilterPrompt(discord.ui.View):
     async def show_filters(
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
-        await self.__redraw(interaction=interaction)
+        await interaction.response.edit_message(content=self.render(), view=self)
 
     async def clear(self, *, interaction: discord.Interaction[discord.Client]) -> None:
         self.__chosen.clear()
-        await self.__redraw(interaction=interaction)
+        await self.show_filters(interaction=interaction)
 
     async def confirm(
         self, *, interaction: discord.Interaction[discord.Client]
@@ -198,11 +197,12 @@ class FilterPrompt(discord.ui.View):
         for child in self.children:
             if isinstance(child, discord.ui.Select | discord.ui.Button):
                 child.disabled = True
-        self.stop()
         reply = await self.__submit_filters(filters=self.chosen)
         await interaction.response.edit_message(
             content=reply, view=None, suppress_embeds=True
         )
+        # Not before: a stopped view leaves a second press without an answer.
+        self.stop()
 
     async def cancel(self, *, interaction: discord.Interaction[discord.Client]) -> None:
         self.stop()
@@ -218,15 +218,13 @@ class FilterPrompt(discord.ui.View):
         try:
             filter_value = build()
         except FilterInputError as error:
-            await interaction.response.send_message(error.msg, ephemeral=True)
+            # The error repeats what was typed, up to 4000 characters.
+            await interaction.response.send_message(
+                shorten(text=error.msg, limit=MAX_MESSAGE_LENGTH), ephemeral=True
+            )
             return
         self.__chosen[filter_value.key] = filter_value
-        await self.__redraw(interaction=interaction)
-
-    async def __redraw(
-        self, *, interaction: discord.Interaction[discord.Client]
-    ) -> None:
-        await interaction.response.edit_message(content=self.render(), view=self)
+        await self.show_filters(interaction=interaction)
 
 
 async def submit_or_prompt_for_filters(
@@ -235,8 +233,8 @@ async def submit_or_prompt_for_filters(
     form: FilterForm,
     confirm_label: str,
     submit_filters: SubmitFilters,
+    already_confirmed_reply: str,
     pages: int | None = None,
-    already_confirmed_reply: str = "Already started.",
 ) -> None:
     """Submit at once when the form has no fields, else edit the deferred reply into the filter message."""
     if not form.fields:
@@ -252,22 +250,6 @@ async def submit_or_prompt_for_filters(
         already_confirmed_reply=already_confirmed_reply,
     )
     await interaction.edit_original_response(content=prompt.render(), view=prompt)
-
-
-class CallbackButton(discord.ui.Button[discord.ui.View]):
-    def __init__(
-        self,
-        *,
-        label: str,
-        on_click: OnClick,
-        style: discord.ButtonStyle = discord.ButtonStyle.secondary,
-        row: int | None = None,
-    ) -> None:
-        super().__init__(label=label, style=style, row=row)
-        self.__on_click = on_click
-
-    async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:
-        await self.__on_click(interaction=interaction)
 
 
 class AddFilterSelect(discord.ui.Select[discord.ui.View]):

@@ -26,6 +26,7 @@ def build_row(
 
 
 MODEL = RawField(key="", label="Modelis:", value="RTX 3060")
+SECOND_MODEL = RawField(key="", label="Modelis:", value="Gigabyte")
 MEMORY = RawField(key="", label="Atmiņa:", value="12 GB")
 
 
@@ -111,27 +112,25 @@ class TestRowChanged:
         )
 
     def test_a_repeated_label_in_another_order_is_unchanged(self) -> None:
-        first = RawField(key="", label="Modelis:", value="RTX 3060")
-        second = RawField(key="", label="Modelis:", value="Gigabyte")
-        row = build_row(row_fields=[first, second])
+        row = build_row(row_fields=[MODEL, SECOND_MODEL])
 
         assert not row_changed(
             row=row,
             snapshot_price=Decimal("250"),
             snapshot_currency="EUR",
-            snapshot_row_fields=[second, first],
+            snapshot_row_fields=[SECOND_MODEL, MODEL],
         )
 
     def test_a_repeated_label_with_one_value_changed_is_changed(self) -> None:
-        first = RawField(key="", label="Modelis:", value="RTX 3060")
-        second = RawField(key="", label="Modelis:", value="Gigabyte")
-        row = build_row(row_fields=[first, second.model_copy(update={"value": "MSI"})])
+        row = build_row(
+            row_fields=[MODEL, SECOND_MODEL.model_copy(update={"value": "MSI"})]
+        )
 
         assert row_changed(
             row=row,
             snapshot_price=Decimal("250"),
             snapshot_currency="EUR",
-            snapshot_row_fields=[second, first],
+            snapshot_row_fields=[SECOND_MODEL, MODEL],
         )
 
     def test_no_row_fields_on_either_side_is_unchanged(self) -> None:

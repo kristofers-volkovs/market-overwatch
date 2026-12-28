@@ -1,13 +1,7 @@
-import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import ProductRepository, StoredProduct
 from tests.conftest import FIXED_NOW, AddStoredProduct
-
-
-@pytest.fixture
-def product_repository() -> ProductRepository:
-    return ProductRepository()
 
 
 class TestBaseRepository:

@@ -1,6 +1,4 @@
 import asyncio
-import csv
-import io
 from collections.abc import Sequence
 from datetime import timedelta
 from decimal import Decimal
@@ -8,21 +6,27 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import FromClause, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app import (
-    SCAN_QUEUE_TASK_NAME,
     CsvFile,
     DuplicateTargetError,
     FilterFormError,
     InvalidScrapeTargetError,
     OverwatchService,
+    OverwatchTargetAdded,
     ScanAlreadyQueuedError,
     TargetNotFoundError,
 )
-from src.db import OverwatchTarget, Read, Scan, ScanKind, ScanStatus, Snapshot
-from src.db import StoredProduct as StoredProductRow
+from src.db import (
+    OverwatchTarget,
+    Read,
+    Scan,
+    ScanKind,
+    ScanStatus,
+    Snapshot,
+    StoredProduct,
+)
 from src.products import (
     FilterValue,
     GenericProduct,
@@ -33,7 +37,12 @@ from src.products import (
 )
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ScanTarget
-from tests.app.conftest import SITE_WIDE_SEARCH_TARGET
+from tests.app.conftest import (
+    SITE_WIDE_SEARCH_TARGET,
+    queue_tasks,
+    read_csv,
+    table_rows,
+)
 from tests.conftest import (
     FIXED_NOW,
     TARGET,
@@ -83,22 +92,8 @@ def typing_scraper(scraper_mock: MagicMock) -> None:
     scraper_mock.to_product.side_effect = typed_product
 
 
-async def table_rows(
-    *, session: AsyncSession, table: FromClause
-) -> list[dict[str, Any]]:
-    """Every row of `table` by id, read by SQL past the session's identity map."""
-    result = await session.execute(select(table).order_by(table.c.id))
-    return [dict(row._mapping) for row in result]
-
-
 async def targets(*, session: AsyncSession) -> list[dict[str, Any]]:
     return await table_rows(session=session, table=OverwatchTarget.__table__)
-
-
-def queue_tasks() -> list[asyncio.Task[object]]:
-    return [
-        task for task in asyncio.all_tasks() if task.get_name() == SCAN_QUEUE_TASK_NAME
-    ]
 
 
 def scan_reached(target_scan_service_mock: AsyncMock) -> asyncio.Event:
@@ -113,12 +108,8 @@ def scan_reached(target_scan_service_mock: AsyncMock) -> asyncio.Event:
 
 
 def csv_rows(csv_file: CsvFile) -> list[dict[str, str]]:
-    reader = csv.DictReader(io.StringIO(csv_file.content.decode("utf-8"), newline=""))
-    return list(reader)
-
-
-def csv_header(csv_file: CsvFile) -> list[str]:
-    return next(csv.reader(io.StringIO(csv_file.content.decode("utf-8"), newline="")))
+    _, rows = read_csv(csv_file.content)
+    return rows
 
 
 class TestAddTarget:
@@ -205,6 +196,23 @@ class TestAddTarget:
         await overwatch_service.add_target(url=URL, search=None, filters=second_filters)
 
         assert len(await targets(session=session)) == 2
+
+    async def test_of_two_equal_adds_at_once_one_is_refused(
+        self, overwatch_service: OverwatchService, session: AsyncSession
+    ) -> None:
+        outcomes = await asyncio.gather(
+            *(
+                overwatch_service.add_target(url=URL, search=None, filters=())
+                for _ in range(2)
+            ),
+            return_exceptions=True,
+        )
+
+        assert [type(outcome) for outcome in outcomes] == [
+            OverwatchTargetAdded,
+            DuplicateTargetError,
+        ]
+        assert len(await targets(session=session)) == 1
 
     async def test_a_removed_equal_target_does_not_block(
         self,
@@ -437,6 +445,21 @@ class TestRequestScan:
 
 
 class TestRemoveTarget:
+    async def test_of_two_removals_at_once_one_finds_no_target(
+        self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget
+    ) -> None:
+        target = await add_stored_target(target=VIDEO_TARGET)
+
+        outcomes = await asyncio.gather(
+            *(overwatch_service.remove_target(target_id=target.id) for _ in range(2)),
+            return_exceptions=True,
+        )
+
+        assert [type(outcome) for outcome in outcomes] == [
+            type(None),
+            TargetNotFoundError,
+        ]
+
     async def test_marks_the_target_removed_and_keeps_its_data(
         self,
         overwatch_service: OverwatchService,
@@ -459,7 +482,7 @@ class TestRemoveTarget:
         [row] = await targets(session=session)
         assert row["is_deleted"] is True
         assert row["deleted_at"] == FIXED_NOW
-        for table in (Scan, StoredProductRow, Snapshot, Read):
+        for table in (Scan, StoredProduct, Snapshot, Read):
             assert len(await table_rows(session=session, table=table.__table__)) == 1
 
     @pytest.mark.parametrize("is_deleted", [True, False], ids=["removed", "unknown"])
@@ -543,7 +566,7 @@ class TestBuildCsv:
         result = await overwatch_service.build_csv(target_id=target.id)
 
         assert result.csv_file is not None
-        header = csv_header(result.csv_file)
+        header, _ = read_csv(result.csv_file.content)
         assert header[-len(VideoCard.typed_field_names()) :] == list(
             VideoCard.typed_field_names()
         )

@@ -17,10 +17,17 @@ from src.app import (
     OverwatchTargetSummary,
 )
 from src.discord_bot.cogs import OverwatchCog
-from src.discord_bot.filter_view import FilterPrompt
 from src.discord_bot.overwatch_view import OverwatchListView
-from src.products import FilterChoice, FilterField, FilterKind, FilterValue
-from tests.discord_bot.conftest import NewInteraction
+from tests.discord_bot.conftest import (
+    CONDITION,
+    CONDITION_USED,
+    PRICE,
+    PRICE_MAXIMUM_300,
+    NewInteraction,
+    confirm_reply,
+    original_reply,
+    shown_prompt,
+)
 
 type AddCallback = Callable[
     [OverwatchCog, discord.Interaction[discord.Client], str | None, str | None],
@@ -32,20 +39,6 @@ type ListCallback = Callable[
 
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
-PRICE = FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT)
-CONDITION = FilterField(
-    key="condition",
-    label="Stāv.",
-    kind=FilterKind.CHOICE,
-    choices=(
-        FilterChoice(value="new", label="jauna"),
-        FilterChoice(value="used", label="lietota"),
-    ),
-)
-PRICE_MAX_300 = FilterValue(key="price", label="Cena", maximum="300", display="max 300")
-CONDITION_USED = FilterValue(
-    key="condition", label="Stāv.", value="used", display="lietota"
-)
 URL_ADDED = OverwatchTargetAdded(
     target_id=7, target_url=URL, search="", filter_lines=()
 )
@@ -64,12 +57,6 @@ def cog(overwatch_service_mock: AsyncMock) -> OverwatchCog:
     )
     overwatch_service_mock.add_target.return_value = URL_ADDED
     return OverwatchCog(overwatch_service=overwatch_service_mock)
-
-
-@pytest.fixture
-def component_interaction(new_interaction: NewInteraction) -> MagicMock:
-    """A second interaction: a press on the filter prompt."""
-    return new_interaction()
 
 
 def with_fields(*, overwatch_service_mock: AsyncMock) -> None:
@@ -94,39 +81,14 @@ async def invoke_list(*, cog: OverwatchCog, interaction: MagicMock) -> None:
     await callback(cog, interaction)
 
 
-def original_reply(*, interaction: MagicMock) -> str:
-    """The text the deferred reply was edited to, after checking it carries no view."""
-    interaction.edit_original_response.assert_awaited_once()
-    kwargs = interaction.edit_original_response.await_args.kwargs
-    assert "view" not in kwargs
-    content: str = kwargs["content"]
-    return content
-
-
-def shown_prompt(*, interaction: MagicMock) -> FilterPrompt:
-    interaction.edit_original_response.assert_awaited_once()
-    kwargs = interaction.edit_original_response.await_args.kwargs
-    prompt = kwargs["view"]
-    assert isinstance(prompt, FilterPrompt)
-    assert kwargs["content"] == prompt.render()
-    return prompt
-
-
-def confirm_reply(*, interaction: MagicMock) -> str:
-    """The text the prompt was edited to on Add, after checking the view is gone."""
-    interaction.response.edit_message.assert_awaited_once()
-    kwargs = interaction.response.edit_message.await_args.kwargs
-    assert kwargs["view"] is None
-    content: str = kwargs["content"]
-    return content
-
-
 def sent_reply(*, interaction: MagicMock) -> str:
     interaction.response.send_message.assert_awaited_once()
-    args, kwargs = interaction.response.send_message.await_args
-    assert kwargs["ephemeral"] is True
-    assert "view" not in kwargs
-    content: str = args[0]
+    positional_arguments, keyword_arguments = (
+        interaction.response.send_message.await_args
+    )
+    assert keyword_arguments["ephemeral"] is True
+    assert "view" not in keyword_arguments
+    content: str = positional_arguments[0]
     return content
 
 
@@ -198,6 +160,20 @@ class TestAddAtOnce:
 
 
 class TestAddRefusedBeforeThePrompt:
+    async def test_a_refusal_of_a_long_url_fits_a_message(
+        self,
+        cog: OverwatchCog,
+        overwatch_service_mock: AsyncMock,
+        interaction: MagicMock,
+    ) -> None:
+        overwatch_service_mock.read_filter_form.side_effect = InvalidScrapeTargetError(
+            f"not supported (url={'x' * 3000})"
+        )
+
+        await invoke_add(cog=cog, interaction=interaction)
+
+        assert len(original_reply(interaction=interaction)) == 2000
+
     async def test_bad_url_gets_scrapes_reply(
         self,
         cog: OverwatchCog,
@@ -297,7 +273,7 @@ class TestAddWithPrompt:
         await prompt.confirm(interaction=component_interaction)
 
         overwatch_service_mock.add_target.assert_awaited_once_with(
-            url=URL, search=None, filters=(PRICE_MAX_300, CONDITION_USED)
+            url=URL, search=None, filters=(PRICE_MAXIMUM_300, CONDITION_USED)
         )
         assert confirm_reply(interaction=component_interaction) == (
             f"Target added: <{URL}>, filters Cena: max 300, Stāv.: lietota."
@@ -325,6 +301,28 @@ class TestAddWithPrompt:
         second_interaction.response.send_message.assert_awaited_once_with(
             "Already added.", ephemeral=True
         )
+
+    async def test_a_press_while_the_first_is_answered_reaches_the_prompt(
+        self,
+        cog: OverwatchCog,
+        overwatch_service_mock: AsyncMock,
+        interaction: MagicMock,
+        component_interaction: MagicMock,
+    ) -> None:
+        with_fields(overwatch_service_mock=overwatch_service_mock)
+        await invoke_add(cog=cog, interaction=interaction)
+        prompt = shown_prompt(interaction=interaction)
+
+        async def add_while_the_prompt_listens(**_: object) -> OverwatchTargetAdded:
+            # discord.py drops a press on a finished view without an answer.
+            assert not prompt.is_finished()
+            return URL_ADDED
+
+        overwatch_service_mock.add_target.side_effect = add_while_the_prompt_listens
+        await prompt.confirm(interaction=component_interaction)
+
+        assert confirm_reply(interaction=component_interaction) == URL_ADDED_TEXT
+        assert prompt.is_finished()
 
     @pytest.mark.parametrize(
         ("error", "reply"),
@@ -402,12 +400,16 @@ class TestList:
         await invoke_list(cog=cog, interaction=interaction)
 
         interaction.response.send_message.assert_awaited_once()
-        args, kwargs = interaction.response.send_message.await_args
-        view = kwargs["view"]
+        positional_arguments, keyword_arguments = (
+            interaction.response.send_message.await_args
+        )
+        view = keyword_arguments["view"]
         assert isinstance(view, OverwatchListView)
-        assert kwargs["ephemeral"] is True
-        assert args[0] == view.render()
-        assert args[0].startswith("Overwatch targets, page 1/1\n1. video_card")
+        assert keyword_arguments["ephemeral"] is True
+        assert positional_arguments[0] == view.render()
+        assert positional_arguments[0].startswith(
+            "Overwatch targets, page 1/1\n1. video_card"
+        )
 
     async def test_unexpected_error_has_no_internals(
         self,

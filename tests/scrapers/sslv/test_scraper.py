@@ -15,6 +15,7 @@ from src.products import (
 from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
 from src.scrapers.sslv import SslvError, SslvScraper, product_mapping
 from src.scrapers.sslv.list_parser import SSLV_SOURCE, parse_total_pages
+from src.scrapers.sslv.product_mapping import CategoryMapping
 from src.scrapers.sslv.protocols import SslvClientProtocol
 from src.scrapers.sslv.urls import list_page_url, resolve_target
 from tests.scrapers.sslv.conftest import read_fixture
@@ -290,7 +291,7 @@ class TestReadFilterFields:
 
         fields = await scraper.read_filter_fields(target=target)
 
-        assert fields == []
+        assert fields == ()
         client.fetch.assert_not_awaited()
 
 
@@ -400,8 +401,12 @@ class TestToProduct:
     ) -> None:
         monkeypatch.setattr(
             product_mapping,
-            "CATEGORY_MAPPERS",
-            {"electronics/computers/completing-pc/video": raise_value_error},
+            "CATEGORY_MAPPINGS",
+            {
+                "electronics/computers/completing-pc/video": CategoryMapping(
+                    VideoCard, raise_value_error
+                )
+            },
         )
         scraper = SslvScraper(client=mocker.AsyncMock(spec=SslvClientProtocol))
         scraped = scraped_product(

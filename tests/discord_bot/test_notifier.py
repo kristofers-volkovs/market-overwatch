@@ -60,7 +60,7 @@ def notifier(client: MagicMock) -> ChannelNotifier:
     return bound
 
 
-class TestFormatScanSummary:
+class TestFormatScrapeSummary:
     def test_clean_result(self) -> None:
         assert format_scrape_summary(stats=build_stats()) == (
             f"Scrape finished: {TARGET_URL} | pages 1 | rows 30 | products 30"

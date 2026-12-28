@@ -55,10 +55,10 @@ class OverwatchCog(commands.Cog):
             form = await self.__overwatch_service.read_filter_form(
                 url=url, search=search
             )
-        except Exception as exc:
+        except Exception as error:
             await interaction.edit_original_response(
                 content=target_error_reply(
-                    error=exc, url=url, filter_error_reply=FILTERS_NOT_READ_MESSAGE
+                    error=error, url=url, filter_error_reply=FILTERS_NOT_READ_MESSAGE
                 )
             )
             return
@@ -69,9 +69,9 @@ class OverwatchCog(commands.Cog):
                 added = await self.__overwatch_service.add_target(
                     url=url, search=search, filters=filters
                 )
-            except Exception as exc:
+            except Exception as error:
                 return target_error_reply(
-                    error=exc, url=url, filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE
+                    error=error, url=url, filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE
                 )
             return format_target_added(added=added)
 
@@ -92,8 +92,8 @@ class OverwatchCog(commands.Cog):
     ) -> None:
         try:
             page = await self.__overwatch_service.list_targets(page_number=1)
-        except Exception as exc:
-            handle_error(exc)
+        except Exception as error:
+            handle_error(error)
             await interaction.response.send_message(
                 UNEXPECTED_ERROR_MESSAGE, ephemeral=True
             )

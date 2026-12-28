@@ -1,12 +1,11 @@
 """Posts scrape results into the channel the scrape was started from."""
 
-import io
-
 import discord
 
 from src.app import CsvFile, ScrapeStats
 from src.discord_bot.formatting import (
     MAX_TARGET_URL_LENGTH,
+    csv_attachment,
     search_and_filter_parts,
     shorten,
 )
@@ -75,10 +74,9 @@ class ChannelNotifier:
         if csv_file is None:
             await channel.send(summary, suppress_embeds=True)
             return
-        attachment = discord.File(
-            io.BytesIO(csv_file.content), filename=csv_file.filename
+        await channel.send(
+            summary, file=csv_attachment(csv_file=csv_file), suppress_embeds=True
         )
-        await channel.send(summary, file=attachment, suppress_embeds=True)
 
     async def scrape_failed(self, *, channel_id: int) -> None:
         await self.__channel(channel_id=channel_id).send(

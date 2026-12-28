@@ -1,4 +1,3 @@
-import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import ProductRepository
@@ -9,11 +8,6 @@ from tests.conftest import (
     AddStoredSnapshot,
     AddStoredTarget,
 )
-
-
-@pytest.fixture
-def product_repository() -> ProductRepository:
-    return ProductRepository()
 
 
 class TestGetBySourceId:

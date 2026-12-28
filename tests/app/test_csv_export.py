@@ -1,6 +1,4 @@
-import csv
 import gzip
-import io
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -13,6 +11,7 @@ from src.app.csv_export import (
     products_to_csv,
 )
 from src.products import Flat, GenericProduct, Product, RawField, VideoCard
+from tests.app.conftest import read_csv
 
 SCRAPED_AT = datetime(2026, 11, 29, 12, 30, 15, tzinfo=UTC)
 
@@ -73,12 +72,6 @@ def field(*, label: str, value: str) -> RawField:
     return RawField(key="", label=label, value=value)
 
 
-def read_rows(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
-    reader = csv.DictReader(io.StringIO(content.decode("utf-8"), newline=""))
-    rows = list(reader)
-    return list(reader.fieldnames or []), rows
-
-
 class TestProductsToCsv:
     def test_header_has_common_columns_then_labels_in_first_seen_order(self) -> None:
         products = [
@@ -98,7 +91,7 @@ class TestProductsToCsv:
             ),
         ]
 
-        header, _ = read_rows(products_to_csv(products=products))
+        header, _ = read_csv(products_to_csv(products=products))
 
         assert header == [*COMMON_COLUMNS, "Marka", "Slots", "Vieta"]
 
@@ -108,7 +101,7 @@ class TestProductsToCsv:
             make_product(raw_fields=(field(label="Marka", value="HP"),)),
         ]
 
-        header, rows = read_rows(products_to_csv(products=products))
+        header, rows = read_csv(products_to_csv(products=products))
 
         assert header == [*COMMON_COLUMNS, "Marka"]
         assert [row["Marka"] for row in rows] == ["Dell", "HP"]
@@ -119,7 +112,7 @@ class TestProductsToCsv:
             make_product(raw_fields=(field(label="Vieta:", value="Rīga"),)),
         ]
 
-        _, rows = read_rows(products_to_csv(products=products))
+        _, rows = read_csv(products_to_csv(products=products))
 
         assert rows[0]["Vieta"] == ""
         assert rows[1]["Marka"] == ""
@@ -130,7 +123,7 @@ class TestProductsToCsv:
             update={"posted_at": posted_at, "location": "Rīga, Centrs"}
         )
 
-        _, rows = read_rows(products_to_csv(products=[product]))
+        _, rows = read_csv(products_to_csv(products=[product]))
 
         row = rows[0]
         assert row["source"] == "sslv"
@@ -153,7 +146,7 @@ class TestProductsToCsv:
             )
         )
 
-        header, rows = read_rows(products_to_csv(products=[product]))
+        header, rows = read_csv(products_to_csv(products=[product]))
 
         assert header == [*COMMON_COLUMNS, "Piezīmes"]
         assert rows[0]["Piezīmes"] == "a; b"
@@ -166,7 +159,7 @@ class TestProductsToCsv:
             raw_fields=(field(label="Atmiņas apjoms, Mb:", value=value),),
         )
 
-        header, rows = read_rows(products_to_csv(products=[product]))
+        header, rows = read_csv(products_to_csv(products=[product]))
 
         assert header == [*COMMON_COLUMNS, "Atmiņas apjoms, Mb"]
         assert len(rows) == 1
@@ -177,7 +170,7 @@ class TestProductsToCsv:
         assert COMMON_COLUMNS[COMMON_COLUMNS.index("title") + 1] == "description"
 
     def test_no_products_gives_header_only(self) -> None:
-        header, rows = read_rows(products_to_csv(products=[]))
+        header, rows = read_csv(products_to_csv(products=[]))
 
         assert header == list(COMMON_COLUMNS)
         assert rows == []
@@ -193,7 +186,7 @@ class TestProductsToCsv:
             make_video_card(source_id="b", brand=None, memory_mb=None),
         ]
 
-        header, rows = read_rows(products_to_csv(products=products))
+        header, rows = read_csv(products_to_csv(products=products))
 
         assert header == [
             *COMMON_COLUMNS,
@@ -218,7 +211,7 @@ class TestProductsToCsv:
     def test_mix_of_classes_gives_common_columns_only(
         self, products: list[Product]
     ) -> None:
-        header, rows = read_rows(products_to_csv(products=products))
+        header, rows = read_csv(products_to_csv(products=products))
 
         assert header == list(COMMON_COLUMNS)
         assert [row["source_id"] for row in rows] == [

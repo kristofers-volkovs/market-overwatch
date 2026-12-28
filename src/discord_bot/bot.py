@@ -29,6 +29,8 @@ class OverwatchBot(commands.Bot):
             command_prefix=commands.when_mentioned,
             intents=intents,
             help_command=None,
+            # Messages repeat words from ads and searches: nobody is to be notified.
+            allowed_mentions=discord.AllowedMentions.none(),
         )
         self.__status_service = status_service
         self.__scrape_service = scrape_service
