@@ -24,9 +24,9 @@ class ScriptedReviewer:
         self.prompts: list[str] = []
 
     def ask(
-        self, prompt: str, directory: Path, files_stem: Path
+        self, *, prompt: str, directory: Path, answer_path: Path
     ) -> tuple[CommandResult, str]:
-        del directory, files_stem
+        del directory, answer_path
         self.prompts.append(prompt)
         if self.answer is not None:
             return SUCCESS, self.answer
@@ -52,8 +52,11 @@ class ReviewedBranch:
             repository=repository,
             state=self.state,
             directory=directory,
-            reviewers=[Reviewer(name="scripted", ask=self.reviewer.ask)],
+            reviewers=[Reviewer(name="scripted", model="none", ask=self.reviewer.ask)],
         )
+
+    def advance(self) -> None:
+        self.step.advance(commit=self.repository.head_commit())
 
     def decide_all(self, verdict: Verdict, *, reason: str = "because") -> None:
         path = self.directory / f"round-{len(self.state.rounds)}" / "decisions.json"
@@ -72,8 +75,8 @@ def branch(repository: ThrowawayRepository, tmp_path: Path) -> ReviewedBranch:
 
 class TestAdvance:
     def test_no_finding_settles_the_reviews(self, branch: ReviewedBranch) -> None:
-        branch.step.advance()
-        branch.step.advance()
+        branch.advance()
+        branch.advance()
         assert len(branch.state.rounds) == 1
         assert len(branch.reviewer.prompts) == 2  # bugs and quality, once
         change = branch.directory / "round-1" / "change.diff"
@@ -82,9 +85,9 @@ class TestAdvance:
     def test_undecided_findings_stop_it(self, branch: ReviewedBranch) -> None:
         branch.reviewer.findings = [make_finding()]
         with pytest.raises(ActionNeededError, match="round 1 has findings"):
-            branch.step.advance()
+            branch.advance()
         with pytest.raises(ActionNeededError, match="1-01: no verdict"):
-            branch.step.advance()
+            branch.advance()
 
     @pytest.mark.parametrize("verdict", [Verdict.REJECTED, Verdict.PRE_EXISTING])
     def test_nothing_fixed_settles_the_reviews(
@@ -92,27 +95,27 @@ class TestAdvance:
     ) -> None:
         branch.reviewer.findings = [make_finding(origin=Origin.PRE_EXISTING)]
         with pytest.raises(ActionNeededError):
-            branch.step.advance()
+            branch.advance()
         branch.decide_all(verdict)
-        branch.step.advance()
+        branch.advance()
         assert len(branch.state.rounds) == 1
 
     def test_fixes_have_to_be_committed(self, branch: ReviewedBranch) -> None:
         branch.reviewer.findings = [make_finding()]
         with pytest.raises(ActionNeededError):
-            branch.step.advance()
+            branch.advance()
         branch.decide_all(Verdict.FIXED)
         with pytest.raises(ActionNeededError, match="Commit its fixes"):
-            branch.step.advance()
+            branch.advance()
 
     def test_the_next_round_sees_only_the_fixes(self, branch: ReviewedBranch) -> None:
         branch.reviewer.findings = [make_finding(title="value is two")]
         with pytest.raises(ActionNeededError):
-            branch.step.advance()
+            branch.advance()
         branch.decide_all(Verdict.FIXED, reason="now three")
         branch.repository.commit_file("code.py", text="value = 3\n")
         branch.reviewer.findings = []
-        branch.step.advance()
+        branch.advance()
         change = (branch.directory / "round-2" / "change.diff").read_text("utf-8")
         assert "-value = 2" in change
         assert "+value = 3" in change
@@ -124,17 +127,23 @@ class TestAdvance:
         branch.reviewer.findings = [make_finding()]
         for number in range(MAXIMUM_ROUNDS):
             with pytest.raises(ActionNeededError):
-                branch.step.advance()
+                branch.advance()
             branch.decide_all(Verdict.FIXED)
             branch.repository.commit_file("code.py", text=f"value = {number + 10}\n")
-        branch.step.advance()
+        branch.advance()
         assert len(branch.state.rounds) == MAXIMUM_ROUNDS
-        assert branch.step.has_unreviewed_commits()
+        assert len(branch.reviewer.prompts) == 2 + (MAXIMUM_ROUNDS - 1)
 
     def test_an_unusable_answer_is_no_clean_review(
         self, branch: ReviewedBranch
     ) -> None:
         branch.reviewer.answer = "looks good to me"
         with pytest.raises(ActionNeededError, match="gave no usable review"):
-            branch.step.advance()
+            branch.advance()
         assert branch.state.rounds == []
+
+    def test_nothing_to_review_is_no_clean_review(self, branch: ReviewedBranch) -> None:
+        branch.state.review_paths = ["no_such_file.py"]
+        with pytest.raises(ActionNeededError, match="nothing to review"):
+            branch.advance()
+        assert branch.reviewer.prompts == []

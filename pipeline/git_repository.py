@@ -39,6 +39,14 @@ class GitRepository:
     def difference(self, *, since: str, paths: Sequence[str]) -> str:
         return self.__git("diff", since, "HEAD", "--", *paths)
 
+    def require_unchanged(self, *, commit: str) -> None:
+        """What ran since `commit` was checked out counts for nothing else."""
+        if self.head_commit() != commit or self.uncommitted_files():
+            raise ActionNeededError(
+                "the branch changed while the pipeline ran, so its results do not"
+                " count. Commit, and leave the files alone while it runs."
+            )
+
     def push(self) -> None:
         self.__git("push", "--set-upstream", "origin", "HEAD")
 

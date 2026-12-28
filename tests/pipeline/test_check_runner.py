@@ -9,7 +9,8 @@ from pipeline.commands import CommandResult
 from pipeline.errors import ActionNeededError
 from tests.pipeline.conftest import ThrowawayRepository
 
-FAILURE = "FAILED tests/test_scan.py::test_stores - assert 1 == 2\n"
+SUMMARY = "== short test summary info ==\n"
+FAILURE = f"{SUMMARY}FAILED tests/test_scan.py::test_stores - assert 1 == 2\n"
 PASSED = CommandResult(exit_code=0, output="1 passed", errors="")
 FAILED = CommandResult(exit_code=1, output=FAILURE, errors="")
 
@@ -31,16 +32,14 @@ def results(mocker: MockerFixture) -> dict[str, CommandResult]:
 def runner(repository: ThrowawayRepository, tmp_path: Path) -> CheckRunner:
     return CheckRunner(
         repository=repository,
-        base=repository.head_commit(),
+        base_commit=repository.head_commit(),
         log_directory=tmp_path / "logs",
     )
 
 
 class TestRunAll:
-    def test_everything_passes(
-        self, runner: CheckRunner, results: dict[str, CommandResult]
-    ) -> None:
-        assert results == {}
+    @pytest.mark.usefixtures("results")
+    def test_everything_passes(self, runner: CheckRunner) -> None:
         assert runner.run_all() == []
 
     def test_a_lint_failure_is_shown(
@@ -64,6 +63,24 @@ class TestRunAll:
         results["scenarios"] = FAILED
         results["tests/test_scan.py::test_stores"] = FAILED
         assert runner.run_all() == ["tests/test_scan.py::test_stores"]
+
+    @pytest.mark.parametrize(
+        "on_base",
+        [
+            FAILURE.replace("1 == 2", "3 == 4"),
+            f"{SUMMARY}ERROR tests/test_scan.py::test_stores - no database",
+        ],
+        ids=["another message", "an error around the test"],
+    )
+    def test_a_test_that_fails_otherwise_on_the_base_is_to_be_fixed(
+        self, runner: CheckRunner, results: dict[str, CommandResult], on_base: str
+    ) -> None:
+        results["scenarios"] = FAILED
+        results["tests/test_scan.py::test_stores"] = CommandResult(
+            exit_code=1, output=on_base, errors=""
+        )
+        with pytest.raises(ActionNeededError, match="scenarios FAIL"):
+            runner.run_all()
 
     def test_a_run_that_broke_without_a_failed_test_is_a_failure(
         self, runner: CheckRunner, results: dict[str, CommandResult]

@@ -1,5 +1,6 @@
 """What reviewers report, in fixed classes, and what became of each finding."""
 
+from collections.abc import Collection, Mapping, Sequence
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -11,7 +12,7 @@ class Area(StrEnum):
     DATA = "data"
     PERFORMANCE = "performance"
     TESTS = "tests"
-    DOCS = "docs"
+    DOCUMENTATION = "documentation"
     BLOAT = "bloat"
     COMPLEXITY = "complexity"
     SPAGHETTI = "spaghetti"
@@ -73,11 +74,38 @@ class Decision(ReviewModel):
     reason: str = ""
 
 
+def describe_finding(finding: NumberedFinding) -> str:
+    return "\n".join(
+        [
+            f"## {finding.id} {finding.title}",
+            "",
+            f"{finding.severity} {finding.area}, {finding.origin}, by {finding.reviewer},"
+            f" at {finding.file}:{finding.line}",
+            "",
+            f"- Problem: {finding.problem}",
+            f"- Evidence: {finding.evidence}",
+            f"- Suggested fix: {finding.suggested_fix}",
+        ]
+    )
+
+
 def decision_problems(
-    *, findings: list[NumberedFinding], decisions: dict[str, Decision]
+    *,
+    findings: Sequence[NumberedFinding],
+    decisions: Mapping[str, Decision],
+    earlier_ids: Collection[str],
 ) -> list[str]:
-    """Why the round is not decided yet, one line per problem."""
+    """Why the round is not decided yet, one line per problem.
+
+    A duplicate may name a finding of this round or, by `earlier_ids`, of one before.
+    """
     known_ids = {finding.id for finding in findings}
+    # Not a duplicate itself: two that name each other would leave both undecided.
+    original_ids = set(earlier_ids) | {
+        finding_id
+        for finding_id, decision in decisions.items()
+        if finding_id in known_ids and decision.verdict is not Verdict.DUPLICATE
+    }
     problems = [
         f"{unknown}: no such finding" for unknown in decisions.keys() - known_ids
     ]
@@ -100,10 +128,9 @@ def decision_problems(
                 problems.append(
                     f"{finding.id}: reported as introduced; how is it pre-existing?"
                 )
-            case Verdict.DUPLICATE if reason not in known_ids - {finding.id}:
+            case Verdict.DUPLICATE if reason not in original_ids:
                 problems.append(
-                    f"{finding.id}: a duplicate's reason is the other finding's id"
+                    f"{finding.id}: a duplicate's reason is the id of a finding that"
+                    " is not a duplicate itself"
                 )
-            case _:
-                pass
     return problems

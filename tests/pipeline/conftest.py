@@ -9,11 +9,10 @@ from pipeline.git_repository import GitRepository
 class ThrowawayRepository(GitRepository):
     """A git repository with one commit, whose files a test commits at will."""
 
-    def commit_file(self, name: str, *, text: str) -> str:
+    def commit_file(self, name: str, *, text: str) -> None:
         (self.directory / name).write_text(text, encoding="utf-8")
         for arguments in (["add", name], ["commit", "--message", f"change {name}"]):
             self.run_git(*arguments)
-        return self.head_commit()
 
     def run_git(self, *arguments: str) -> None:
         result = run_command(["git", *arguments], directory=self.directory)

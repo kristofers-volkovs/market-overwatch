@@ -12,7 +12,7 @@ uv run python -m pipeline start --video scenarios/test_overwatch.py::test_overwa
 
 `--video` is the scenario that shows the change; write or extend one if none does. A bug fix adds `--fixes-bug`: the same scenario is also recorded on the base, where it has to fail. A change with nothing to see takes `--no-video '<reason>'` instead. To review code that is on the base already, give `--review-since <commit>` and, for each part of it, `--review-path <path>`.
 
-Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of reviews takes 5 to 20 minutes: run it in the background. Do not run `make test` or `make scenarios` beside it.
+Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of reviews takes 5 to 20 minutes: run it in the background. Leave the files alone until it ends: a change while it runs voids the results. Do not run `make test` or `make scenarios` beside it.
 
 ## Steps
 
@@ -25,7 +25,7 @@ Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of
 | 5. Video | the scenario, slowed down, with titles |
 | 6. Pull request | pushed and opened, or updated |
 
-Results belong to one commit: after any commit steps 1 to 3 run again and a new round reviews what changed. In round 1 each reviewer has a session for bugs and one for code quality; a later round has one session each, for the fixes only. After round 3 there is no further review: the pull request is a draft and says that its last fixes are unreviewed.
+A test that fails on the base with the same message does not stop the pipeline; the pull request lists it. Results belong to one commit: after any commit steps 1 to 3 run again and a new round reviews what changed. In round 1 each reviewer has a session for bugs and one for code quality; a later round has one session each, for the fixes only. After round 3 there is no further review: the pull request is a draft and says that its last fixes are unreviewed.
 
 ## Deciding on findings
 
@@ -35,10 +35,10 @@ Results belong to one commit: after any commit steps 1 to 3 run again and a new 
 | --- | --- | --- |
 | `fixed` | right, and this change introduced it | optional |
 | `rejected` | wrong, or the fix would make the code worse | why; it goes in the pull request |
-| `duplicate` | another finding says the same | the other finding's id |
+| `duplicate` | another finding says the same, of this round or an earlier one | the other finding's id |
 | `pre-existing` | right, but there before this change | needed if the reviewer said `introduced` |
 
-Do not fix a pre-existing issue; the pull request lists it. Ask the owner instead when it blocks the change. A security one is not listed, as the repository is public: `make ship` prints it, and you tell the owner.
+Do not fix a pre-existing issue; the pull request lists it. Ask the owner instead when it blocks the change. A security finding that is not fixed, pre-existing or rejected, is only counted there, as the repository is public: `make ship` prints it at the end, and you tell the owner.
 
 A behaviour that was wrong gets a test that fails without the fix.
 
@@ -57,7 +57,7 @@ Every finding has all three. Nothing else is accepted.
 | Area | About |
 | --- | --- |
 | `correctness`, `security`, `data`, `performance` | what the code does |
-| `tests`, `docs` | what is missing or no longer true there |
+| `tests`, `documentation` | what is missing or no longer true there |
 | `bloat` | code or logic nothing needs |
 | `complexity` | complicated without a reason |
 | `spaghetti` | tangled flow, one function with several jobs |

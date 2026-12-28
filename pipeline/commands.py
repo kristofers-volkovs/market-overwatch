@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TIMED_OUT_EXIT_CODE = 124
+PROGRAM_MISSING_EXIT_CODE = 127
+LAST_LINES_SHOWN = 40
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -42,6 +44,12 @@ def run_command(
             timeout=timeout_seconds,
             check=False,
         )
+    except FileNotFoundError:
+        return CommandResult(
+            exit_code=PROGRAM_MISSING_EXIT_CODE,
+            output="",
+            errors=f"{arguments[0]} is not installed, or not on PATH",
+        )
     except subprocess.TimeoutExpired:
         return CommandResult(
             exit_code=TIMED_OUT_EXIT_CODE,
@@ -53,3 +61,7 @@ def run_command(
         output=completed.stdout,
         errors=completed.stderr,
     )
+
+
+def last_lines(text: str) -> str:
+    return "\n".join(text.rstrip().splitlines()[-LAST_LINES_SHOWN:])

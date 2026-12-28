@@ -2,13 +2,15 @@
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from pipeline.commands import CommandResult, run_command
 from pipeline.errors import ActionNeededError
 from pipeline.findings import Area, NumberedFinding, Verdict
 from pipeline.git_repository import GitRepository
-from pipeline.review import MAXIMUM_ROUNDS, RoundResult
+from pipeline.review_prompt import RoundResult
+from pipeline.reviewers import REVIEWERS
 
 DESCRIPTION_FILENAME = "pull_request.md"
 REQUIRED_HEADINGS = (
@@ -19,62 +21,105 @@ REQUIRED_HEADINGS = (
 PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 
 
-def read_description(directory: Path) -> tuple[str, str]:
-    """Title and text the builder wrote."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Description:
+    """What the builder wrote."""
+
+    title: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReviewSummary:
+    rounds: Sequence[RoundResult]
+    has_unreviewed_commits: bool
+    tests_failing_on_base: Sequence[str]
+
+    def decided(self, verdict: Verdict) -> list[NumberedFinding]:
+        return [
+            finding for result in self.rounds for finding in result.decided(verdict)
+        ]
+
+    def reason(self, finding: NumberedFinding) -> str:
+        [reason] = [
+            result.decisions[finding.id].reason
+            for result in self.rounds
+            if finding.id in result.decisions
+        ]
+        return reason
+
+    def for_the_owner_only(self) -> list[NumberedFinding]:
+        """Security findings that were not fixed: the repository is public."""
+        unfixed = [
+            *self.decided(Verdict.PRE_EXISTING),
+            *self.decided(Verdict.REJECTED),
+        ]
+        return [finding for finding in unfixed if finding.area is Area.SECURITY]
+
+
+def read_description(directory: Path) -> Description:
     path = directory / DESCRIPTION_FILENAME
-    form = (
+    instructions = (
         f"Write {path}: the title on the first line as `# title`, then"
         f" {', '.join(f'`{heading}`' for heading in REQUIRED_HEADINGS)}. Keep it short."
     )
     if not path.exists():
-        raise ActionNeededError(form)
+        raise ActionNeededError(instructions)
     first_line, _, text = path.read_text(encoding="utf-8").partition("\n")
-    missing = [heading for heading in REQUIRED_HEADINGS if heading not in text]
-    if not first_line.startswith("# ") or missing:
-        raise ActionNeededError(f"{path} is not complete. {form}")
-    return first_line.removeprefix("# ").strip(), text.strip()
+    if not first_line.startswith("# ") or any(
+        heading not in text for heading in REQUIRED_HEADINGS
+    ):
+        raise ActionNeededError(f"{path} is not complete. {instructions}")
+    return Description(title=first_line.removeprefix("# ").strip(), text=text.strip())
 
 
-def pre_existing_findings(results: Sequence[RoundResult]) -> list[NumberedFinding]:
-    """What was wrong before this change and is still there."""
-    return [
-        finding
-        for result in results
-        for finding in result.decided(Verdict.PRE_EXISTING)
-    ]
-
-
-def review_section(
-    *, results: Sequence[RoundResult], has_unreviewed_commits: bool
+def pull_request_body(
+    *, description: Description, reviews: ReviewSummary, no_video_reason: str | None
 ) -> str:
+    sections = [
+        description.text,
+        pre_existing_section(reviews),
+        review_section(reviews),
+    ]
+    if no_video_reason is not None:
+        sections.append(f"## Video\n\nNone: {no_video_reason}")
+    return "\n\n".join(sections)
+
+
+def review_section(reviews: ReviewSummary) -> str:
+    models = " and ".join(f"`{reviewer.model}`" for reviewer in REVIEWERS)
+    headings = ["Round", "Findings", *(verdict.capitalize() for verdict in Verdict)]
     lines = [
         "## Review",
         "",
-        "Claude Opus 5.6 and GPT-6.3 Astra reviewed separately, in fresh sessions.",
+        f"By {models}, separately and in fresh sessions.",
         "",
-        "| Round | Findings | Fixed | Rejected | Duplicate | Pre-existing |",
-        "| --- | --- | --- | --- | --- | --- |",
+        table_row(headings),
+        table_row(["---"] * len(headings)),
     ]
-    for result in results:
+    for result in reviews.rounds:
         counts = [len(result.decided(verdict)) for verdict in Verdict]
-        cells = [result.number, len(result.findings), *counts]
-        lines.append(f"| {' | '.join(str(cell) for cell in cells)} |")
-    if has_unreviewed_commits:
+        lines.append(table_row([result.number, len(result.findings), *counts]))
+    if reviews.has_unreviewed_commits:
         lines += [
             "",
-            f"**Needs your decision:** round {MAXIMUM_ROUNDS}, the last one, still led to"
-            " fixes. They passed every check, but no reviewer has seen them.",
+            f"**Needs your decision:** round {len(reviews.rounds)}, the last one, still"
+            " led to fixes. They passed every check, but no reviewer has seen them.",
         ]
-    rejected = [
-        f"- `{finding.file}` {finding.title} ({finding.reviewer}, {finding.severity}):"
-        f" {result.decisions[finding.id].reason}"
-        for result in results
-        for finding in result.decided(Verdict.REJECTED)
-    ]
+    rejected = public_lines(
+        [
+            (
+                finding,
+                f"- `{finding.file}` {finding.title} ({finding.reviewer},"
+                f" {finding.severity}): {reviews.reason(finding)}",
+            )
+            for finding in reviews.decided(Verdict.REJECTED)
+        ]
+    )
     if rejected:
         lines += [
             "",
-            f"<details><summary>Rejected findings ({len(rejected)})</summary>",
+            "<details><summary>Rejected findings, with the reason</summary>",
             "",
             *rejected,
             "",
@@ -83,75 +128,108 @@ def review_section(
     return "\n".join(lines)
 
 
-def pre_existing_section(
-    *, findings: Sequence[NumberedFinding], failing_tests: Sequence[str]
-) -> str:
-    """Listed, not fixed; a security one is only counted, the repository is public."""
-    public = [finding for finding in findings if finding.area is not Area.SECURITY]
-    lines = ["## Pre-existing issues, not fixed here", ""]
-    lines += [f"- **test** `{test}` fails on the base too" for test in failing_tests]
-    lines += [
-        f"- **{finding.severity} {finding.area}** `{finding.file}:{finding.line}`"
-        f" {finding.title}. {finding.problem}"
-        for finding in public
+def pre_existing_section(reviews: ReviewSummary) -> str:
+    issues = [
+        *(
+            f"- **test** `{test}` fails on the base too"
+            for test in reviews.tests_failing_on_base
+        ),
+        *public_lines(
+            [
+                (
+                    finding,
+                    f"- **{finding.severity} {finding.area}**"
+                    f" `{finding.file}:{finding.line}` {finding.title}."
+                    f" {finding.problem}",
+                )
+                for finding in reviews.decided(Verdict.PRE_EXISTING)
+            ]
+        ),
     ]
-    if len(public) < len(findings):
-        lines.append(
-            f"- {len(findings) - len(public)} security finding(s), told to the owner only"
-        )
-    if len(lines) == 2:
-        lines.append("None found.")
-    return "\n".join(lines)
-
-
-def publish(
-    *,
-    repository: GitRepository,
-    base_branch: str,
-    title: str,
-    body: str,
-    videos: Sequence[Path],
-    draft: bool,
-    directory: Path,
-) -> str:
-    """Push the branch and open its pull request, or update the open one; its URL."""
-    repository.push()
-    body_path = directory / "pull_request_body.md"
-    existing = run_command(
-        ["gh", "pr", "view", "--json=state", "--jq=.state"],
-        directory=repository.directory,
+    return "\n".join(
+        ["## Pre-existing issues, not fixed here", "", *(issues or ["None found."])]
     )
-    is_open = existing.succeeded and existing.output.strip() == "OPEN"
 
-    def send(*, video_text: str, attached: Sequence[Path]) -> CommandResult:
-        body_path.write_text(f"{body}\n\n{video_text}\n", encoding="utf-8")
-        arguments = [
-            f"--title={title}",
-            f"--body-file={body_path}",
-            *(f"--attach={video}" for video in attached),
-        ]
-        command = (
-            ["gh", "pr", "edit"]
-            if is_open
-            else ["gh", "pr", "create", f"--base={base_branch}"]
-            + (["--draft"] if draft else [])
+
+def public_lines(described: Sequence[tuple[NumberedFinding, str]]) -> list[str]:
+    """The lines, without those of security findings, which are only counted."""
+    public = [line for finding, line in described if finding.area is not Area.SECURITY]
+    withheld_count = len(described) - len(public)
+    if withheld_count:
+        public.append(f"- {withheld_count} security finding(s), told to the owner only")
+    return public
+
+
+def table_row(cells: Sequence[object]) -> str:
+    return f"| {' | '.join(str(cell) for cell in cells)} |"
+
+
+class PullRequestPublisher:
+    """Opens the branch's pull request, or updates the open one."""
+
+    def __init__(
+        self, *, repository: GitRepository, base_branch: str, directory: Path
+    ) -> None:
+        self.__repository = repository
+        self.__base_branch = base_branch
+        self.__body_path = directory / "pull_request_body.md"
+
+    def publish(
+        self, *, title: str, body: str, videos: Sequence[Path], draft: bool
+    ) -> str:
+        """Push the branch and send the pull request; its URL."""
+        self.__repository.push()
+        result = self.__send(
+            title=title, body=f"{body}\n\n{video_section(videos)}", attached=videos
         )
-        return run_command([*command, *arguments], directory=repository.directory)
+        if not result.succeeded and videos:
+            # Some access tokens may not upload files.
+            print(f"the video was not attached: {result.errors.strip()}")
+            result = self.__send(
+                title=title, body=f"{body}\n\n{local_video_section(videos)}"
+            )
+        if not result.succeeded:
+            raise ActionNeededError(f"no pull request: {result.errors.strip()}")
+        url = PULL_REQUEST_URL.search(result.output)
+        if url is None:
+            raise ActionNeededError(f"gh named no pull request: {result.output}")
+        self.__set_draft(draft)
+        return url.group()
 
-    result = send(video_text=video_section(videos), attached=videos)
-    if not result.succeeded and videos:
-        # Some access tokens may not upload files.
-        print(f"the video could not be attached: {result.errors.strip()}")
-        result = send(video_text=local_video_section(videos), attached=[])
-    if not result.succeeded:
-        raise ActionNeededError(f"no pull request: {result.errors.strip()}")
-    url = PULL_REQUEST_URL.search(result.output)
-    if url is None:
-        raise ActionNeededError(f"gh named no pull request: {result.output}")
-    return url.group()
+    def __send(
+        self, *, title: str, body: str, attached: Sequence[Path] = ()
+    ) -> CommandResult:
+        self.__body_path.write_text(body, encoding="utf-8")
+        # Asked each time: a failed upload may have opened it all the same.
+        action = "edit" if self.__is_open() else "create"
+        return self.__run_gh(
+            action,
+            f"--base={self.__base_branch}",
+            f"--title={title}",
+            f"--body-file={self.__body_path}",
+            *(f"--attach={video}" for video in attached),
+        )
+
+    def __is_open(self) -> bool:
+        state = self.__run_gh("view", "--json=state", "--jq=.state")
+        return state.succeeded and state.output.strip() == "OPEN"
+
+    def __set_draft(self, draft: bool) -> None:
+        result = self.__run_gh("ready", *(["--undo"] if draft else []))
+        if not result.succeeded:
+            wanted = "a draft" if draft else "ready"
+            raise ActionNeededError(
+                f"the pull request could not be made {wanted}: {result.errors.strip()}"
+            )
+
+    def __run_gh(self, *arguments: str) -> CommandResult:
+        return run_command(
+            ["gh", "pr", *arguments], directory=self.__repository.directory
+        )
 
 
 def video_section(videos: Sequence[Path]) -> str:
+    """Each reference alone in its paragraph: `gh` turns it into a player."""
     if not videos:
         return ""
     shown = [f"### {video.stem.capitalize()}\n\n![]({video})" for video in videos]
@@ -159,5 +237,5 @@ def video_section(videos: Sequence[Path]) -> str:
 
 
 def local_video_section(videos: Sequence[Path]) -> str:
-    shown = "\n".join(f"- `{Path(*video.parts[-3:])}`" for video in videos)
+    shown = "\n".join(f"- `{video}`" for video in videos)
     return f"## Video\n\nNot uploaded. On the machine that opened this:\n\n{shown}"

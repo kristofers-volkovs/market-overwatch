@@ -6,6 +6,7 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from pipeline.errors import ActionNeededError
 from pipeline.git_repository import GitRepository
@@ -90,7 +91,8 @@ def output_directory(repository: GitRepository) -> Path:
     branch = repository.branch()
     if not branch or branch == DEFAULT_BASE.rpartition("/")[2]:
         raise ActionNeededError("work on a branch of its own, not on main")
-    return OUTPUT_DIRECTORY / branch.replace("/", "-")
+    # No two branches may share a directory, `a/b` and `a-b` included.
+    return OUTPUT_DIRECTORY / quote(branch, safe="")
 
 
 @contextmanager

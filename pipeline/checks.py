@@ -1,20 +1,22 @@
 """Steps 1 to 3: linters, unit tests and scenario tests."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from pipeline.commands import CommandResult, run_command
+from pipeline.commands import CommandResult, last_lines, run_command
 from pipeline.errors import ActionNeededError
 from pipeline.git_repository import GitRepository, checkout_with_settings
 
-LAST_LINES_SHOWN = 40
 # More failures than this are no old ones; looking each up on the base takes long.
 MAXIMUM_TESTS_TRIED_ON_BASE = 10
-FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 PYTEST = ("uv", "run", "pytest", "-q", "-rfE")
+TESTS_FAILED_EXIT_CODE = 1
+SUMMARY_HEADING = "short test summary info"
+FAILED_TEST = re.compile(r"^FAILED (.+?)(?: - (.*))?$", re.MULTILINE)
+TEST_ERROR = re.compile(r"^ERROR ", re.MULTILINE)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -34,15 +36,15 @@ CHECK_NAMES = (LINT.name, *(check.name for check in TEST_CHECKS))
 
 class CheckRunner:
     def __init__(
-        self, *, repository: GitRepository, base: str, log_directory: Path
+        self, *, repository: GitRepository, base_commit: str, log_directory: Path
     ) -> None:
         self.__repository = repository
-        self.__base = base
+        self.__base_commit = base_commit
         self.__log_directory = log_directory
 
     def run_all(self) -> list[str]:
-        """Run every check; the failing tests that fail on the base too."""
-        self.__require_success(LINT, result=self.__run(LINT))
+        """Run every check; the failing tests that fail on the base in the same way."""
+        self.__run_lint()
         self.__start_database()
         with ThreadPoolExecutor() as executor:
             results = list(executor.map(self.__run, TEST_CHECKS))
@@ -51,23 +53,30 @@ class CheckRunner:
             for check, result in zip(TEST_CHECKS, results, strict=True)
             if not result.succeeded
         ]
-        if not failed:
-            return []
-        tests = [test for _, result in failed for test in failed_tests(result.output)]
-        failing_on_base = self.__failing_on_base(tests)
-        every_failure_has_a_test = all(
-            failed_tests(result.output) for _, result in failed
-        )
-        if every_failure_has_a_test and set(failing_on_base) == set(tests):
+        failures: dict[str, str] = {}
+        for _, result in failed:
+            failures |= test_failures(result) or {}
+        failing_on_base = self.__failing_on_base(failures)
+        if len(failing_on_base) == len(failures) and all(
+            test_failures(result) for _, result in failed
+        ):
             return failing_on_base
-        problem = "\n\n".join(
+        problems = [
             self.__describe_failure(check, result=result) for check, result in failed
-        )
+        ]
         if failing_on_base:
-            problem += "\n\nThese fail on the base too, leave them: " + ", ".join(
-                failing_on_base
+            problems.append(
+                f"These fail on the base too, leave them: {', '.join(failing_on_base)}"
             )
-        raise ActionNeededError(f"{problem}\n\nFix the cause and commit.")
+        raise ActionNeededError("\n\n".join([*problems, "Fix the cause and commit."]))
+
+    def __run_lint(self) -> None:
+        result = self.__run(LINT)
+        if not result.succeeded:
+            raise ActionNeededError(
+                f"{self.__describe_failure(LINT, result=result)}\n\n"
+                "Fix it (`make check` fixes what can be fixed by itself) and commit."
+            )
 
     def __start_database(self) -> None:
         result = run_command(["make", "run-db"], directory=self.__repository.directory)
@@ -82,13 +91,6 @@ class CheckRunner:
         self.__log_path(check).write_text(result.everything_printed, encoding="utf-8")
         return result
 
-    def __require_success(self, check: Check, *, result: CommandResult) -> None:
-        if not result.succeeded:
-            raise ActionNeededError(
-                f"{self.__describe_failure(check, result=result)}\n\n"
-                "Fix it (`make check` fixes what can be fixed by itself) and commit."
-            )
-
     def __describe_failure(self, check: Check, *, result: CommandResult) -> str:
         return (
             f"{check.name} FAIL, all of it in {self.__log_path(check)}:\n"
@@ -98,27 +100,29 @@ class CheckRunner:
     def __log_path(self, check: Check) -> Path:
         return self.__log_directory / f"{check.name}.log"
 
-    def __failing_on_base(self, tests: Sequence[str]) -> list[str]:
-        if not tests or len(tests) > MAXIMUM_TESTS_TRIED_ON_BASE:
+    def __failing_on_base(self, failures: Mapping[str, str]) -> list[str]:
+        if not failures or len(failures) > MAXIMUM_TESTS_TRIED_ON_BASE:
             return []
         with checkout_with_settings(
             repository=self.__repository,
-            commit=self.__base,
+            commit=self.__base_commit,
             directory=self.__log_directory / "base",
         ) as base:
             return [
                 test
-                for test in tests
-                if test
-                in failed_tests(
-                    run_command([*PYTEST, test], directory=base.directory).output
-                )
+                for test, message in failures.items()
+                if test_failures(run_command([*PYTEST, test], directory=base.directory))
+                == {test: message}
             ]
 
 
-def failed_tests(pytest_output: str) -> list[str]:
-    return FAILED_TEST.findall(pytest_output)
-
-
-def last_lines(text: str) -> str:
-    return "\n".join(text.rstrip().splitlines()[-LAST_LINES_SHOWN:])
+def test_failures(result: CommandResult) -> dict[str, str] | None:
+    """Each failed test with its message; None when anything but a test's own body failed."""
+    _, heading, summary = result.output.rpartition(SUMMARY_HEADING)
+    if (
+        result.exit_code != TESTS_FAILED_EXIT_CODE
+        or not heading
+        or TEST_ERROR.search(summary)
+    ):
+        return None
+    return dict(FAILED_TEST.findall(summary))

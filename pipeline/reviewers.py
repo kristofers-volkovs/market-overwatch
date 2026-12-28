@@ -2,9 +2,9 @@
 
 import json
 import os
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from pydantic import ValidationError
 
@@ -19,17 +19,24 @@ REVIEW_TIMEOUT_SECONDS = 45 * 60
 ATTEMPTS = 2
 
 
+class AskReviewer(Protocol):
+    """Runs one session; the result of the command and the answer, empty without one."""
+
+    def __call__(
+        self, *, prompt: str, directory: Path, answer_path: Path
+    ) -> tuple[CommandResult, str]: ...
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Reviewer:
     name: str
-    # (prompt, repository directory, path without suffix for its own files) -> answer
-    ask: Callable[[str, Path, Path], tuple[CommandResult, str]]
+    model: str
+    ask: AskReviewer
 
 
 def ask_claude(
-    prompt: str, directory: Path, files_stem: Path
+    *, prompt: str, directory: Path, answer_path: Path
 ) -> tuple[CommandResult, str]:
-    del files_stem
     result = run_command(
         [
             "claude",
@@ -55,14 +62,14 @@ def ask_claude(
         answer = json.dumps(json.loads(result.output)["structured_output"])
     except ValueError, KeyError, TypeError:
         answer = ""
+    answer_path.write_text(answer, encoding="utf-8")
     return result, answer
 
 
 def ask_codex(
-    prompt: str, directory: Path, files_stem: Path
+    *, prompt: str, directory: Path, answer_path: Path
 ) -> tuple[CommandResult, str]:
-    schema_path = files_stem.with_suffix(".schema.json")
-    answer_path = files_stem.with_suffix(".answer.json")
+    schema_path = answer_path.with_suffix(".schema")
     schema_path.write_text(json.dumps(Review.model_json_schema()), encoding="utf-8")
     answer_path.unlink(missing_ok=True)
     result = run_command(
@@ -86,8 +93,8 @@ def ask_codex(
 
 
 REVIEWERS = (
-    Reviewer(name="opus", ask=ask_claude),
-    Reviewer(name="astra", ask=ask_codex),
+    Reviewer(name="opus", model=CLAUDE_MODEL, ask=ask_claude),
+    Reviewer(name="astra", model=CODEX_MODEL, ask=ask_codex),
 )
 
 
@@ -97,7 +104,11 @@ def review_with(
     """The reviewer's findings; no usable answer is an error, never a clean review."""
     log_path = files_stem.with_suffix(".log")
     for _ in range(ATTEMPTS):
-        result, answer = reviewer.ask(prompt, directory, files_stem)
+        result, answer = reviewer.ask(
+            prompt=prompt,
+            directory=directory,
+            answer_path=files_stem.with_suffix(".answer"),
+        )
         log_path.write_text(result.everything_printed, encoding="utf-8")
         if not result.succeeded:
             continue

@@ -16,7 +16,10 @@ DECIDED = {
 
 class TestDecisionProblems:
     def test_none_when_everything_is_decided(self) -> None:
-        assert decision_problems(findings=FINDINGS, decisions=DECIDED) == []
+        assert (
+            decision_problems(findings=FINDINGS, decisions=DECIDED, earlier_ids=[])
+            == []
+        )
 
     @pytest.mark.parametrize(
         ("finding_id", "decision", "problem"),
@@ -28,11 +31,11 @@ class TestDecisionProblems:
                 Decision(verdict=Verdict.REJECTED, reason=" "),
                 "without a reason",
             ),
-            ("1-01", Decision(verdict=Verdict.DUPLICATE), "the other finding's id"),
+            ("1-01", Decision(verdict=Verdict.DUPLICATE), "not a duplicate itself"),
             (
                 "1-01",
                 Decision(verdict=Verdict.DUPLICATE, reason="1-01"),
-                "the other finding's id",
+                "not a duplicate itself",
             ),
             ("1-01", Decision(verdict=Verdict.PRE_EXISTING), "how is it pre-existing"),
             ("1-02", Decision(verdict=Verdict.FIXED), "not to be fixed here"),
@@ -43,12 +46,36 @@ class TestDecisionProblems:
         self, finding_id: str, decision: Decision, problem: str
     ) -> None:
         [found] = decision_problems(
-            findings=FINDINGS, decisions={**DECIDED, finding_id: decision}
+            findings=FINDINGS,
+            decisions={**DECIDED, finding_id: decision},
+            earlier_ids=[],
         )
         assert found.startswith(finding_id)
         assert problem in found
 
     def test_a_missing_entry_has_no_verdict(self) -> None:
-        assert decision_problems(findings=[INTRODUCED], decisions={}) == [
-            "1-01: no verdict"
-        ]
+        assert decision_problems(
+            findings=[INTRODUCED], decisions={}, earlier_ids=[]
+        ) == ["1-01: no verdict"]
+
+    def test_duplicates_of_each_other_are_both_undecided(self) -> None:
+        problems = decision_problems(
+            findings=FINDINGS,
+            decisions={
+                "1-01": Decision(verdict=Verdict.DUPLICATE, reason="1-02"),
+                "1-02": Decision(verdict=Verdict.DUPLICATE, reason="1-01"),
+            },
+            earlier_ids=[],
+        )
+        assert [problem.split(":")[0] for problem in problems] == ["1-01", "1-02"]
+
+    def test_a_duplicate_of_an_earlier_round(self) -> None:
+        repeated = Decision(verdict=Verdict.DUPLICATE, reason="1-01")
+        assert (
+            decision_problems(
+                findings=[number_finding(make_finding(), finding_id="2-01")],
+                decisions={"2-01": repeated},
+                earlier_ids=["1-01"],
+            )
+            == []
+        )
