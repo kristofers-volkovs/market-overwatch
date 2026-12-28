@@ -357,7 +357,8 @@ function drawLines(text) {
 }
 
 function drawComponent(component, messageId) {
-  if (component.emoji) unsupported("an emoji on a component");
+  if (component.emoji?.id) unsupported("a custom emoji on a component");
+  if (component.emoji && component.type !== BUTTON) unsupported("an emoji on a select");
   if (component.type === BUTTON) return drawButton(component, messageId);
   if (component.type === STRING_SELECT) return drawSelect(component, messageId);
   return unsupported(`component type ${component.type}`);
@@ -377,7 +378,7 @@ function drawButton(button, messageId) {
           messageId,
         }),
     },
-    button.label ?? "",
+    [button.emoji?.name, button.label].filter(Boolean).join(" "),
   );
 }
 

@@ -1,4 +1,4 @@
-"""A message button that calls a function."""
+"""A message button that calls a function; with an emoji alone it is an icon."""
 
 from collections.abc import Awaitable
 from typing import Any, Protocol
@@ -16,12 +16,13 @@ class CallbackButton(discord.ui.Button[Any]):
     def __init__(
         self,
         *,
-        label: str,
+        label: str | None = None,
+        emoji: str | None = None,
         on_click: OnClick,
         style: discord.ButtonStyle = discord.ButtonStyle.secondary,
         disabled: bool = False,
     ) -> None:
-        super().__init__(label=label, style=style, disabled=disabled)
+        super().__init__(label=label, emoji=emoji, style=style, disabled=disabled)
         self.__on_click = on_click
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:

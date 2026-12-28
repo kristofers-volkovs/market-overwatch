@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -71,7 +72,7 @@ SEARCH_TARGET_TEXT = (
 )
 VIDEO_TARGET_LABEL = "**“3060” in Video card** (Cena: max 300, Stāv.: lietota)"
 SEARCH_TARGET_LABEL = "**“rtx 3060” in all of ss.lv**"
-TARGET_BUTTONS = ["Get CSV", "Scan now", "Stop watching"]
+TARGET_BUTTONS = ["CSV", "🔄", "🗑️"]
 PAGE_BUTTONS = ["◀ Previous", "Next ▶"]
 CSV = CsvFile(filename="sslv-video-overwatch.csv", content=b"title\nRTX 3060\n")
 
@@ -101,15 +102,20 @@ def target_texts(view: OverwatchListView) -> list[str]:
     return [text for text in texts(view) if text.startswith("### ")]
 
 
-def button_labels(view: OverwatchListView) -> list[str | None]:
-    return [button.label for button in buttons(view=view)]
+def shown_on(button: discord.ui.Button[Any]) -> str:
+    """The label, or the emoji of a button that is only an icon."""
+    return button.label or str(button.emoji)
+
+
+def button_labels(view: OverwatchListView) -> list[str]:
+    return [shown_on(button) for button in buttons(view=view)]
 
 
 async def click(
     *, view: OverwatchListView, label: str, interaction: MagicMock, target: int = 1
 ) -> None:
     """Press the button of that label under the page's `target`-th target."""
-    labeled = [button for button in buttons(view=view) if button.label == label]
+    labeled = [button for button in buttons(view=view) if shown_on(button) == label]
     await labeled[target - 1].callback(interaction)
 
 
@@ -139,7 +145,7 @@ class TestLayout:
 
         assert heading == "## Watched targets"
         assert shown_targets == [VIDEO_TARGET_TEXT, SEARCH_TARGET_TEXT]
-        assert all(f"**{label}**" in explanation for label in TARGET_BUTTONS)
+        assert all(label in explanation for label in TARGET_BUTTONS)
         assert page == "Page 1 of 2"
         assert button_labels(view) == [*TARGET_BUTTONS * 2, *PAGE_BUTTONS]
 
@@ -260,7 +266,7 @@ class TestPaging:
         await click(view=view, label="Next ▶", interaction=press)
         scan_press = new_interaction()
 
-        await click(view=view, label="Scan now", interaction=scan_press)
+        await click(view=view, label="🔄", interaction=scan_press)
 
         overwatch_service_mock.request_scan.assert_awaited_once_with(target_id=21)
         assert (
@@ -287,7 +293,7 @@ class TestScan:
     ) -> None:
         overwatch_service_mock.request_scan.return_value = scans_ahead
 
-        await click(view=view, label="Scan now", interaction=press, target=2)
+        await click(view=view, label="🔄", interaction=press, target=2)
 
         overwatch_service_mock.request_scan.assert_awaited_once_with(target_id=12)
         assert ephemeral_reply(interaction=press) == reply
@@ -302,7 +308,7 @@ class TestScan:
             "already queued"
         )
 
-        await click(view=view, label="Scan now", interaction=press)
+        await click(view=view, label="🔄", interaction=press)
 
         assert ephemeral_reply(interaction=press) == (
             f"{VIDEO_TARGET_LABEL} already has a scan queued or running."
@@ -317,7 +323,7 @@ class TestScan:
         overwatch_service_mock.request_scan.side_effect = TargetNotFoundError("gone")
 
         with pytest.raises(TargetNotFoundError):
-            await click(view=view, label="Scan now", interaction=press)
+            await click(view=view, label="🔄", interaction=press)
 
         press.response.send_message.assert_not_awaited()
 
@@ -329,7 +335,7 @@ class TestRemove:
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
-        await click(view=view, label="Stop watching", interaction=press, target=2)
+        await click(view=view, label="🗑️", interaction=press, target=2)
 
         press.response.edit_message.assert_awaited_once_with(view=view)
         question, target, consequence = texts(view)
@@ -346,7 +352,7 @@ class TestRemove:
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
-        await click(view=view, label="Stop watching", interaction=press, target=2)
+        await click(view=view, label="🗑️", interaction=press, target=2)
         keep_press = new_interaction()
 
         await click(view=view, label="Keep it", interaction=keep_press)
@@ -363,7 +369,7 @@ class TestRemove:
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
-        await click(view=view, label="Stop watching", interaction=press, target=2)
+        await click(view=view, label="🗑️", interaction=press, target=2)
         remaining = OverwatchTargetPage(
             targets=(VIDEO_TARGET,), page_number=1, page_count=1
         )
@@ -389,7 +395,7 @@ class TestRemove:
                 targets=(VIDEO_TARGET,), page_number=1, page_count=1
             ),
         )
-        await click(view=view, label="Stop watching", interaction=press)
+        await click(view=view, label="🗑️", interaction=press)
         overwatch_service_mock.list_targets.return_value = EMPTY_PAGE
         confirm_press = new_interaction()
 
@@ -409,7 +415,7 @@ class TestRemove:
         view = OverwatchListView(
             overwatch_service=overwatch_service_mock, page=PAGE_TWO
         )
-        await click(view=view, label="Stop watching", interaction=press)
+        await click(view=view, label="🗑️", interaction=press)
         overwatch_service_mock.list_targets.return_value = OverwatchTargetPage(
             targets=(VIDEO_TARGET,), page_number=1, page_count=1
         )
@@ -429,7 +435,7 @@ class TestRemove:
         overwatch_service_mock: AsyncMock,
         press: MagicMock,
     ) -> None:
-        await click(view=view, label="Stop watching", interaction=press)
+        await click(view=view, label="🗑️", interaction=press)
         overwatch_service_mock.remove_target.side_effect = TargetNotFoundError("gone")
         confirm_press = new_interaction()
 
@@ -451,7 +457,7 @@ class TestCsv:
             csv_file=CSV, product_count=37, products_left_out=0
         )
 
-        await click(view=view, label="Get CSV", interaction=press)
+        await click(view=view, label="CSV", interaction=press)
 
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
         press.response.edit_message.assert_awaited_once_with(view=view)
@@ -481,7 +487,7 @@ class TestCsv:
             csv_file=CSV, product_count=34, products_left_out=3
         )
 
-        await click(view=view, label="Get CSV", interaction=press, target=2)
+        await click(view=view, label="CSV", interaction=press, target=2)
 
         positional_arguments, _ = channel_of(interaction=press).send.await_args
         assert positional_arguments[0] == (
@@ -499,7 +505,7 @@ class TestCsv:
             csv_file=None, product_count=0, products_left_out=0
         )
 
-        await click(view=view, label="Get CSV", interaction=press, target=2)
+        await click(view=view, label="CSV", interaction=press, target=2)
 
         press.response.edit_message.assert_awaited_once()
         assert ephemeral_reply(interaction=press) == (
@@ -517,7 +523,7 @@ class TestCsv:
             csv_file=None, product_count=0, products_left_out=4
         )
 
-        await click(view=view, label="Get CSV", interaction=press, target=2)
+        await click(view=view, label="CSV", interaction=press, target=2)
 
         assert ephemeral_reply(interaction=press) == (
             "4 row(s) could not be built. See the log."
@@ -532,7 +538,7 @@ class TestCsv:
     ) -> None:
         press.app_permissions = discord.Permissions(send_messages=True)
 
-        await click(view=view, label="Get CSV", interaction=press)
+        await click(view=view, label="CSV", interaction=press)
 
         assert ephemeral_reply(interaction=press) == (
             "I cannot post the CSV here: missing permission Attach Files."
@@ -549,7 +555,7 @@ class TestCsv:
         overwatch_service_mock.build_csv.side_effect = TargetNotFoundError("gone")
 
         with pytest.raises(TargetNotFoundError):
-            await click(view=view, label="Get CSV", interaction=press)
+            await click(view=view, label="CSV", interaction=press)
 
         press.response.edit_message.assert_awaited_once()
         channel_of(interaction=press).send.assert_not_awaited()
@@ -563,7 +569,7 @@ class TestCsv:
         overwatch_service_mock.list_targets.side_effect = RuntimeError("secret")
 
         with pytest.raises(RuntimeError):
-            await click(view=view, label="Get CSV", interaction=press)
+            await click(view=view, label="CSV", interaction=press)
 
         overwatch_service_mock.build_csv.assert_not_awaited()
         channel_of(interaction=press).send.assert_not_awaited()

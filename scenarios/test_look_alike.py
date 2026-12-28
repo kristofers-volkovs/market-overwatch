@@ -726,7 +726,9 @@ async def test_broken_page(
 
     async def reply(interaction: BotInteraction) -> None:
         view = discord.ui.View()
-        view.add_item(discord.ui.Button(label="Party", emoji="🎉"))
+        view.add_item(
+            discord.ui.Button(label="Party", emoji="<:party:123456789012345678>")
+        )
         await interaction.response.send_message("emoji", view=view)
 
     with (

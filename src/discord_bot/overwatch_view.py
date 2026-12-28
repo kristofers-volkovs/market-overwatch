@@ -32,14 +32,15 @@ MAX_LIST_FILTERS_LENGTH = 200
 EMPTY_LIST_MESSAGE = "No overwatch targets. Add one with /overwatch add."
 TARGET_REMOVED_MESSAGE = "That target was removed."
 LIST_HEADING = "## Watched targets"
-CSV_LABEL = "Get CSV"
-SCAN_LABEL = "Scan now"
+CSV_LABEL = "CSV"
+SCAN_ICON = "🔄"
+REMOVE_ICON = "🗑️"
 REMOVE_LABEL = "Stop watching"
 KEEP_LABEL = "Keep it"
 BUTTONS_EXPLAINED = (
-    f"-# **{CSV_LABEL}** posts the saved ads in this channel."
-    f" **{SCAN_LABEL}** looks for new and changed ads on ss.lv."
-    f" **{REMOVE_LABEL}** takes the target off this list."
+    f"-# **{CSV_LABEL}** posts the saved ads in this channel"
+    f" · {SCAN_ICON} looks for new and changed ads now"
+    f" · {REMOVE_ICON} stops watching the target"
 )
 LIST_COLOUR = discord.Colour.blurple()
 WARNING_COLOUR = discord.Colour.red()
@@ -158,10 +159,10 @@ class OverwatchListView(discord.ui.LayoutView):
                 label=CSV_LABEL, on_click=partial(self.__send_csv, target=target)
             ),
             CallbackButton(
-                label=SCAN_LABEL, on_click=partial(self.__request_scan, target=target)
+                emoji=SCAN_ICON, on_click=partial(self.__request_scan, target=target)
             ),
             CallbackButton(
-                label=REMOVE_LABEL,
+                emoji=REMOVE_ICON,
                 on_click=partial(self.__ask_to_remove, target=target),
             ),
         )

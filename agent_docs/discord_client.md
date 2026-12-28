@@ -72,6 +72,7 @@ A message with the flag `IS_COMPONENTS_V2`, as `/overwatch list` sends.
 | At most 40 components and 4000 characters of text | documented: `components/reference`; that nested components count is ASSUMED | `check_layout` in `rules.py` |
 | Discord accepts the bot's list, question and empty list, and stores them as sent | confirmed 2026-12-28: Discord's API answered so to `make discord-contract` | `stored_components` in `state.py` |
 | Headings (`##`, `###`), small text (`-#`) and `[text](url)` in a text | documented: `components/reference`; their sizes are ASSUMED | `drawLines`, `MARKS` in `page.js` |
+| A button with an emoji and no label is an icon, without a tooltip | ASSUMED; Discord's API accepts it, confirmed 2026-12-28 by `make discord-contract` | `drawButton` in `page.js` |
 | Links in a layout get no preview | ASSUMED | `drawLayout` in `page.js` |
 | A container is a box with a coloured left edge; its width | ASSUMED | `.container` in `page.css` |
 
@@ -93,4 +94,4 @@ Shown as typed or left out, so look at these in the real client:
 - The preview of a text file's content in its attachment.
 - `Dismiss message`, and typing plain messages.
 
-Anything else the page cannot draw fails the scenario: another component type, an emoji on a component, a select of more than one option, command options with choices.
+Anything else the page cannot draw fails the scenario: another component type, an emoji on a select or a server's own emoji on a button, a select of more than one option, command options with choices.

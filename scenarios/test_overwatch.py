@@ -64,9 +64,9 @@ TARGET_TEXT = re.compile(
     + r"<t:(\d+):f>"
 )
 LIST_BUTTONS = [
-    ShownButton(label="Get CSV", disabled=False),
-    ShownButton(label="Scan now", disabled=False),
-    ShownButton(label="Stop watching", disabled=False),
+    ShownButton(label="CSV", disabled=False),
+    ShownButton(label="🔄", disabled=False),
+    ShownButton(label="🗑️", disabled=False),
 ]
 CONFIRMATION_BUTTONS = [
     ShownButton(label="Stop watching", disabled=False),
@@ -109,20 +109,20 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     3. The same target again, filters picked in the other order: refused as
        already watched; no table changed; ss.lv saw only the form request.
     4. /overwatch list: ephemeral, the target's name linked, its category,
-       filters, N saved ads and last scan; Get CSV, Scan now, Stop watching.
-    5. Get CSV: the list is redrawn; a channel message with one
+       filters, N saved ads and last scan; the CSV button and the scan and stop icons.
+    5. CSV: the list is redrawn; a channel message with one
        sslv-video-overwatch-... file, the common and video card columns, the
        filtered page's ads in order, each scraped_at its snapshot's
        created_at.
-    6. Scan now: queued; after it, 2N reads and still N snapshots; the scan saw
+    6. Scan icon: queued; after it, 2N reads and still N snapshots; the scan saw
        N products; ss.lv saw no detail page.
-    7. One row's price changed on the served filtered page, Scan now: N + 1
+    7. One row's price changed on the served filtered page, scan icon: N + 1
        snapshots, one detail request for that ad; its newest read points at
        the new snapshot, its first snapshot still holds the old price.
-    8. Scan now held at ss.lv, then /scrape search:rtx 3060: queued behind that
+    8. A scan held at ss.lv, then /scrape search:rtx 3060: queued behind that
        scan. Released, the CSV arrives; the tables hold what the scan wrote
        (N reads, one scan row) and nothing of the scrape.
-    9. Stop watching on a new list: the question, in its place.
+    9. Stop icon on a new list: the question, in its place.
     10. Keep it: the list again; Stop watching, twice: the empty list, no buttons. The
        target is marked deleted, its products, snapshots, reads and scans stay.
     """
@@ -233,11 +233,9 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         assert f"Filters: {FILTER_SUMMARY}" in shown_lines
         assert await listing.buttons() == LIST_BUTTONS
 
-    async with app.step(
-        "5. Get CSV posts the target's products, scraped_at per snapshot"
-    ):
+    async with app.step("5. CSV posts the target's products, scraped_at per snapshot"):
         listed = listing.texts
-        await click_to_redraw(message=listing, label="Get CSV")
+        await click_to_redraw(message=listing, label="CSV")
         assert listing.texts == listed
         assert await listing.buttons() == LIST_BUTTONS
         message = await app.owner.next_channel_message()
@@ -266,9 +264,9 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
                 == created_at_by_source_id[row["source_id"]]
             ), row["source_id"]
 
-    async with app.step("6. Scan now writes reads only: no detail page, no snapshot"):
+    async with app.step("6. a scan now writes reads only: no detail page, no snapshot"):
         requests_before = len(app.sslv.requests)
-        queued = await listing.click(label="Scan now")
+        queued = await listing.click(label="🔄")
         assert (queued.callback_type, queued.ephemeral, queued.content) == (
             SEND_MESSAGE,
             True,
@@ -309,7 +307,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             ),
         )
         requests_before = len(app.sslv.requests)
-        queued = await listing.click(label="Scan now")
+        queued = await listing.click(label="🔄")
         assert queued.content == SCAN_QUEUED_MESSAGE
         assert await queued.text() == SCAN_QUEUED_MESSAGE.replace("**", "")
         await app.wait_for_scans_to_end()
@@ -342,7 +340,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     ):
         counts_before = await table_counts(app=app)
         app.sslv.pause()
-        await listing.click(label="Scan now")
+        await listing.click(label="🔄")
         reply = await run_scrape(app=app, search="rtx 3060")
         assert reply.content.startswith("Scrape queued behind 1 scan(s): ")
         app.sslv.resume()
@@ -356,12 +354,12 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             "scans": counts_before["scans"] + 1,
         }
 
-    async with app.step("9. Stop watching asks first"):
+    async with app.step("9. the stop icon asks first"):
         counts_before = await table_counts(app=app)
         listing = await run_overwatch_list(app=app)
         listed = listing.texts
         _, target_text, _ = listed
-        await click_to_redraw(message=listing, label="Stop watching")
+        await click_to_redraw(message=listing, label="🗑️")
         assert listing.texts[:2] == ["## Stop watching this target?", target_text]
         assert await listing.buttons() == CONFIRMATION_BUTTONS
 
@@ -369,7 +367,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         await click_to_redraw(message=listing, label="Keep it")
         assert listing.texts == listed
         assert await listing.buttons() == LIST_BUTTONS
-        await click_to_redraw(message=listing, label="Stop watching")
+        await click_to_redraw(message=listing, label="🗑️")
         await click_to_redraw(message=listing, label="Stop watching")
         assert listing.texts == [EMPTY_LIST_MESSAGE]
         assert await listing.text() == EMPTY_LIST_MESSAGE

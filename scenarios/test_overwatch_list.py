@@ -32,9 +32,9 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
     1. A filtered category and five searches are watched.
     2. /overwatch list: the first five, oldest first, each with its own three
        buttons, page 1 of 2.
-    3. Scan now below the third target scans that one.
+    3. The scan icon below the third target scans that one.
     4. Next: the sixth target alone, page 2 of 2.
-    5. Stop watching it, confirmed: page 1 again, without a second page.
+    5. The stop icon below it, confirmed: page 1 again, without a second page.
     """
     app.sslv.serve(url=LIST_URL, html=LIST_HTML)
     app.sslv.serve_filter(list_url=LIST_URL, html=FILTERED_HTML)
@@ -63,14 +63,14 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
         ]
         labels = [button.label for button in await listing.buttons()]
         assert labels == [
-            *["Get CSV", "Scan now", "Stop watching"] * 5,
+            *["CSV", "🔄", "🗑️"] * 5,
             "◀ Previous",
             "Next ▶",
         ]
         assert "Page 1 of 2" in await listing.text()
 
-    async with app.step("3. Scan now below the third target scans that one"):
-        queued = await listing.click(label="Scan now", below=SEARCHES[1])
+    async with app.step("3. the scan icon below the third target scans that one"):
+        queued = await listing.click(label="🔄", below=SEARCHES[1])
         assert queued.content == f"Scan of **“{SEARCHES[1]}” in all of ss.lv** queued."
         await app.wait_for_scans_to_end()
         async with app.session_factory() as session:
@@ -90,7 +90,7 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
         assert "Page 2 of 2" in await listing.text()
 
     async with app.step("5. without it there is one page and no page buttons"):
-        await click_to_redraw(message=listing, label="Stop watching")
+        await click_to_redraw(message=listing, label="🗑️")
         await click_to_redraw(message=listing, label="Stop watching")
         assert len(target_texts(listing)) == 5
         assert "Page" not in await listing.text()
