@@ -4,6 +4,7 @@ import io
 import json
 import time
 from collections.abc import AsyncIterator
+from functools import partial
 from pathlib import Path
 
 import discord
@@ -35,6 +36,7 @@ from scenarios.harness.throwaway_commands import (
 )
 from src.app import StatusService
 from src.configs import Settings
+from src.discord_bot.callback_button import CallbackButton
 
 PROMPT_CONTENT = "Pick something"
 MARKUP = "<b>x</b> <script>document.title='run'</script>"
@@ -816,25 +818,24 @@ async def test_a_video_is_recorded(
 
 
 async def test_a_button_below_a_text(app: ScenarioApp) -> None:
-    """Of two buttons with one label the one in the row after a text is clicked."""
+    """Of two buttons with one label the one in the row right after a text is clicked."""
     pressed: list[str] = []
 
-    def button(name: str) -> discord.ui.Button[discord.ui.LayoutView]:
-        async def record(interaction: BotInteraction) -> None:
-            pressed.append(name)
-            await interaction.response.defer()
-
-        created: discord.ui.Button[discord.ui.LayoutView] = discord.ui.Button(
-            label="Press"
-        )
-        created.callback = record  # type: ignore[method-assign]
-        return created
+    async def record(*, interaction: BotInteraction, name: str) -> None:
+        pressed.append(name)
+        await interaction.response.defer()
 
     async def reply(interaction: BotInteraction) -> None:
         view = discord.ui.LayoutView()
-        for name in ("first", "second"):
+        for name, label in (
+            ("first", "Press"),
+            ("second", "Press"),
+            ("third", "Other"),
+            ("fourth", "Press"),
+        ):
             view.add_item(discord.ui.TextDisplay(f"the {name}"))
-            view.add_item(discord.ui.ActionRow(button(name)))
+            button = CallbackButton(label=label, on_click=partial(record, name=name))
+            view.add_item(discord.ui.ActionRow(button))
         view.add_item(discord.ui.TextDisplay("the end"))
         await interaction.response.send_message(view=view)
 
@@ -842,9 +843,10 @@ async def test_a_button_below_a_text(app: ScenarioApp) -> None:
     await message.click(label="Press", below="second")
     assert pressed == ["second"]
     for below, error in (
-        ("the end", "no 'Press' in the row of 'the end'"),
-        ("the", "3 texts with 'the'"),
-        ("third", "0 texts with 'third'"),
+        ("third", "no 'Press' in the buttons of the row of 'third'; it has: Other"),
+        ("the end", "no 'Press' in the buttons of the row of 'the end'"),
+        ("the", "5 texts with 'the'"),
+        ("fifth", "0 texts with 'fifth'"),
     ):
         with pytest.raises(ScenarioHarnessError, match=error):
             await message.click(label="Press", below=below)

@@ -15,7 +15,6 @@ from scenarios.harness.discord.rules import (
     DEFERRED_REPLY_FLAGS,
     EDIT_FLAGS,
     EPHEMERAL,
-    IS_COMPONENTS_V2,
     LOADING,
     REPLY_FLAGS,
     SUPPRESS_EMBEDS,
@@ -244,13 +243,11 @@ class MessageStore:
                 name: content for name, content in kept_files.items() if name in listed
             }
         edited_files = kept_files | files
-        flags = message.flags
+        flags = message.flags & ~LOADING
         if "flags" in payload:
-            added_flags: int = payload["flags"] or 0
-            check_flags(flags=added_flags & ~message.flags, allowed=EDIT_FLAGS)
-            flags = flags & ~SUPPRESS_EMBEDS | added_flags
-            # Documented: this one cannot be taken away.
-            flags |= message.flags & IS_COMPONENTS_V2
+            sent_flags: int = payload["flags"] or 0
+            check_flags(flags=sent_flags & ~message.flags, allowed=EDIT_FLAGS)
+            flags = flags & ~SUPPRESS_EMBEDS | sent_flags
         edited: dict[str, Any] = {
             "content": message.content,
             "components": message.components,
@@ -261,7 +258,7 @@ class MessageStore:
             if field in payload
         }
         check_message(payload=edited, has_files=bool(edited_files))
-        message.flags = flags & ~LOADING
+        message.flags = flags
         message.content = stored_content(edited["content"] or "")
         if "components" in payload:
             message.components = stored_components(edited["components"] or [])

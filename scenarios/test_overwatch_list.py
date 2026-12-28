@@ -50,13 +50,13 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
 
     async with app.step("2. the list shows five targets, each with its buttons"):
         listing = await run_overwatch_list(app=app)
-        first, *searches = target_texts(listing)
+        first_page_texts = target_texts(listing)
+        first, *searches = first_page_texts
         assert first.startswith(f"### [Video card]({LIST_URL})\n")
         assert f"**Filters:** {FILTER_SUMMARY}\n" in first
         assert [search_text.partition("]")[0] for search_text in searches] == [
-            f"### “{search}” in [all of ss.lv" for search in SEARCHES[:4]
+            f"### `{search}` in [all of ss.lv" for search in SEARCHES[:4]
         ]
-        first_page_texts = listing.texts
         labels = [button.label for button in await listing.buttons()]
         assert labels == [
             *["CSV", "🔄", "🗑️"] * 5,
@@ -67,7 +67,7 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
 
     async with app.step("3. the scan icon below the third target scans that one"):
         queued = await listing.click(label="🔄", below=SEARCHES[1])
-        assert queued.content == f"Scan of **“{SEARCHES[1]}” in all of ss.lv** queued."
+        assert queued.content == f"Scan of **`{SEARCHES[1]}` in all of ss.lv** queued."
         await app.wait_for_scans_to_end()
         async with app.session_factory() as session:
             scanned_search = await session.scalar(
@@ -88,14 +88,14 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
     async with app.step("5. without it there is one page and no page buttons"):
         await click_to_redraw(message=listing, label="🗑️")
         await click_to_redraw(message=listing, label="Stop watching")
-        *first_targets, _explanation, _page_number = first_page_texts
         # The third target was scanned again, so only its last scan may differ.
         assert [shown.splitlines()[0] for shown in target_texts(listing)] == [
-            shown.splitlines()[0] for shown in first_targets[1:]
+            shown.splitlines()[0] for shown in first_page_texts
         ]
         assert [button.label for button in await listing.buttons()] == [
             *["CSV", "🔄", "🗑️"] * 5
         ]
+        assert "Page" not in await listing.text()
         async with app.session_factory() as session:
             removed_searches = await session.scalars(
                 text("SELECT search FROM overwatch_targets WHERE is_deleted")

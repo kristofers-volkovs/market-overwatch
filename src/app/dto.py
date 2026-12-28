@@ -109,7 +109,8 @@ class OverwatchTargetSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     target_id: int
-    # `Video card`, or the category path when it has no product class of its own;
+    # `Video card`, or `Homes / riga region` from the path below the top category when it
+    # has no product class of its own;
     # empty for a search of the whole site.
     category_name: str
     category_path: str

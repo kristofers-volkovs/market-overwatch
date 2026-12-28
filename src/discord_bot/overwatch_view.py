@@ -25,11 +25,12 @@ from src.discord_bot.formatting import (
 from src.discord_bot.permissions import missing_posting_permissions_reply
 
 LIST_VIEW_TIMEOUT_SECONDS = 900.0
-# Five targets stay under the 4000 characters of a message's texts with these caps.
+# Five targets stay under the 4000 characters of a message's texts with these caps, as
+# no target has both search words and filters.
 MAX_LINKED_URL_LENGTH = 250
 MAX_LIST_SEARCH_LENGTH = 100
 MAX_LIST_CATEGORY_LENGTH = 80
-MAX_LIST_FILTERS_LENGTH = 120
+MAX_LIST_FILTERS_LENGTH = 200
 EMPTY_LIST_MESSAGE = "No overwatch targets. Add one with /overwatch add."
 TARGET_REMOVED_MESSAGE = "That target was removed."
 LIST_HEADING = "## Watched targets"
@@ -47,33 +48,34 @@ LIST_COLOUR = discord.Colour.blurple()
 WARNING_COLOUR = discord.Colour.red()
 
 
-def category_line(*, target: OverwatchTargetSummary) -> str:
+def shortened_category_path(*, target: OverwatchTargetSummary) -> str:
     """Where on ss.lv it is: `electronics / computers / pc`."""
     path = target.category_path.replace("/", " / ")
     return shorten(text=path, limit=MAX_LIST_CATEGORY_LENGTH)
 
 
-def filters_line(*, target: OverwatchTargetSummary) -> str:
+def shortened_filters(*, target: OverwatchTargetSummary) -> str:
     return shorten(text=", ".join(target.filter_lines), limit=MAX_LIST_FILTERS_LENGTH)
 
 
 def target_name(*, target: OverwatchTargetSummary, linked: bool) -> str:
-    """`Video card`, or `“rtx 3060” in Video card` for a search."""
+    """`Video card`, or the search words as code, then `in Video card`."""
     name = shorten(
         text=target.category_name or "all of ss.lv", limit=MAX_LIST_CATEGORY_LENGTH
     )
-    # Only the category is the link: search words could hold a link of their own.
     if linked and len(target.target_url) <= MAX_LINKED_URL_LENGTH:
         name = f"[{name}]({target.target_url})"
     if not target.search:
         return name
-    return f"“{shorten(text=target.search, limit=MAX_LIST_SEARCH_LENGTH)}” in {name}"
+    search = shorten(text=target.search, limit=MAX_LIST_SEARCH_LENGTH)
+    # As code nothing in the words is drawn as a link or other markup.
+    return f"`{search.replace('`', "'")}` in {name}"
 
 
 def target_label(*, target: OverwatchTargetSummary) -> str:
     """The name with category and filters, which tell two targets of one name apart."""
     name = f"**{target_name(target=target, linked=False)}**"
-    details = [category_line(target=target), filters_line(target=target)]
+    details = [shortened_category_path(target=target), shortened_filters(target=target)]
     shown_details = "; ".join(filter(None, details))
     return f"{name} ({shown_details})" if shown_details else name
 
@@ -82,9 +84,9 @@ def target_text(*, target: OverwatchTargetSummary) -> str:
     """The linked name, where on ss.lv it is, its filters, and what is saved of it."""
     lines = [f"### {target_name(target=target, linked=True)}"]
     if target.category_path:
-        lines.append(f"-# {category_line(target=target)}")
+        lines.append(f"-# {shortened_category_path(target=target)}")
     if target.filter_lines:
-        lines.append(f"**Filters:** {filters_line(target=target)}")
+        lines.append(f"**Filters:** {shortened_filters(target=target)}")
     # Discord shows <t:UNIX:f> in the reader's own time zone.
     last_scan = (
         f"<t:{int(target.last_scan_at.timestamp())}:f>"

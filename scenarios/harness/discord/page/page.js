@@ -306,7 +306,7 @@ function drawEphemeralNote() {
 
 function drawComponents(message) {
   const drawnComponents = message.components.map((component) =>
-    drawTopLevelComponent(component, message.id),
+    drawComponent(component, message.id),
   );
   return element(
     "div",
@@ -315,8 +315,8 @@ function drawComponents(message) {
   );
 }
 
-/** What stands on its own in a message: a row, or a part of a layout. */
-function drawTopLevelComponent(component, messageId) {
+/** A row, or a part of a layout; what is in a row is drawn by drawRowComponent. */
+function drawComponent(component, messageId) {
   switch (component.type) {
     case ACTION_ROW:
       return element(
@@ -332,7 +332,7 @@ function drawTopLevelComponent(component, messageId) {
       const container = element(
         "div",
         { className: "container" },
-        ...component.components.map((nested) => drawTopLevelComponent(nested, messageId)),
+        ...component.components.map((nested) => drawComponent(nested, messageId)),
       );
       const colour = (component.accent_color ?? 0).toString(16).padStart(6, "0");
       container.style.borderLeftColor = `#${colour}`;

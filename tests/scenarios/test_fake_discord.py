@@ -528,7 +528,7 @@ async def test_edit_sets_and_clears_suppress_embeds(booted_app: BootedApp) -> No
 
 
 @pytest.mark.parametrize("flags", [{}, {"flags": 0}], ids=["no flags", "flags 0"])
-def test_a_layout_cannot_become_plain_text(flags: dict[str, int]) -> None:
+def test_an_edited_layout_stays_a_layout(flags: dict[str, int]) -> None:
     messages = MessageStore(snowflakes=SnowflakeSource())
     components = [{"type": TEXT_DISPLAY, "content": "layout"}]
     message = messages.create(
@@ -536,6 +536,11 @@ def test_a_layout_cannot_become_plain_text(flags: dict[str, int]) -> None:
         files={},
         origin=MessageOrigin.CHANNEL_MESSAGE,
     )
+    edited = [{"type": TEXT_DISPLAY, "content": "edited"}]
+    messages.edit(message=message, payload={"components": edited} | flags, files={})
+    assert message.flags == IS_COMPONENTS_V2
+    assert message.components[0]["content"] == "edited"
+
     with pytest.raises(ScenarioHarnessError, match="a layout has no content"):
         messages.edit(
             message=message,
@@ -543,7 +548,7 @@ def test_a_layout_cannot_become_plain_text(flags: dict[str, int]) -> None:
             files={},
         )
     assert (message.flags, message.content) == (IS_COMPONENTS_V2, "")
-    assert message.components[0]["content"] == "layout"
+    assert message.components[0]["content"] == "edited"
 
 
 async def test_channel_message_with_a_file(booted_app: BootedApp) -> None:

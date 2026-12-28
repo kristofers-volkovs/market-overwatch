@@ -73,7 +73,7 @@ A message with the flag `IS_COMPONENTS_V2`, as `/overwatch list` sends.
 | Discord accepts the bot's list, question and empty list, and stores them as sent | confirmed 2026-12-28: Discord's API answered so to `make discord-contract` | `stored_components` in `state.py` |
 | Headings (`##`, `###`), small text (`-#`) and `[text](url)` in a text | documented: `components/reference`; their sizes are ASSUMED | `drawLines`, `MARKS` in `page.js` |
 | A button with an emoji and no label is an icon, without a tooltip | ASSUMED; Discord's API accepts it, confirmed 2026-12-28 by `make discord-contract` | `drawButton` in `page.js` |
-| Links in a layout get no preview | ASSUMED | `drawTopLevelComponent` in `page.js` |
+| Links in a layout get no preview | ASSUMED | `drawComponent` in `page.js` |
 | A container is a box with a coloured left edge; its width | ASSUMED | `.container` in `page.css` |
 
 ## Commands

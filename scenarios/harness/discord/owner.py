@@ -287,11 +287,12 @@ class ShownMessage:
         """
         await self.__session.close_open_lists()
         nodes = self.__buttons if below is None else await self.__buttons_below(below)
+        place = "the message" if below is None else f"the row of {below!r}"
         buttons = await shown_buttons(nodes)
         number = position_of(
             name=label,
             names=[button.label for button in buttons],
-            place="the message's buttons" if below is None else f"the row of {below!r}",
+            place=f"the buttons of {place}",
         )
         if buttons[number].disabled:
             shown = ", ".join(
@@ -299,7 +300,7 @@ class ShownMessage:
                 for button in buttons
             )
             raise ScenarioHarnessError(
-                f"button {label!r} is disabled; the message has: {shown}"
+                f"button {label!r} is disabled; {place} has: {shown}"
             )
         return await self.__interact(
             action=f"button {label!r}",

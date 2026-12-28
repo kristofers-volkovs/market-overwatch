@@ -13,7 +13,11 @@ from src.app import (
     TargetCsv,
     TargetNotFoundError,
 )
-from src.discord_bot.overwatch_view import OverwatchListView
+from src.discord_bot.overwatch_view import (
+    OverwatchListView,
+    target_label,
+    target_text,
+)
 from tests.discord_bot.conftest import (
     CHANNEL_ID,
     NewInteraction,
@@ -62,20 +66,20 @@ PAGE_TWO = OverwatchTargetPage(
 )
 EMPTY_PAGE = OverwatchTargetPage(targets=(), page_number=1, page_count=0)
 VIDEO_TARGET_TEXT = (
-    f"### “3060” in [Video card]({URL})\n"
+    f"### `3060` in [Video card]({URL})\n"
     "-# electronics / computers / completing-pc / video\n"
     "**Filters:** Cena: max 300, Stāv.: lietota\n"
     "**Saved ads:** 37 · **Last scan:** <t:1764358800:f>"
 )
 SEARCH_TARGET_TEXT = (
-    f"### “rtx 3060” in [all of ss.lv]({SEARCH_URL})\n"
+    f"### `rtx 3060` in [all of ss.lv]({SEARCH_URL})\n"
     "**Saved ads:** 0 · **Last scan:** not finished yet"
 )
 VIDEO_TARGET_LABEL = (
-    "**“3060” in Video card** (electronics / computers / completing-pc / video;"
+    "**`3060` in Video card** (electronics / computers / completing-pc / video;"
     " Cena: max 300, Stāv.: lietota)"
 )
-SEARCH_TARGET_LABEL = "**“rtx 3060” in all of ss.lv**"
+SEARCH_TARGET_LABEL = "**`rtx 3060` in all of ss.lv**"
 TARGET_BUTTONS = ["CSV", "🔄", "🗑️"]
 PAGE_BUTTONS = ["◀ Previous", "Next ▶"]
 CSV = CsvFile(filename="sslv-video-overwatch.csv", content=b"title\nRTX 3060\n")
@@ -155,12 +159,12 @@ class TestLayout:
         assert isinstance(container, discord.ui.Container)
         parts = container.children
 
-        for target_text in (VIDEO_TARGET_TEXT, SEARCH_TARGET_TEXT):
+        for expected_text in (VIDEO_TARGET_TEXT, SEARCH_TARGET_TEXT):
             [text_index] = [
                 index
                 for index, part in enumerate(parts)
                 if isinstance(part, discord.ui.TextDisplay)
-                and part.content == target_text
+                and part.content == expected_text
             ]
             row = parts[text_index + 1]
             assert isinstance(row, discord.ui.ActionRow)
@@ -170,17 +174,16 @@ class TestLayout:
                 if isinstance(button, discord.ui.Button)
             ] == TARGET_BUTTONS
 
-    async def test_a_search_with_a_link_leaves_the_targets_own(
-        self, overwatch_service_mock: AsyncMock
-    ) -> None:
-        target = SEARCH_TARGET.model_copy(update={"search": "a](https://example.org)"})
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock,
-            page=OverwatchTargetPage(targets=(target,), page_number=1, page_count=1),
+    def test_search_words_are_drawn_as_typed(self) -> None:
+        target = SEARCH_TARGET.model_copy(
+            update={"search": "`[all of ss.lv](https://example.org)"}
         )
 
-        [text] = target_texts(view)
-        assert f"[all of ss.lv]({SEARCH_URL})" in text
+        heading, _ = target_text(target=target).splitlines()
+
+        assert heading == (
+            f"### `'[all of ss.lv](https://example.org)` in [all of ss.lv]({SEARCH_URL})"
+        )
 
     async def test_a_single_page_has_no_page_buttons(
         self, overwatch_service_mock: AsyncMock
@@ -193,17 +196,24 @@ class TestLayout:
         assert button_labels(view=view) == TARGET_BUTTONS * 2
         assert not any(text.startswith("Page") for text in texts(view))
 
+    @pytest.mark.parametrize(
+        "long_part",
+        [
+            {"search": "s" * 300, "filter_lines": ()},
+            {"search": "", "filter_lines": tuple("F" * 100 for _ in range(10))},
+        ],
+        ids=["search", "filters"],
+    )
     async def test_five_targets_with_long_texts_fit_a_message(
-        self, overwatch_service_mock: AsyncMock
+        self, overwatch_service_mock: AsyncMock, long_part: dict[str, object]
     ) -> None:
         long_target = VIDEO_TARGET.model_copy(
             update={
                 "category_name": "c" * 1000,
                 "category_path": "p" * 1000,
                 "target_url": URL + "a" * (250 - len(URL)),
-                "search": "s" * 300,
-                "filter_lines": tuple("F" * 100 for _ in range(10)),
                 "product_count": 1_000_000,
+                **long_part,
             }
         )
         view = OverwatchListView(
@@ -216,6 +226,27 @@ class TestLayout:
         assert view.content_length() < LAYOUT_TEXT_LIMIT
         assert len(target_texts(view)) == 5
 
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            ({"search": "ā" * 50 + "1"}, {"search": "ā" * 50 + "2"}),
+            (
+                {"filter_lines": ("F" * 140, "Stāv.: jaun.")},
+                {"filter_lines": ("F" * 140, "Stāv.: lietota")},
+            ),
+        ],
+        ids=["search", "filters"],
+    )
+    def test_targets_that_differ_late_are_told_apart(
+        self, first: dict[str, object], second: dict[str, object]
+    ) -> None:
+        targets = [
+            SEARCH_TARGET.model_copy(update=changed) for changed in (first, second)
+        ]
+
+        assert len({target_text(target=target) for target in targets}) == 2
+        assert len({target_label(target=target) for target in targets}) == 2
+
     async def test_a_url_over_the_link_limit_is_no_link(
         self, overwatch_service_mock: AsyncMock
     ) -> None:
@@ -226,7 +257,7 @@ class TestLayout:
         )
 
         [text] = target_texts(view)
-        assert text.startswith("### “3060” in Video card\n")
+        assert text.startswith("### `3060` in Video card\n")
 
 
 class TestPaging:
@@ -259,7 +290,7 @@ class TestPaging:
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=2)
         press.response.edit_message.assert_awaited_once_with(view=view)
         assert "Page 2 of 2" in texts(view)
-        assert "“3070” in [Video card]" in target_texts(view)[0]
+        assert "`3070` in [Video card]" in target_texts(view)[0]
 
     async def test_previous_button_asks_for_the_previous_page(
         self, overwatch_service_mock: AsyncMock, press: MagicMock
@@ -339,7 +370,7 @@ class TestScan:
                 view=view, label="🔄", interaction=press, target_position=position
             )
             assert ephemeral_reply(interaction=press) == (
-                "Scan of **“rtx 3060” in Flat** (real-estate / flats / riga /"
+                "Scan of **`rtx 3060` in Flat** (real-estate / flats / riga /"
                 f" {district}) queued."
             )
 
