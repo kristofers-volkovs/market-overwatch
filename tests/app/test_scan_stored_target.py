@@ -274,9 +274,13 @@ class TestScanStoredTarget:
         await scan(service=target_scan_service, target=second_target)
 
         assert len(await snapshots(session=session)) == 1
-        assert [read["snapshot_id"] for read in await reads(session=session)] == [
-            first_snapshot_id,
-            first_snapshot_id,
+        first_scan, second_scan = await scans(session=session)
+        assert [
+            (read["scan_id"], read["snapshot_id"])
+            for read in await reads(session=session)
+        ] == [
+            (first_scan["id"], first_snapshot_id),
+            (second_scan["id"], first_snapshot_id),
         ]
 
         serve_pages(

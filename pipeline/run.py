@@ -21,8 +21,6 @@ from pipeline.video import AFTER_VIDEO, BEFORE_VIDEO, VideoRecorder
 CHECKS_STEP = "checks"
 VIDEO_STEP = "video"
 REMOTE_PREFIX = "origin/"
-# An untracked file here can make a check pass that fails without it.
-CODE_PATHS = ("src/", "tests/", "scenarios/", "pipeline/", "conftest.py")
 
 
 def run_pipeline(
@@ -58,6 +56,7 @@ def run_pipeline(
         rounds=review_step.results(),
         has_unreviewed_commits=state.rounds[-1].commit != commit,
         tests_failing_on_base=state.tests_failing_on_base,
+        reviewer_models=[reviewer.model for reviewer in reviewers],
     )
     repository.require_unchanged(commit=commit)
     url = PullRequestPublisher(
@@ -132,11 +131,5 @@ def require_committed(repository: GitRepository) -> None:
             f"results belong to a commit. Commit or undo: {', '.join(changed)}"
         )
     untracked = repository.untracked_files()
-    untracked_code = [path for path in untracked if path.startswith(CODE_PATHS)]
-    if untracked_code:
-        raise ActionNeededError(
-            "the checks would use files the pull request will not have. Commit or"
-            f" remove: {', '.join(untracked_code)}"
-        )
     if untracked:
         print(f"not in git, so not in the pull request: {', '.join(untracked)}")

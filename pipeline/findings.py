@@ -1,6 +1,7 @@
 """What reviewers report, in fixed classes, and what became of each finding."""
 
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -74,6 +75,22 @@ class Decision(ReviewModel):
     reason: str = ""
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RoundResult:
+    """A finished round: its findings, each with what the builder decided."""
+
+    number: int
+    findings: list[NumberedFinding]
+    decisions: dict[str, Decision]
+
+    def decided(self, verdict: Verdict) -> list[NumberedFinding]:
+        return [
+            finding
+            for finding in self.findings
+            if self.decisions[finding.id].verdict is verdict
+        ]
+
+
 def describe_finding(finding: NumberedFinding) -> str:
     return "\n".join(
         [
@@ -93,15 +110,15 @@ def decision_problems(
     *,
     findings: Sequence[NumberedFinding],
     decisions: Mapping[str, Decision],
-    earlier_ids: Collection[str],
+    earlier_original_ids: Collection[str],
 ) -> list[str]:
     """Why the round is not decided yet, one line per problem.
 
-    A duplicate may name a finding of this round or, by `earlier_ids`, of one before.
+    A duplicate may name a finding of this round or, by `earlier_original_ids`, of one before.
     """
     known_ids = {finding.id for finding in findings}
     # Not a duplicate itself: two that name each other would leave both undecided.
-    original_ids = set(earlier_ids) | {
+    original_ids = set(earlier_original_ids) | {
         finding_id
         for finding_id, decision in decisions.items()
         if finding_id in known_ids and decision.verdict is not Verdict.DUPLICATE

@@ -84,6 +84,16 @@ class FilterPrompt(discord.ui.View):
         )
         self.add_item(CallbackButton(label="Cancel", on_click=self.cancel))
 
+    async def interaction_check(
+        self, interaction: discord.Interaction[discord.Client], /
+    ) -> bool:
+        """Once confirmed, every further press only gets told so."""
+        if self.__confirmed:
+            await interaction.response.send_message(
+                self.__already_confirmed_reply, ephemeral=True
+            )
+        return not self.__confirmed
+
     @property
     def chosen(self) -> tuple[FilterValue, ...]:
         return tuple(self.__chosen.values())
@@ -188,20 +198,12 @@ class FilterPrompt(discord.ui.View):
     async def confirm(
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
-        if self.__confirmed:
-            await interaction.response.send_message(
-                self.__already_confirmed_reply, ephemeral=True
-            )
-            return
         self.__confirmed = True
-        for child in self.children:
-            if isinstance(child, discord.ui.Select | discord.ui.Button):
-                child.disabled = True
         reply = await self.__submit_filters(filters=self.chosen)
         await interaction.response.edit_message(
             content=reply, view=None, suppress_embeds=True
         )
-        # Not before: a stopped view leaves a second press without an answer.
+        # Not before: discord.py leaves a press on a stopped view without an answer.
         self.stop()
 
     async def cancel(self, *, interaction: discord.Interaction[discord.Client]) -> None:

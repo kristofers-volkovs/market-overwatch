@@ -168,6 +168,27 @@ class TestScanQueue:
         assert queue_tasks() == []
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
 
+    async def test_a_submit_during_or_after_close_is_refused(
+        self, scan_queue: ScanQueue
+    ) -> None:
+        started = asyncio.Event()
+
+        async def submit_when_cancelled() -> None:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                with pytest.raises(RuntimeError, match="closed"):
+                    scan_queue.submit(job=recording_job(name="late", events=[]))
+
+        scan_queue.submit(job=submit_when_cancelled)
+        await asyncio.wait_for(started.wait(), timeout=TIMEOUT_SECONDS)
+        await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
+
+        with pytest.raises(RuntimeError, match="closed"):
+            scan_queue.submit(job=recording_job(name="later", events=[]))
+        assert queue_tasks() == []
+
     async def test_close_when_idle_returns(self, scan_queue: ScanQueue) -> None:
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)

@@ -5,7 +5,7 @@ import pytest
 from pipeline import pull_request
 from pipeline.commands import CommandResult
 from pipeline.errors import ActionNeededError
-from pipeline.findings import Area, Decision, Verdict
+from pipeline.findings import Area, Decision, RoundResult, Verdict
 from pipeline.pull_request import (
     PullRequestPublisher,
     ReviewSummary,
@@ -13,7 +13,6 @@ from pipeline.pull_request import (
     read_description,
     review_section,
 )
-from pipeline.review_prompt import RoundResult
 from tests.pipeline.builders import make_finding, number_finding
 from tests.pipeline.conftest import ThrowawayRepository
 
@@ -43,6 +42,7 @@ def summary_of(
         rounds=[RoundResult(number=1, findings=findings, decisions=decisions)],
         has_unreviewed_commits=has_unreviewed_commits,
         tests_failing_on_base=["test_old"],
+        reviewer_models=["fake-model"],
     )
 
 
@@ -151,7 +151,7 @@ class TestPublish:
         ).publish(
             title="Watch targets",
             body="text",
-            videos=[Path("/output/video/after.webm")],
+            videos=[repository.directory / "output" / "after.webm"],
             draft=draft,
         )
         assert url == URL
@@ -165,7 +165,7 @@ class TestPublish:
             github=github, repository=repository, monkeypatch=monkeypatch
         )
         assert github.actions == ["create", "ready"]
-        assert "\n\n![](/output/video/after.webm)" in body
+        assert f"\n\n![]({repository.directory}/output/after.webm)" in body
 
     def test_a_refused_upload_is_not_opened_twice(
         self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
@@ -175,7 +175,18 @@ class TestPublish:
             github=github, repository=repository, monkeypatch=monkeypatch
         )
         assert github.actions == ["create", "edit", "ready"]
-        assert "- `/output/video/after.webm`" in body
+        assert "- `output/after.webm`" in body
+        assert str(repository.directory) not in body
+
+    def test_unreviewed_fixes_open_a_draft(
+        self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        github = FakeGitHub(is_open=False, takes_files=True)
+        self.publish(
+            github=github, repository=repository, monkeypatch=monkeypatch, draft=True
+        )
+        assert github.actions == ["create"]
+        assert "--draft" in github.commands[-1]
 
     def test_an_open_one_gets_base_and_draft(
         self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
@@ -184,6 +195,6 @@ class TestPublish:
         self.publish(
             github=github, repository=repository, monkeypatch=monkeypatch, draft=True
         )
-        assert github.actions == ["edit", "ready"]
-        assert "--base=main" in github.commands[-2]
-        assert github.commands[-1] == ["ready", "--undo"]
+        assert github.actions == ["ready", "edit"]
+        assert ["ready", "--undo"] in github.commands
+        assert "--base=main" in github.commands[-1]

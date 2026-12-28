@@ -6,7 +6,6 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
 
 from pipeline.errors import ActionNeededError
 from pipeline.git_repository import GitRepository
@@ -70,6 +69,10 @@ def parse_arguments() -> argparse.Namespace:
 def start(
     *, arguments: argparse.Namespace, repository: GitRepository, directory: Path
 ) -> None:
+    if arguments.video is not None and "::" not in arguments.video:
+        raise ActionNeededError(
+            "--video takes one scenario: scenarios/test_<name>.py::test_<name>"
+        )
     if (directory / STATE_FILENAME).exists():
         raise ActionNeededError(f"already started; to start over, remove {directory}")
     review_since = (
@@ -91,8 +94,8 @@ def output_directory(repository: GitRepository) -> Path:
     branch = repository.branch()
     if not branch or branch == DEFAULT_BASE.rpartition("/")[2]:
         raise ActionNeededError("work on a branch of its own, not on main")
-    # No two branches may share a directory, `a/b` and `a-b` included.
-    return OUTPUT_DIRECTORY / quote(branch, safe="")
+    # A path of its own for each branch, as in git.
+    return OUTPUT_DIRECTORY / branch
 
 
 @contextmanager

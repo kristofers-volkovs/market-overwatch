@@ -7,6 +7,13 @@ from pathlib import Path
 from pipeline.commands import run_command
 from pipeline.errors import ActionNeededError
 
+# A file here, or any Python file, can make a check pass that fails without it.
+CODE_DIRECTORIES = ("src/", "tests/", "scenarios/", "pipeline/")
+
+
+def is_code(path: str) -> bool:
+    return path.startswith(CODE_DIRECTORIES) or path.endswith(".py")
+
 
 class GitRepository:
     def __init__(self, *, directory: Path) -> None:
@@ -31,10 +38,12 @@ class GitRepository:
         return (self.directory / found).resolve()
 
     def uncommitted_files(self) -> list[str]:
-        return self.__git("diff", "--name-only", "HEAD").splitlines()
+        """Changed files, and new ones a check could use."""
+        changed = self.__file_names("diff", "--name-only", "HEAD")
+        return changed + [path for path in self.untracked_files() if is_code(path)]
 
     def untracked_files(self) -> list[str]:
-        return self.__git("ls-files", "--others", "--exclude-standard").splitlines()
+        return self.__file_names("ls-files", "--others", "--exclude-standard")
 
     def difference(self, *, since: str, paths: Sequence[str]) -> str:
         return self.__git("diff", since, "HEAD", "--", *paths)
@@ -61,6 +70,10 @@ class GitRepository:
 
     def take_files_from(self, *, commit: str, paths: Sequence[str]) -> None:
         self.__git("checkout", commit, "--", *paths)
+
+    def __file_names(self, command: str, *options: str) -> list[str]:
+        # `-z` keeps names with other letters unquoted.
+        return self.__git(command, "-z", *options).split("\0")[:-1]
 
     def __git(self, *arguments: str) -> str:
         result = run_command(["git", *arguments], directory=self.directory)

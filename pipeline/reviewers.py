@@ -20,11 +20,11 @@ ATTEMPTS = 2
 
 
 class AskReviewer(Protocol):
-    """Runs one session; the result of the command and the answer, empty without one."""
+    """Runs one session, which leaves its answer in `answer_path`."""
 
     def __call__(
         self, *, prompt: str, directory: Path, answer_path: Path
-    ) -> tuple[CommandResult, str]: ...
+    ) -> CommandResult: ...
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -34,9 +34,7 @@ class Reviewer:
     ask: AskReviewer
 
 
-def ask_claude(
-    *, prompt: str, directory: Path, answer_path: Path
-) -> tuple[CommandResult, str]:
+def ask_claude(*, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
     result = run_command(
         [
             "claude",
@@ -61,18 +59,15 @@ def ask_claude(
     try:
         answer = json.dumps(json.loads(result.output)["structured_output"])
     except ValueError, KeyError, TypeError:
-        answer = ""
+        return result
     answer_path.write_text(answer, encoding="utf-8")
-    return result, answer
+    return result
 
 
-def ask_codex(
-    *, prompt: str, directory: Path, answer_path: Path
-) -> tuple[CommandResult, str]:
+def ask_codex(*, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
     schema_path = answer_path.with_suffix(".schema")
     schema_path.write_text(json.dumps(Review.model_json_schema()), encoding="utf-8")
-    answer_path.unlink(missing_ok=True)
-    result = run_command(
+    return run_command(
         [
             "codex",
             "exec",
@@ -88,8 +83,6 @@ def ask_codex(
         standard_input=prompt,
         timeout_seconds=REVIEW_TIMEOUT_SECONDS,
     )
-    answer = answer_path.read_text(encoding="utf-8") if answer_path.exists() else ""
-    return result, answer
 
 
 REVIEWERS = (
@@ -103,17 +96,17 @@ def review_with(
 ) -> Review:
     """The reviewer's findings; no usable answer is an error, never a clean review."""
     log_path = files_stem.with_suffix(".log")
+    answer_path = files_stem.with_suffix(".answer")
     for _ in range(ATTEMPTS):
-        result, answer = reviewer.ask(
-            prompt=prompt,
-            directory=directory,
-            answer_path=files_stem.with_suffix(".answer"),
+        answer_path.unlink(missing_ok=True)
+        result = reviewer.ask(
+            prompt=prompt, directory=directory, answer_path=answer_path
         )
         log_path.write_text(result.everything_printed, encoding="utf-8")
-        if not result.succeeded:
+        if not result.succeeded or not answer_path.exists():
             continue
         try:
-            return Review.model_validate_json(answer)
+            return Review.model_validate_json(answer_path.read_text(encoding="utf-8"))
         except ValidationError:
             continue
     raise ActionNeededError(

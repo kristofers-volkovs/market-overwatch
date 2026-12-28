@@ -12,9 +12,10 @@ from pipeline.git_repository import GitRepository, checkout_with_settings
 
 # More failures than this are no old ones; looking each up on the base takes long.
 MAXIMUM_TESTS_TRIED_ON_BASE = 10
-PYTEST = ("uv", "run", "pytest", "-q", "-rfE")
+# Without a wide terminal pytest cuts the messages of its summary short.
+PYTEST = ("env", "COLUMNS=2000", "uv", "run", "pytest", "-q", "-rfE")
 TESTS_FAILED_EXIT_CODE = 1
-SUMMARY_HEADING = "short test summary info"
+SUMMARY_HEADING = re.compile(r"^=+ short test summary info =+$", re.MULTILINE)
 FAILED_TEST = re.compile(r"^FAILED (.+?)(?: - (.*))?$", re.MULTILINE)
 TEST_ERROR = re.compile(r"^ERROR ", re.MULTILINE)
 
@@ -53,13 +54,12 @@ class CheckRunner:
             for check, result in zip(TEST_CHECKS, results, strict=True)
             if not result.succeeded
         ]
-        failures: dict[str, str] = {}
-        for _, result in failed:
-            failures |= test_failures(result) or {}
-        failing_on_base = self.__failing_on_base(failures)
-        if len(failing_on_base) == len(failures) and all(
-            test_failures(result) for _, result in failed
-        ):
+        messages_per_check = [failure_messages_by_test(result) for _, result in failed]
+        messages: dict[str, str] = {}
+        for messages_of_check in messages_per_check:
+            messages |= messages_of_check
+        failing_on_base = self.__failing_on_base(messages)
+        if all(messages_per_check) and len(failing_on_base) == len(messages):
             return failing_on_base
         problems = [
             self.__describe_failure(check, result=result) for check, result in failed
@@ -100,8 +100,8 @@ class CheckRunner:
     def __log_path(self, check: Check) -> Path:
         return self.__log_directory / f"{check.name}.log"
 
-    def __failing_on_base(self, failures: Mapping[str, str]) -> list[str]:
-        if not failures or len(failures) > MAXIMUM_TESTS_TRIED_ON_BASE:
+    def __failing_on_base(self, messages: Mapping[str, str]) -> list[str]:
+        if not messages or len(messages) > MAXIMUM_TESTS_TRIED_ON_BASE:
             return []
         with checkout_with_settings(
             repository=self.__repository,
@@ -110,19 +110,17 @@ class CheckRunner:
         ) as base:
             return [
                 test
-                for test, message in failures.items()
-                if test_failures(run_command([*PYTEST, test], directory=base.directory))
+                for test, message in messages.items()
+                if failure_messages_by_test(
+                    run_command([*PYTEST, test], directory=base.directory)
+                )
                 == {test: message}
             ]
 
 
-def test_failures(result: CommandResult) -> dict[str, str] | None:
-    """Each failed test with its message; None when anything but a test's own body failed."""
-    _, heading, summary = result.output.rpartition(SUMMARY_HEADING)
-    if (
-        result.exit_code != TESTS_FAILED_EXIT_CODE
-        or not heading
-        or TEST_ERROR.search(summary)
-    ):
-        return None
+def failure_messages_by_test(result: CommandResult) -> dict[str, str]:
+    """Each failed test with its message; empty when anything but a test's own body failed."""
+    *_, summary = SUMMARY_HEADING.split(result.output)
+    if result.exit_code != TESTS_FAILED_EXIT_CODE or TEST_ERROR.search(summary):
+        return {}
     return dict(FAILED_TEST.findall(summary))

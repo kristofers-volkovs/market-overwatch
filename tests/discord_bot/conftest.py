@@ -7,13 +7,14 @@ import discord
 import pytest
 from pytest_mock import MockerFixture
 
-from src.app import OverwatchService
+from src.app import FilterForm, OverwatchService
 from src.discord_bot.filter_view import FilterPrompt
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 
 type NewInteraction = Callable[[], MagicMock]
 
 CHANNEL_ID = 3003
+URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 PRICE = FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT)
 CONDITION = FilterField(
     key="condition",
@@ -112,3 +113,19 @@ def button_labeled(
 ) -> discord.ui.Button[discord.ui.View]:
     [button] = [button for button in buttons(view=view) if button.label == label]
     return button
+
+
+async def dispatch_press(
+    *, view: discord.ui.View, label: str, interaction: MagicMock
+) -> None:
+    """Press a button the way discord.py does: a finished view does not answer."""
+    task = view._dispatch_item(button_labeled(view=view, label=label), interaction)
+    assert task is not None, "the view is finished"
+    await task
+
+
+def with_fields(*, service_mock: AsyncMock) -> None:
+    """The category offers a price and a condition filter."""
+    service_mock.read_filter_form.return_value = FilterForm(
+        target_url=URL, fields=(PRICE, CONDITION)
+    )

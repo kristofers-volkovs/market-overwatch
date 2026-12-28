@@ -17,7 +17,9 @@ DECIDED = {
 class TestDecisionProblems:
     def test_none_when_everything_is_decided(self) -> None:
         assert (
-            decision_problems(findings=FINDINGS, decisions=DECIDED, earlier_ids=[])
+            decision_problems(
+                findings=FINDINGS, decisions=DECIDED, earlier_original_ids=[]
+            )
             == []
         )
 
@@ -48,14 +50,14 @@ class TestDecisionProblems:
         [found] = decision_problems(
             findings=FINDINGS,
             decisions={**DECIDED, finding_id: decision},
-            earlier_ids=[],
+            earlier_original_ids=[],
         )
         assert found.startswith(finding_id)
         assert problem in found
 
     def test_a_missing_entry_has_no_verdict(self) -> None:
         assert decision_problems(
-            findings=[INTRODUCED], decisions={}, earlier_ids=[]
+            findings=[INTRODUCED], decisions={}, earlier_original_ids=[]
         ) == ["1-01: no verdict"]
 
     def test_duplicates_of_each_other_are_both_undecided(self) -> None:
@@ -65,7 +67,7 @@ class TestDecisionProblems:
                 "1-01": Decision(verdict=Verdict.DUPLICATE, reason="1-02"),
                 "1-02": Decision(verdict=Verdict.DUPLICATE, reason="1-01"),
             },
-            earlier_ids=[],
+            earlier_original_ids=[],
         )
         assert [problem.split(":")[0] for problem in problems] == ["1-01", "1-02"]
 
@@ -75,7 +77,7 @@ class TestDecisionProblems:
             decision_problems(
                 findings=[number_finding(make_finding(), finding_id="2-01")],
                 decisions={"2-01": repeated},
-                earlier_ids=["1-01"],
+                earlier_original_ids=["1-01"],
             )
             == []
         )

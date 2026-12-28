@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from pipeline.findings import Decision, NumberedFinding, Verdict
+from pipeline.findings import Decision, NumberedFinding, RoundResult
 
 CHECKLISTS_DIRECTORY = Path(__file__).resolve().parent / "checklists"
 
@@ -15,22 +15,6 @@ class ReviewPass:
 
     name: str
     checklists: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RoundResult:
-    """A finished round: its findings, each with what the builder decided."""
-
-    number: int
-    findings: list[NumberedFinding]
-    decisions: dict[str, Decision]
-
-    def decided(self, verdict: Verdict) -> list[NumberedFinding]:
-        return [
-            finding
-            for finding in self.findings
-            if self.decisions[finding.id].verdict is verdict
-        ]
 
 
 def review_prompt(

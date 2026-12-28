@@ -13,7 +13,7 @@ from src.discord_bot.filter_view import (
 )
 from src.products import FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
-from tests.discord_bot.conftest import NewInteraction, button_labeled, buttons
+from tests.discord_bot.conftest import button_labeled, buttons
 from tests.scrapers.sslv.conftest import read_fixture
 
 if TYPE_CHECKING:
@@ -599,15 +599,13 @@ class TestButtons:
         assert_redrawn(interaction=interaction, prompt=prompt)
         assert prompt.render().endswith("No filters yet.")
 
-    async def test_confirm_submits_the_filters_once_and_becomes_the_reply(
+    async def test_confirm_submits_the_filters_and_becomes_the_reply(
         self,
         prompt: FilterPrompt,
         interaction: MagicMock,
         submit_filters: AsyncMock,
         fields_by_label: dict[str, FilterField],
-        new_interaction: NewInteraction,
     ) -> None:
-        second_interaction = new_interaction()
         await prompt.range_submitted(
             interaction=interaction,
             field=fields_by_label["Cena"],
@@ -617,20 +615,12 @@ class TestButtons:
         interaction.response.reset_mock()
 
         await prompt.confirm(interaction=interaction)
-        await prompt.confirm(interaction=second_interaction)
 
         submit_filters.assert_awaited_once_with(filters=(PRICE_MAX_300,))
         interaction.response.edit_message.assert_awaited_once_with(
             content=SUBMITTED_REPLY, view=None, suppress_embeds=True
         )
-        second_interaction.response.send_message.assert_awaited_once_with(
-            "Already started.", ephemeral=True
-        )
         assert prompt.is_finished()
-        assert all(
-            isinstance(child, discord.ui.Select | discord.ui.Button) and child.disabled
-            for child in prompt.children
-        )
         interaction.response.send_message.assert_not_awaited()
 
     async def test_cancel_removes_the_components(

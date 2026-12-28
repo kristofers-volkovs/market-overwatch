@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pipeline.checks import PYTEST, test_failures
+from pipeline.checks import PYTEST, failure_messages_by_test
 from pipeline.commands import CommandResult, last_lines, run_command
 from pipeline.errors import ActionNeededError
 from pipeline.git_repository import GitRepository, checkout_with_settings
@@ -41,7 +41,7 @@ class VideoRecorder:
                 commit=self.__repository.head_commit(), paths=SCENARIO_PATHS
             )
             result = self.__record(repository=base, filename=BEFORE_VIDEO)
-        if not test_failures(result):
+        if self.__scenario not in failure_messages_by_test(result):
             raise ActionNeededError(
                 f"{self.__scenario} has to fail without the fix, in one of its steps, to"
                 f" show the bug. It did not:\n{last_lines(result.everything_printed)}"

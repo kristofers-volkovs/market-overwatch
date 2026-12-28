@@ -29,6 +29,14 @@ class FakePrograms:
         self.names: list[str] = []
         self.scenario_fails_on_base = True
 
+    def review(
+        self, *, prompt: str, directory: Path, answer_path: Path
+    ) -> CommandResult:
+        del prompt, directory
+        self.names.append("review")
+        answer_path.write_text(Review(findings=[]).model_dump_json(), encoding="utf-8")
+        return PASSED
+
     def run(self, arguments: list[str], *, directory: Path) -> CommandResult:
         *_, last = arguments
         if last.startswith("--record-video="):
@@ -41,13 +49,6 @@ class FakePrograms:
             )
         self.names.append(" ".join(arguments[:3] if arguments[0] == "gh" else [last]))
         return PASSED
-
-
-def review_without_findings(
-    *, prompt: str, directory: Path, answer_path: Path
-) -> tuple[CommandResult, str]:
-    del prompt, directory, answer_path
-    return PASSED, Review(findings=[]).model_dump_json()
 
 
 @pytest.fixture
@@ -79,11 +80,13 @@ def directory(tmp_path: Path, repository: ThrowawayRepository) -> Path:
     return output
 
 
-def run(*, repository: ThrowawayRepository, directory: Path) -> str:
+def run(
+    *, programs: FakePrograms, repository: ThrowawayRepository, directory: Path
+) -> str:
     return run_pipeline(
         repository=repository,
         directory=directory,
-        reviewers=[Reviewer(name="none", model="none", ask=review_without_findings)],
+        reviewers=[Reviewer(name="fake", model="fake-model", ask=programs.review)],
     )
 
 
@@ -91,9 +94,12 @@ class TestRunPipeline:
     def test_every_step_in_order_and_only_once_for_a_commit(
         self, programs: FakePrograms, repository: ThrowawayRepository, directory: Path
     ) -> None:
-        assert run(repository=repository, directory=directory) == URL
+        assert run(programs=programs, repository=repository, directory=directory) == URL
         assert programs.names[:2] == ["lint", "run-db"]
+        assert set(programs.names[2:4]) == {"--ignore=tests/scenarios", "scenarios"}
         assert programs.names[4:] == [
+            "review",
+            "review",
             "after",
             "before",
             "gh pr view",
@@ -101,18 +107,21 @@ class TestRunPipeline:
             "gh pr ready",
         ]
 
+        body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
+        assert "By `fake-model`," in body
+
         programs.names.clear()
-        run(repository=repository, directory=directory)
+        run(programs=programs, repository=repository, directory=directory)
         assert programs.names == ["gh pr view", "gh pr create", "gh pr ready"]
 
     def test_a_new_commit_passes_every_step_again(
         self, programs: FakePrograms, repository: ThrowawayRepository, directory: Path
     ) -> None:
-        run(repository=repository, directory=directory)
+        run(programs=programs, repository=repository, directory=directory)
         programs.names.clear()
         repository.commit_file("code.py", text="value = 3\n")
 
-        run(repository=repository, directory=directory)
+        run(programs=programs, repository=repository, directory=directory)
 
         assert programs.names[0] == "lint"
         assert "after" in programs.names
@@ -123,7 +132,7 @@ class TestRunPipeline:
     ) -> None:
         programs.scenario_fails_on_base = False
         with pytest.raises(ActionNeededError, match="has to fail without the fix"):
-            run(repository=repository, directory=directory)
+            run(programs=programs, repository=repository, directory=directory)
 
     def test_code_outside_git_is_refused(
         self, programs: FakePrograms, repository: ThrowawayRepository, directory: Path
@@ -131,7 +140,7 @@ class TestRunPipeline:
         (repository.directory / "src").mkdir()
         (repository.directory / "src" / "new.py").write_text("", encoding="utf-8")
         with pytest.raises(ActionNeededError, match=r"src/new\.py"):
-            run(repository=repository, directory=directory)
+            run(programs=programs, repository=repository, directory=directory)
         assert programs.names == []
 
     def test_a_change_while_it_runs_voids_the_results(
@@ -147,5 +156,5 @@ class TestRunPipeline:
 
         monkeypatch.setattr(checks, "run_command", run_and_change)
         with pytest.raises(ActionNeededError, match="changed while the pipeline ran"):
-            run(repository=repository, directory=directory)
+            run(programs=programs, repository=repository, directory=directory)
         assert PipelineState.load(directory=directory).passed_at == {}

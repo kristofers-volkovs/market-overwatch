@@ -22,10 +22,12 @@ from tests.discord_bot.conftest import (
     CONDITION_USED,
     PRICE,
     PRICE_MAXIMUM_300,
+    URL,
     NewInteraction,
     confirm_reply,
     original_reply,
     shown_prompt,
+    with_fields,
 )
 
 type ScrapeCallback = Callable[
@@ -33,7 +35,6 @@ type ScrapeCallback = Callable[
     Awaitable[None],
 ]
 
-URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 DISCORD_MESSAGE_LIMIT = 2000
 
@@ -49,12 +50,6 @@ def scrape_service_mock(mocker: MockerFixture) -> AsyncMock:
 @pytest.fixture
 def cog(scrape_service_mock: AsyncMock) -> ScrapeCog:
     return ScrapeCog(scrape_service=scrape_service_mock)
-
-
-def with_fields(*, scrape_service_mock: AsyncMock) -> None:
-    scrape_service_mock.read_filter_form.return_value = FilterForm(
-        target_url=URL, fields=(PRICE, CONDITION)
-    )
 
 
 async def invoke_scrape(
@@ -291,7 +286,7 @@ class TestFilterPrompt:
     async def test_category_with_fields_shows_the_filter_prompt_and_starts_nothing(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
+        with_fields(service_mock=scrape_service_mock)
 
         await invoke_scrape(cog=cog, interaction=interaction)
 
@@ -311,7 +306,7 @@ class TestFilterPrompt:
         interaction: MagicMock,
         component_interaction: MagicMock,
     ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
+        with_fields(service_mock=scrape_service_mock)
         scrape_service_mock.start_scrape.return_value = ScrapeStarted(
             target_url=URL, pages=2, estimated_seconds=124.0
         )
@@ -337,7 +332,7 @@ class TestFilterPrompt:
         interaction: MagicMock,
         component_interaction: MagicMock,
     ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
+        with_fields(service_mock=scrape_service_mock)
         scrape_service_mock.start_scrape.return_value = ScrapeStarted(
             target_url=URL, pages=2, estimated_seconds=124.0
         )
@@ -368,7 +363,7 @@ class TestFilterPrompt:
         interaction: MagicMock,
         component_interaction: MagicMock,
     ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
+        with_fields(service_mock=scrape_service_mock)
         scrape_service_mock.start_scrape.return_value = ScrapeStarted(
             target_url=URL,
             pages=1,
@@ -394,7 +389,7 @@ class TestFilterPrompt:
         component_interaction: MagicMock,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
+        with_fields(service_mock=scrape_service_mock)
         scrape_service_mock.start_scrape.side_effect = FilterFormError(
             "the filters could not be applied"
         )
@@ -419,7 +414,7 @@ class TestFilterPrompt:
         interaction: MagicMock,
         component_interaction: MagicMock,
     ) -> None:
-        with_fields(scrape_service_mock=scrape_service_mock)
+        with_fields(service_mock=scrape_service_mock)
         scrape_service_mock.start_scrape.side_effect = RuntimeError("secret detail")
         await invoke_scrape(cog=cog, interaction=interaction)
 

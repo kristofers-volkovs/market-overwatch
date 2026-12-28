@@ -25,9 +25,13 @@ class ScanQueue:
         # The running scan stays at the head until it ends.
         self.__scans: deque[QueuedScan] = deque()
         self.__task: asyncio.Task[None] | None = None
+        self.__closed = False
 
     def submit(self, *, job: ScanJob, target_id: int | None = None) -> int:
         """Queue the job; the number of jobs ahead of it, the running one included."""
+        # A command still running while the bot shuts down must not start a new task.
+        if self.__closed:
+            raise RuntimeError("the scan queue is closed")
         scans_ahead = len(self.__scans)
         self.__scans.append(QueuedScan(job=job, target_id=target_id))
         if self.__task is None:
@@ -41,7 +45,8 @@ class ScanQueue:
         return any(scan.target_id == target_id for scan in self.__scans)
 
     async def close(self) -> None:
-        """Cancel the running job, drop the waiting ones and wait for the task to end."""
+        """Cancel the running job, drop the waiting ones and wait for the task to end; for good."""
+        self.__closed = True
         task = self.__task
         if task is None:
             return

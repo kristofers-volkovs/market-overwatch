@@ -11,13 +11,14 @@ from pipeline.findings import (
     Decision,
     NumberedFinding,
     Review,
+    RoundResult,
     Verdict,
     decision_problems,
     describe_finding,
 )
 from pipeline.git_repository import GitRepository
-from pipeline.review_prompt import ReviewPass, RoundResult, review_prompt
-from pipeline.reviewers import REVIEWERS, Reviewer, review_with
+from pipeline.review_prompt import ReviewPass, review_prompt
+from pipeline.reviewers import Reviewer, review_with
 from pipeline.state import PipelineState, ReviewRound
 
 MAXIMUM_ROUNDS = 3
@@ -39,7 +40,7 @@ class ReviewStep:
         repository: GitRepository,
         state: PipelineState,
         directory: Path,
-        reviewers: Sequence[Reviewer] = REVIEWERS,
+        reviewers: Sequence[Reviewer],
     ) -> None:
         self.__repository = repository
         self.__state = state
@@ -62,7 +63,6 @@ class ReviewStep:
         since = rounds[-1].commit if rounds else self.__state.review_since
         next_round = ReviewRound(number=len(rounds) + 1, since=since, commit=commit)
         findings = self.__review(next_round, earlier_rounds=results)
-        self.__repository.require_unchanged(commit=commit)
         # Only now: a round whose reviewer failed starts over.
         self.__state.rounds.append(next_round)
         if findings:
@@ -106,6 +106,7 @@ class ReviewStep:
             return self.__review_once(
                 reviewer=reviewer,
                 prompt=prompt,
+                commit=review_round.commit,
                 files_stem=directory
                 / f"{reviewer.name}-{pass_name}-{review_round.commit[:12]}",
             )
@@ -138,7 +139,7 @@ class ReviewStep:
         return difference
 
     def __review_once(
-        self, *, reviewer: Reviewer, prompt: str, files_stem: Path
+        self, *, reviewer: Reviewer, prompt: str, commit: str, files_stem: Path
     ) -> Review:
         """One session's findings, kept so that a failed round repeats only the rest."""
         kept_path = files_stem.with_suffix(".json")
@@ -150,6 +151,7 @@ class ReviewStep:
             directory=self.__repository.directory,
             files_stem=files_stem,
         )
+        self.__repository.require_unchanged(commit=commit)
         kept_path.write_text(review.model_dump_json(indent=2), encoding="utf-8")
         return review
 
@@ -166,8 +168,11 @@ class ReviewStep:
         problems = decision_problems(
             findings=findings,
             decisions=decisions,
-            earlier_ids=[
-                finding.id for earlier in earlier_rounds for finding in earlier.findings
+            earlier_original_ids=[
+                finding_id
+                for earlier in earlier_rounds
+                for finding_id, decision in earlier.decisions.items()
+                if decision.verdict is not Verdict.DUPLICATE
             ],
         )
         if problems:

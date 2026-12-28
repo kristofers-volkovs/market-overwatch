@@ -23,10 +23,13 @@ from tests.discord_bot.conftest import (
     CONDITION_USED,
     PRICE,
     PRICE_MAXIMUM_300,
+    URL,
     NewInteraction,
     confirm_reply,
+    dispatch_press,
     original_reply,
     shown_prompt,
+    with_fields,
 )
 
 type AddCallback = Callable[
@@ -37,7 +40,6 @@ type ListCallback = Callable[
     [OverwatchCog, discord.Interaction[discord.Client]], Awaitable[None]
 ]
 
-URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 URL_ADDED = OverwatchTargetAdded(
     target_id=7, target_url=URL, search="", filter_lines=()
@@ -57,12 +59,6 @@ def cog(overwatch_service_mock: AsyncMock) -> OverwatchCog:
     )
     overwatch_service_mock.add_target.return_value = URL_ADDED
     return OverwatchCog(overwatch_service=overwatch_service_mock)
-
-
-def with_fields(*, overwatch_service_mock: AsyncMock) -> None:
-    overwatch_service_mock.read_filter_form.return_value = FilterForm(
-        target_url=URL, fields=(PRICE, CONDITION)
-    )
 
 
 async def invoke_add(
@@ -233,7 +229,7 @@ class TestAddWithPrompt:
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
     ) -> None:
-        with_fields(overwatch_service_mock=overwatch_service_mock)
+        with_fields(service_mock=overwatch_service_mock)
 
         await invoke_add(cog=cog, interaction=interaction)
 
@@ -253,7 +249,7 @@ class TestAddWithPrompt:
         interaction: MagicMock,
         component_interaction: MagicMock,
     ) -> None:
-        with_fields(overwatch_service_mock=overwatch_service_mock)
+        with_fields(service_mock=overwatch_service_mock)
         overwatch_service_mock.add_target.return_value = OverwatchTargetAdded(
             target_id=7,
             target_url=URL,
@@ -281,46 +277,37 @@ class TestAddWithPrompt:
             " its data will be under /overwatch list."
         )
 
-    async def test_second_add_press_says_already_added(
+    @pytest.mark.parametrize("label", ["Add", "Cancel", "Clear"])
+    async def test_a_press_while_the_target_is_added_only_gets_told_so(
         self,
         new_interaction: NewInteraction,
         cog: OverwatchCog,
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
         component_interaction: MagicMock,
+        label: str,
     ) -> None:
-        with_fields(overwatch_service_mock=overwatch_service_mock)
+        with_fields(service_mock=overwatch_service_mock)
         await invoke_add(cog=cog, interaction=interaction)
         prompt = shown_prompt(interaction=interaction)
         second_interaction = new_interaction()
 
-        await prompt.confirm(interaction=component_interaction)
-        await prompt.confirm(interaction=second_interaction)
+        async def press_again(**_: object) -> OverwatchTargetAdded:
+            await dispatch_press(
+                view=prompt, label=label, interaction=second_interaction
+            )
+            return URL_ADDED
+
+        overwatch_service_mock.add_target.side_effect = press_again
+        await dispatch_press(
+            view=prompt, label="Add", interaction=component_interaction
+        )
 
         overwatch_service_mock.add_target.assert_awaited_once()
         second_interaction.response.send_message.assert_awaited_once_with(
             "Already added.", ephemeral=True
         )
-
-    async def test_a_press_while_the_first_is_answered_reaches_the_prompt(
-        self,
-        cog: OverwatchCog,
-        overwatch_service_mock: AsyncMock,
-        interaction: MagicMock,
-        component_interaction: MagicMock,
-    ) -> None:
-        with_fields(overwatch_service_mock=overwatch_service_mock)
-        await invoke_add(cog=cog, interaction=interaction)
-        prompt = shown_prompt(interaction=interaction)
-
-        async def add_while_the_prompt_listens(**_: object) -> OverwatchTargetAdded:
-            # discord.py drops a press on a finished view without an answer.
-            assert not prompt.is_finished()
-            return URL_ADDED
-
-        overwatch_service_mock.add_target.side_effect = add_while_the_prompt_listens
-        await prompt.confirm(interaction=component_interaction)
-
+        second_interaction.response.edit_message.assert_not_awaited()
         assert confirm_reply(interaction=component_interaction) == URL_ADDED_TEXT
         assert prompt.is_finished()
 
@@ -344,7 +331,7 @@ class TestAddWithPrompt:
         error: Exception,
         reply: str,
     ) -> None:
-        with_fields(overwatch_service_mock=overwatch_service_mock)
+        with_fields(service_mock=overwatch_service_mock)
         overwatch_service_mock.add_target.side_effect = error
         await invoke_add(cog=cog, interaction=interaction)
 

@@ -21,16 +21,17 @@ class ScriptedReviewer:
     def __init__(self) -> None:
         self.findings: list[Finding] = []
         self.answer: str | None = None
+        self.changes_file: Path | None = None
         self.prompts: list[str] = []
 
-    def ask(
-        self, *, prompt: str, directory: Path, answer_path: Path
-    ) -> tuple[CommandResult, str]:
-        del directory, answer_path
+    def ask(self, *, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
+        del directory
         self.prompts.append(prompt)
-        if self.answer is not None:
-            return SUCCESS, self.answer
-        return SUCCESS, Review(findings=self.findings).model_dump_json()
+        answer = self.answer or Review(findings=self.findings).model_dump_json()
+        answer_path.write_text(answer, encoding="utf-8")
+        if self.changes_file is not None:
+            self.changes_file.write_text("changed", encoding="utf-8")
+        return SUCCESS
 
 
 class ReviewedBranch:
@@ -147,3 +148,17 @@ class TestAdvance:
         with pytest.raises(ActionNeededError, match="nothing to review"):
             branch.advance()
         assert branch.reviewer.prompts == []
+
+    def test_a_review_of_a_changed_tree_is_not_kept(
+        self, branch: ReviewedBranch
+    ) -> None:
+        branch.reviewer.changes_file = branch.repository.directory / "code.py"
+        with pytest.raises(ActionNeededError, match="changed while the pipeline ran"):
+            branch.advance()
+        prompts_before = len(branch.reviewer.prompts)
+
+        branch.reviewer.changes_file = None
+        branch.repository.run_git("checkout", "code.py")
+        branch.advance()
+
+        assert len(branch.reviewer.prompts) == prompts_before + 2
