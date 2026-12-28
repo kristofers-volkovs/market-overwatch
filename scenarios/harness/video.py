@@ -8,6 +8,8 @@ from pathlib import Path
 
 from playwright.async_api import Page, ViewportSize
 
+from scenarios.harness.browser import scroll_to_newest_message
+
 STEP_TITLE_MILLISECONDS = 2000
 ACTION_SECONDS = 0.7
 READING_SECONDS = 1.2
@@ -28,7 +30,7 @@ class Narrator:
     async def show_action(self, action: str) -> None:
         pass
 
-    async def leave_time_to_read(self) -> None:
+    async def show_newest_message(self) -> None:
         pass
 
 
@@ -49,7 +51,8 @@ class VideoNarrator(Narrator):
         async with await self.__page.screencast.show_overlay(caption):
             await asyncio.sleep(ACTION_SECONDS)
 
-    async def leave_time_to_read(self) -> None:
+    async def show_newest_message(self) -> None:
+        await scroll_to_newest_message(self.__page)
         await asyncio.sleep(READING_SECONDS)
 
 

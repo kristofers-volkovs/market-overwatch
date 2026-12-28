@@ -15,6 +15,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from scenarios.harness.browser import scroll_to_newest_message
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message, MessageOrigin
 from scenarios.harness.errors import ScenarioHarnessError
@@ -32,9 +33,6 @@ OPTIONAL_SELECT_PICKED_AGAIN = (
 PAGE_SHOWS_REVISION = """
 number => document.body.dataset.problem
     ?? Number(document.body.dataset.revision) >= number
-"""
-SCROLL_TO_NEWEST_MESSAGE = """
-() => { const log = document.getElementById("log"); log.scrollTop = log.scrollHeight; }
 """
 ARIA_LABELS = "nodes => nodes.map(node => node.getAttribute('aria-label'))"
 BUTTONS_OF_NODES = """
@@ -131,13 +129,8 @@ class PageSession:
             )
         await self.wait_until_drawn()
         self.__raise_new_problem(action)
-        await self.show_newest_message()
+        await self.__narrator.show_newest_message()
         return interaction
-
-    async def show_newest_message(self) -> None:
-        """Scroll to it as the client does, and let who watches read it."""
-        await self.browser_page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
-        await self.__narrator.leave_time_to_read()
 
     async def wait_for[Found](
         self,
@@ -369,6 +362,7 @@ class DiscordOwner:
     ) -> None:
         self.__page = page
         self.__address = server.page_url
+        self.__narrator = narrator
         self.__session = PageSession(
             browser_page=page,
             server=server,
@@ -480,7 +474,7 @@ class DiscordOwner:
         await self.__take_screenshot(path=path)
 
     async def __take_screenshot(self, *, path: Path) -> None:
-        await self.__page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
+        await scroll_to_newest_message(self.__page)
         await self.__page.screenshot(path=path, animations="disabled")
 
     async def __next_message(
@@ -504,7 +498,7 @@ class DiscordOwner:
         )
         self.__returned_ids.add(found.id)
         await self.__session.wait_until_drawn()
-        await self.__session.show_newest_message()
+        await self.__narrator.show_newest_message()
         return ShownMessage(session=self.__session, message_id=found.id)
 
     def __menu(self, name: str) -> Locator:
