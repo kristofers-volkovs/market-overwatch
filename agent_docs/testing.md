@@ -6,7 +6,7 @@
 - Real PostgreSQL always. Never SQLite, never mocked database.
 - No test contacts ss.lv or Discord. Ever. ss.lv HTTP faked with `httpx.MockTransport` (in scenarios, `FakeSslvSite`); Discord via mocked `Interaction` or, in scenarios, `FakeDiscordServer`, a local server with its own gateway. `make discord-contract` does contact Discord; it is a command, not a test.
 - Mock only boundary Protocols, never internal implementation details.
-- Fixtures and tests fully typed; `make check` covers `tests/`, `scenarios/` and the root `conftest.py`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
+- Fixtures and tests fully typed; `make check` covers `tests/`, `scenarios/`, `pipeline/` and the root `conftest.py`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
 - `pytest-asyncio` in auto mode, session-scoped loop: write `async def test_...`, no marker needed.
 
 ## Database Fixtures
@@ -66,6 +66,10 @@ Cover what unit tests do not: real `build_app()`, migrations at start, command s
 - `tests/scenarios/` holds the harness's tests that need no page. They run with `make test`, which never starts a browser. Those that need the page are in `scenarios/test_look_alike.py`.
 - `tests/scenarios/` and `scenarios/` share the database `market_overwatch_scenario`, dropped and created anew by every boot: never run the two at the same time, so never `make test` beside `make scenarios`. `uv run pytest tests --ignore=tests/scenarios` may run beside either.
 - `make discord-contract` is the one check that contacts Discord. No test runs it. It empties `scenarios/artifacts/`, runs the scenarios, then posts to a real channel over the REST API, without notification: one message for each rule a channel message can break and whose answer `rules.py` knows, and each distinct message the scenarios recorded. It compares Discord's answers with the fake's and deletes at once whatever was accepted. It needs `DISCORD_CONTRACT_CHANNEL_ID` in `.env` and posts only in a channel whose name ends in `spam-1`. A difference ends it with exit code 1: correct `rules.py`, `state.py` or `server.py` with its test and mark it `Observed <date>`. It cannot check modals, reply deadlines or second replies.
+
+### Recording one
+
+`uv run pytest scenarios/test_ping.py --record-video=ping.webm` records that one scenario, slowed down, with each step's title and each action named (`scenarios/harness/video.py`). `make ship` does this for the pull request. A long scenario takes over a minute this way; keep the file below 10 MB, GitHub's limit.
 
 ### Writing one
 
@@ -168,6 +172,7 @@ Mirrors `src/`:
 | `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
 | `tests/app/` | services, scan queue, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
 | `tests/discord_bot/` | cog callbacks, filter view, list view, notifier |
+| `tests/pipeline/` | the review pipeline on a throwaway git repository, reviewers and `gh` faked |
 | `tests/scenarios/` | the scenario harness without a browser: boot, steps and ss.lv fake (`test_harness.py`), fake Discord (`test_fake_discord.py`), its rules (`test_discord_rules.py`), `make discord-contract` against a mock (`test_discord_contract.py`) |
 
 Every test directory has `__init__.py`.

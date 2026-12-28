@@ -1,4 +1,6 @@
-.PHONY: run run-db stop-db check lint test browser scenarios discord-contract migrations build prod stop
+PYTHON_PATHS := src tests scenarios pipeline conftest.py
+
+.PHONY: run run-db stop-db check lint test browser scenarios ship discord-contract migrations build prod stop
 
 MIGRATION_VERSIONS := src/db/migrations/versions
 
@@ -12,14 +14,14 @@ stop-db:
 	docker compose stop db
 
 check:
-	uv run ruff check src tests scenarios conftest.py --fix
-	uv run ruff format src tests scenarios conftest.py
+	uv run ruff check $(PYTHON_PATHS) --fix
+	uv run ruff format $(PYTHON_PATHS)
 	uv run mypy
 	uv run lint-imports
 
 lint:
-	uv run ruff format --check src tests scenarios conftest.py
-	uv run ruff check src tests scenarios conftest.py
+	uv run ruff format --check $(PYTHON_PATHS)
+	uv run ruff check $(PYTHON_PATHS)
 	uv run mypy
 	uv run lint-imports
 
@@ -31,6 +33,9 @@ browser:
 
 scenarios: run-db
 	uv run pytest scenarios
+
+ship:
+	uv run python -m pipeline
 
 # The artifacts are emptied: messages of a renamed scenario would be sent too.
 discord-contract:

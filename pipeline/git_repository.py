@@ -1,0 +1,75 @@
+"""What the pipeline asks git."""
+
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+
+from pipeline.commands import run_command
+from pipeline.errors import ActionNeededError
+
+
+class GitRepository:
+    def __init__(self, *, directory: Path) -> None:
+        self.directory = directory
+
+    def head_commit(self) -> str:
+        return self.commit_of("HEAD")
+
+    def commit_of(self, revision: str) -> str:
+        return self.__git("rev-parse", "--verify", f"{revision}^{{commit}}")
+
+    def common_commit(self, revision: str) -> str:
+        """The commit where this branch left `revision`."""
+        return self.__git("merge-base", "HEAD", revision)
+
+    def branch(self) -> str:
+        return self.__git("branch", "--show-current")
+
+    def shared_directory(self) -> Path:
+        """The git directory all worktrees of this repository share."""
+        found = self.__git("rev-parse", "--git-common-dir")
+        return (self.directory / found).resolve()
+
+    def uncommitted_files(self) -> list[str]:
+        return self.__git("diff", "--name-only", "HEAD").splitlines()
+
+    def untracked_files(self) -> list[str]:
+        return self.__git("ls-files", "--others", "--exclude-standard").splitlines()
+
+    def difference(self, *, since: str, paths: Sequence[str]) -> str:
+        return self.__git("diff", since, "HEAD", "--", *paths)
+
+    def push(self) -> None:
+        self.__git("push", "--set-upstream", "origin", "HEAD")
+
+    @contextmanager
+    def worktree(self, *, commit: str, directory: Path) -> Generator[GitRepository]:
+        """A second checkout of the repository, removed at the end."""
+        self.__git("worktree", "add", "--detach", str(directory), commit)
+        try:
+            yield GitRepository(directory=directory)
+        finally:
+            self.__git("worktree", "remove", "--force", str(directory))
+
+    def take_files_from(self, *, commit: str, paths: Sequence[str]) -> None:
+        self.__git("checkout", commit, "--", *paths)
+
+    def __git(self, *arguments: str) -> str:
+        result = run_command(["git", *arguments], directory=self.directory)
+        if not result.succeeded:
+            raise ActionNeededError(
+                f"`git {' '.join(arguments)}` failed:\n{result.errors.strip()}"
+            )
+        return result.output.strip()
+
+
+@contextmanager
+def checkout_with_settings(
+    *, repository: GitRepository, commit: str, directory: Path
+) -> Generator[GitRepository]:
+    """A second checkout that finds the database: it has this one's `.env`."""
+    with repository.worktree(commit=commit, directory=directory) as checkout:
+        settings_file = repository.directory / ".env"
+        if settings_file.exists():
+            (directory / ".env").symlink_to(settings_file)
+        yield checkout

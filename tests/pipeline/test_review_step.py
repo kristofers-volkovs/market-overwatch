@@ -1,0 +1,140 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from pipeline.commands import CommandResult
+from pipeline.errors import ActionNeededError
+from pipeline.findings import Finding, Origin, Review, Verdict
+from pipeline.review import MAXIMUM_ROUNDS, ReviewStep
+from pipeline.reviewers import Reviewer
+from pipeline.state import PipelineState
+from tests.pipeline.builders import make_finding
+from tests.pipeline.conftest import ThrowawayRepository
+
+SUCCESS = CommandResult(exit_code=0, output="", errors="")
+
+
+class ScriptedReviewer:
+    """Answers every prompt with `findings`, or with `answer` when that is set."""
+
+    def __init__(self) -> None:
+        self.findings: list[Finding] = []
+        self.answer: str | None = None
+        self.prompts: list[str] = []
+
+    def ask(
+        self, prompt: str, directory: Path, files_stem: Path
+    ) -> tuple[CommandResult, str]:
+        del directory, files_stem
+        self.prompts.append(prompt)
+        if self.answer is not None:
+            return SUCCESS, self.answer
+        return SUCCESS, Review(findings=self.findings).model_dump_json()
+
+
+class ReviewedBranch:
+    """A feature branch, its review step and the one scripted reviewer."""
+
+    def __init__(self, *, repository: ThrowawayRepository, directory: Path) -> None:
+        self.repository = repository
+        self.directory = directory
+        self.reviewer = ScriptedReviewer()
+        self.state = PipelineState(
+            base="main",
+            review_since=repository.common_commit("main"),
+            review_paths=[],
+            video_scenario=None,
+            no_video_reason="nothing to see",
+            fixes_bug=False,
+        )
+        self.step = ReviewStep(
+            repository=repository,
+            state=self.state,
+            directory=directory,
+            reviewers=[Reviewer(name="scripted", ask=self.reviewer.ask)],
+        )
+
+    def decide_all(self, verdict: Verdict, *, reason: str = "because") -> None:
+        path = self.directory / f"round-{len(self.state.rounds)}" / "decisions.json"
+        decided = {
+            finding_id: {"verdict": verdict, "reason": reason}
+            for finding_id in json.loads(path.read_text(encoding="utf-8"))
+        }
+        path.write_text(json.dumps(decided), encoding="utf-8")
+
+
+@pytest.fixture
+def branch(repository: ThrowawayRepository, tmp_path: Path) -> ReviewedBranch:
+    repository.commit_file("code.py", text="value = 2\n")
+    return ReviewedBranch(repository=repository, directory=tmp_path / "output")
+
+
+class TestAdvance:
+    def test_no_finding_settles_the_reviews(self, branch: ReviewedBranch) -> None:
+        branch.step.advance()
+        branch.step.advance()
+        assert len(branch.state.rounds) == 1
+        assert len(branch.reviewer.prompts) == 2  # bugs and quality, once
+        change = branch.directory / "round-1" / "change.diff"
+        assert "+value = 2" in change.read_text(encoding="utf-8")
+
+    def test_undecided_findings_stop_it(self, branch: ReviewedBranch) -> None:
+        branch.reviewer.findings = [make_finding()]
+        with pytest.raises(ActionNeededError, match="round 1 has findings"):
+            branch.step.advance()
+        with pytest.raises(ActionNeededError, match="1-01: no verdict"):
+            branch.step.advance()
+
+    @pytest.mark.parametrize("verdict", [Verdict.REJECTED, Verdict.PRE_EXISTING])
+    def test_nothing_fixed_settles_the_reviews(
+        self, branch: ReviewedBranch, verdict: Verdict
+    ) -> None:
+        branch.reviewer.findings = [make_finding(origin=Origin.PRE_EXISTING)]
+        with pytest.raises(ActionNeededError):
+            branch.step.advance()
+        branch.decide_all(verdict)
+        branch.step.advance()
+        assert len(branch.state.rounds) == 1
+
+    def test_fixes_have_to_be_committed(self, branch: ReviewedBranch) -> None:
+        branch.reviewer.findings = [make_finding()]
+        with pytest.raises(ActionNeededError):
+            branch.step.advance()
+        branch.decide_all(Verdict.FIXED)
+        with pytest.raises(ActionNeededError, match="Commit its fixes"):
+            branch.step.advance()
+
+    def test_the_next_round_sees_only_the_fixes(self, branch: ReviewedBranch) -> None:
+        branch.reviewer.findings = [make_finding(title="value is two")]
+        with pytest.raises(ActionNeededError):
+            branch.step.advance()
+        branch.decide_all(Verdict.FIXED, reason="now three")
+        branch.repository.commit_file("code.py", text="value = 3\n")
+        branch.reviewer.findings = []
+        branch.step.advance()
+        change = (branch.directory / "round-2" / "change.diff").read_text("utf-8")
+        assert "-value = 2" in change
+        assert "+value = 3" in change
+        assert "value is two [fixed] now three" in branch.reviewer.prompts[-1]
+
+    def test_the_last_round_leaves_its_fixes_unreviewed(
+        self, branch: ReviewedBranch
+    ) -> None:
+        branch.reviewer.findings = [make_finding()]
+        for number in range(MAXIMUM_ROUNDS):
+            with pytest.raises(ActionNeededError):
+                branch.step.advance()
+            branch.decide_all(Verdict.FIXED)
+            branch.repository.commit_file("code.py", text=f"value = {number + 10}\n")
+        branch.step.advance()
+        assert len(branch.state.rounds) == MAXIMUM_ROUNDS
+        assert branch.step.has_unreviewed_commits()
+
+    def test_an_unusable_answer_is_no_clean_review(
+        self, branch: ReviewedBranch
+    ) -> None:
+        branch.reviewer.answer = "looks good to me"
+        with pytest.raises(ActionNeededError, match="gave no usable review"):
+            branch.step.advance()
+        assert branch.state.rounds == []

@@ -24,6 +24,9 @@ htmlcov/
 # Screenshots and messages the scenarios leave
 scenarios/artifacts/
 
+# State, reviews, logs and videos of the review pipeline
+pipeline_output/
+
 # Git worktrees
 .worktrees/
 
