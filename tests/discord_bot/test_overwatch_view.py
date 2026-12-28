@@ -76,10 +76,10 @@ SEARCH_TARGET_TEXT = (
     "**Saved ads:** 0 · **Last scan:** not finished yet"
 )
 VIDEO_TARGET_LABEL = (
-    "**`3060` in Video card** (electronics / computers / completing-pc / video;"
+    "`3060` in **Video card** (electronics / computers / completing-pc / video;"
     " Cena: max 300, Stāv.: lietota)"
 )
-SEARCH_TARGET_LABEL = "**`rtx 3060` in all of ss.lv**"
+SEARCH_TARGET_LABEL = "`rtx 3060` in **all of ss.lv**"
 TARGET_BUTTONS = ["CSV", "🔄", "🗑️"]
 PAGE_BUTTONS = ["◀ Previous", "Next ▶"]
 CSV = CsvFile(filename="sslv-video-overwatch.csv", content=b"title\nRTX 3060\n")
@@ -174,7 +174,7 @@ class TestLayout:
                 if isinstance(button, discord.ui.Button)
             ] == TARGET_BUTTONS
 
-    def test_search_words_are_drawn_as_typed(self) -> None:
+    def test_search_words_cannot_become_a_link(self) -> None:
         target = SEARCH_TARGET.model_copy(
             update={"search": "`[all of ss.lv](https://example.org)"}
         )
@@ -229,10 +229,10 @@ class TestLayout:
     @pytest.mark.parametrize(
         ("first", "second"),
         [
-            ({"search": "ā" * 50 + "1"}, {"search": "ā" * 50 + "2"}),
+            ({"search": "ā" * 99 + "1"}, {"search": "ā" * 99 + "2"}),
             (
-                {"filter_lines": ("F" * 140, "Stāv.: jaun.")},
-                {"filter_lines": ("F" * 140, "Stāv.: lietota")},
+                {"search": "", "filter_lines": ("F" * 199 + "1",)},
+                {"search": "", "filter_lines": ("F" * 199 + "2",)},
             ),
         ],
         ids=["search", "filters"],
@@ -370,7 +370,7 @@ class TestScan:
                 view=view, label="🔄", interaction=press, target_position=position
             )
             assert ephemeral_reply(interaction=press) == (
-                "Scan of **`rtx 3060` in Flat** (real-estate / flats / riga /"
+                "Scan of `rtx 3060` in **Flat** (real-estate / flats / riga /"
                 f" {district}) queued."
             )
 

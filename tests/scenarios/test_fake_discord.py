@@ -527,6 +527,15 @@ async def test_edit_sets_and_clears_suppress_embeds(booted_app: BootedApp) -> No
     assert prompt.flags == EPHEMERAL
 
 
+def test_an_edit_that_repeats_the_flags_fills_a_deferred_reply() -> None:
+    messages = MessageStore(snowflakes=SnowflakeSource())
+    message = messages.defer(flags=EPHEMERAL, command_label=None)
+    messages.edit(
+        message=message, payload={"content": "filled", "flags": message.flags}, files={}
+    )
+    assert message.flags == EPHEMERAL
+
+
 @pytest.mark.parametrize("flags", [{}, {"flags": 0}], ids=["no flags", "flags 0"])
 def test_an_edited_layout_stays_a_layout(flags: dict[str, int]) -> None:
     messages = MessageStore(snowflakes=SnowflakeSource())

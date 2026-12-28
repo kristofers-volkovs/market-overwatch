@@ -67,7 +67,7 @@ async def test_overwatch_list_of_many(app: ScenarioApp) -> None:
 
     async with app.step("3. the scan icon below the third target scans that one"):
         queued = await listing.click(label="🔄", below=SEARCHES[1])
-        assert queued.content == f"Scan of **`{SEARCHES[1]}` in all of ss.lv** queued."
+        assert queued.content == f"Scan of `{SEARCHES[1]}` in **all of ss.lv** queued."
         await app.wait_for_scans_to_end()
         async with app.session_factory() as session:
             scanned_search = await session.scalar(

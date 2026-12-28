@@ -58,23 +58,26 @@ def shortened_filters(*, target: OverwatchTargetSummary) -> str:
     return shorten(text=", ".join(target.filter_lines), limit=MAX_LIST_FILTERS_LENGTH)
 
 
-def target_name(*, target: OverwatchTargetSummary, linked: bool) -> str:
-    """`Video card`, or the search words as code, then `in Video card`."""
-    name = shorten(
+def shortened_category_name(*, target: OverwatchTargetSummary) -> str:
+    return shorten(
         text=target.category_name or "all of ss.lv", limit=MAX_LIST_CATEGORY_LENGTH
     )
-    if linked and len(target.target_url) <= MAX_LINKED_URL_LENGTH:
-        name = f"[{name}]({target.target_url})"
+
+
+def with_search(*, target: OverwatchTargetSummary, category: str) -> str:
+    """The category, as it is to be shown, after the search words when there are any."""
     if not target.search:
-        return name
+        return category
     search = shorten(text=target.search, limit=MAX_LIST_SEARCH_LENGTH)
     # As code nothing in the words is drawn as a link or other markup.
-    return f"`{search.replace('`', "'")}` in {name}"
+    return f"`{search.replace('`', "'")}` in {category}"
 
 
 def target_label(*, target: OverwatchTargetSummary) -> str:
     """The name with category and filters, which tell two targets of one name apart."""
-    name = f"**{target_name(target=target, linked=False)}**"
+    name = with_search(
+        target=target, category=f"**{shortened_category_name(target=target)}**"
+    )
     details = [shortened_category_path(target=target), shortened_filters(target=target)]
     shown_details = "; ".join(filter(None, details))
     return f"{name} ({shown_details})" if shown_details else name
@@ -82,7 +85,10 @@ def target_label(*, target: OverwatchTargetSummary) -> str:
 
 def target_text(*, target: OverwatchTargetSummary) -> str:
     """The linked name, where on ss.lv it is, its filters, and what is saved of it."""
-    lines = [f"### {target_name(target=target, linked=True)}"]
+    category = shortened_category_name(target=target)
+    if len(target.target_url) <= MAX_LINKED_URL_LENGTH:
+        category = f"[{category}]({target.target_url})"
+    lines = [f"### {with_search(target=target, category=category)}"]
     if target.category_path:
         lines.append(f"-# {shortened_category_path(target=target)}")
     if target.filter_lines:

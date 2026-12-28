@@ -243,11 +243,12 @@ class MessageStore:
                 name: content for name, content in kept_files.items() if name in listed
             }
         edited_files = kept_files | files
-        flags = message.flags & ~LOADING
+        flags = message.flags
         if "flags" in payload:
             sent_flags: int = payload["flags"] or 0
             check_flags(flags=sent_flags & ~message.flags, allowed=EDIT_FLAGS)
             flags = flags & ~SUPPRESS_EMBEDS | sent_flags
+        flags &= ~LOADING
         edited: dict[str, Any] = {
             "content": message.content,
             "components": message.components,

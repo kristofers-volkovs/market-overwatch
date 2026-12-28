@@ -818,7 +818,7 @@ async def test_a_video_is_recorded(
 
 
 async def test_a_button_below_a_text(app: ScenarioApp) -> None:
-    """Of two buttons with one label the one in the row right after a text is clicked."""
+    """Of several buttons with one label the one in the row right after a text is clicked."""
     pressed: list[str] = []
 
     async def record(*, interaction: BotInteraction, name: str) -> None:
@@ -836,6 +836,13 @@ async def test_a_button_below_a_text(app: ScenarioApp) -> None:
             view.add_item(discord.ui.TextDisplay(f"the {name}"))
             button = CallbackButton(label=label, on_click=partial(record, name=name))
             view.add_item(discord.ui.ActionRow(button))
+        view.add_item(discord.ui.TextDisplay("the fifth"))
+        view.add_item(discord.ui.Separator())
+        off = CallbackButton(
+            label="Off", on_click=partial(record, name="off"), disabled=True
+        )
+        view.add_item(discord.ui.TextDisplay("the sixth"))
+        view.add_item(discord.ui.ActionRow(off))
         view.add_item(discord.ui.TextDisplay("the end"))
         await interaction.response.send_message(view=view)
 
@@ -845,9 +852,14 @@ async def test_a_button_below_a_text(app: ScenarioApp) -> None:
     for below, error in (
         ("third", "no 'Press' in the buttons of the row of 'third'; it has: Other"),
         ("the end", "no 'Press' in the buttons of the row of 'the end'"),
-        ("the", "5 texts with 'the'"),
-        ("fifth", "0 texts with 'fifth'"),
+        ("fifth", "no 'Press' in the buttons of the row of 'fifth'"),
+        ("the", "7 texts with 'the'"),
+        ("seventh", "0 texts with 'seventh'"),
     ):
         with pytest.raises(ScenarioHarnessError, match=error):
             await message.click(label="Press", below=below)
     assert pressed == ["second"]
+    with pytest.raises(
+        ScenarioHarnessError, match=r"the row of 'sixth' has: Off \(disabled\)$"
+    ):
+        await message.click(label="Off", below="sixth")
