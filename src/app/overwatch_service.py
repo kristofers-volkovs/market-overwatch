@@ -38,7 +38,7 @@ from src.db.repositories.protocols import (
     ScanRepositoryProtocol,
     SnapshotRepositoryProtocol,
 )
-from src.products import FilterValue, Product
+from src.products import FilterValue, GenericProduct, Product
 from src.scrapers.protocols import ScanTarget
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,16 @@ def is_same_target(*, first: ScanTarget, second: ScanTarget) -> bool:
         and first.search == second.search
         and comparable_filters(target=first) == comparable_filters(target=second)
     )
+
+
+def category_name(*, product_class: type[Product], category_path: str) -> str:
+    """`Video card` from the class, else `Computers / pc` from `electronics/computers/pc`."""
+    if product_class is not GenericProduct:
+        return product_class.product_type.replace("_", " ").capitalize()
+    # The last part alone may say little: a district, or `all`.
+    top_category, _, parts_below = category_path.partition("/")
+    name = parts_below or top_category
+    return name.replace("/", " / ").replace("-", " ").capitalize()
 
 
 class OverwatchService:
@@ -171,16 +181,17 @@ class OverwatchService:
                 session=session, target_ids=page_target_ids
             )
         summaries = []
-        for number, target in enumerate(page_targets, start=first_index + 1):
+        for target in page_targets:
             product_class = self.__scraper_registry.product_class(
                 source=target.source, category_path=target.category_path
             )
             summaries.append(
                 OverwatchTargetSummary(
                     target_id=target.id,
-                    number=number,
-                    product_type=product_class.product_type,
-                    product_category=product_class.product_category,
+                    category_name=category_name(
+                        product_class=product_class, category_path=target.category_path
+                    ),
+                    category_path=target.category_path,
                     target_url=target.display_url,
                     search=target.search,
                     filter_lines=filter_lines(

@@ -1,10 +1,12 @@
 """Shared Discord fixtures: mocked Interactions in one channel."""
 
 from collections.abc import Callable
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from discord.ui.view import BaseView
 from pytest_mock import MockerFixture
 
 from src.app import FilterForm, OverwatchService
@@ -104,14 +106,25 @@ def confirm_reply(*, interaction: MagicMock) -> str:
     return content
 
 
-def buttons(*, view: discord.ui.View) -> list[discord.ui.Button[discord.ui.View]]:
-    return [child for child in view.children if isinstance(child, discord.ui.Button)]
+def buttons(*, view: BaseView) -> list[discord.ui.Button[Any]]:
+    return [
+        child for child in view.walk_children() if isinstance(child, discord.ui.Button)
+    ]
 
 
-def button_labeled(
-    *, view: discord.ui.View, label: str
-) -> discord.ui.Button[discord.ui.View]:
-    [button] = [button for button in buttons(view=view) if button.label == label]
+def button_label(button: discord.ui.Button[Any]) -> str:
+    """The label, or the emoji of a button that is only an icon."""
+    return button.label or str(button.emoji)
+
+
+def button_labels(*, view: BaseView) -> list[str]:
+    return [button_label(button) for button in buttons(view=view)]
+
+
+def button_labeled(*, view: BaseView, label: str) -> discord.ui.Button[Any]:
+    [button] = [
+        button for button in buttons(view=view) if button_label(button) == label
+    ]
     return button
 
 

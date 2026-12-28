@@ -7,6 +7,8 @@ from scenarios.harness.discord.rules import (
     CHANNEL_MESSAGE_FLAGS,
     DEFERRED_REPLY_FLAGS,
     EDIT_FLAGS,
+    IS_COMPONENTS_V2,
+    IS_VOICE_MESSAGE,
     REPLY_FLAGS,
     SUBCOMMAND,
     SUBCOMMAND_GROUP,
@@ -394,10 +396,10 @@ def test_modal_with_no_or_six_components(count: int) -> None:
 @pytest.mark.parametrize(
     ("allowed", "accepted"),
     [
-        pytest.param(CHANNEL_MESSAGE_FLAGS, {4, 4096}, id="message"),
-        pytest.param(REPLY_FLAGS, {4, 64, 4096}, id="reply"),
+        pytest.param(CHANNEL_MESSAGE_FLAGS, {4, 4096, 32768}, id="message"),
+        pytest.param(REPLY_FLAGS, {4, 64, 4096, 32768}, id="reply"),
         pytest.param(DEFERRED_REPLY_FLAGS, {64}, id="deferred reply"),
-        pytest.param(EDIT_FLAGS, {4}, id="edit"),
+        pytest.param(EDIT_FLAGS, {4, 32768}, id="edit"),
     ],
 )
 def test_flags(allowed: int, accepted: set[int]) -> None:
@@ -411,20 +413,57 @@ def test_flags(allowed: int, accepted: set[int]) -> None:
                 check_flags(flags=flag, allowed=allowed)
 
 
+def test_a_voice_message_is_not_supported_by_the_look_alike() -> None:
+    assert CHANNEL_MESSAGE_FLAGS & IS_VOICE_MESSAGE
+    with pytest.raises(ScenarioHarnessError, match="not supported by the look-alike"):
+        check_flags(flags=IS_VOICE_MESSAGE | 4, allowed=CHANNEL_MESSAGE_FLAGS)
+
+
+def layout(*components: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    return {"flags": IS_COMPONENTS_V2, "components": list(components)} | changes
+
+
+def text_display(content: str = "text") -> dict[str, Any]:
+    return {"type": 10, "content": content}
+
+
+def container(*components: dict[str, Any]) -> dict[str, Any]:
+    return {"type": 17, "components": list(components)}
+
+
+def test_a_layout_of_texts_separators_and_buttons() -> None:
+    check_message(
+        payload=layout(
+            text_display(), container(text_display(), {"type": 14}, row(button()))
+        ),
+        has_files=False,
+    )
+
+
 @pytest.mark.parametrize(
-    ("flag", "allowed"),
+    ("payload", "match"),
     [
-        pytest.param(8192, CHANNEL_MESSAGE_FLAGS, id="voice message"),
-        pytest.param(32768, REPLY_FLAGS, id="components v2"),
-        pytest.param(32768, EDIT_FLAGS, id="components v2 on an edit"),
+        (layout(text_display(), content="text"), "no content"),
+        (layout(), "at least one component"),
+        (layout(container(*[text_display()] * 40)), "components is at most 40"),
+        (layout(*[text_display("x" * 2001)] * 2), "texts is at most 4000"),
+        (layout(container(container(text_display()))), "unknown component type"),
+        (layout(container()), "at least one component"),
+        (layout(row(button(1)), container(row(button(1)))), "a row Discord refuses"),
+    ],
+    ids=[
+        "content",
+        "empty",
+        "components",
+        "texts",
+        "nested containers",
+        "empty container",
+        "custom id",
     ],
 )
-def test_flags_discord_allows_but_the_look_alike_does_not_support(
-    flag: int, allowed: int
-) -> None:
-    assert allowed & flag
-    with pytest.raises(ScenarioHarnessError, match="not supported by the look-alike"):
-        check_flags(flags=flag | 4, allowed=allowed)
+def test_a_broken_layout(payload: dict[str, Any], match: str) -> None:
+    with pytest.raises(ScenarioHarnessError, match=match):
+        check_message(payload=payload, has_files=False)
 
 
 @pytest.mark.parametrize(

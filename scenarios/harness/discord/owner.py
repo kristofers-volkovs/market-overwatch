@@ -16,6 +16,7 @@ from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from scenarios.harness.browser import scroll_to_newest_message
+from scenarios.harness.discord.rules import layout_texts, with_nested
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message, MessageOrigin
 from scenarios.harness.errors import ScenarioHarnessError
@@ -239,6 +240,11 @@ class ShownMessage:
         return self.__message.content
 
     @property
+    def texts(self) -> list[str]:
+        """The texts of a layout as the bot sent them, from the server."""
+        return layout_texts(with_nested(self.__message.components))
+
+    @property
     def ephemeral(self) -> bool:
         return self.__message.ephemeral
 
@@ -253,7 +259,8 @@ class ShownMessage:
     async def text(self) -> str:
         """As the page shows it: the text, marks of link previews and attachments."""
         await self.__session.wait_until_drawn()
-        return await self.__node.locator(".body").inner_text()
+        shown = await self.__node.locator(".body, .text-display").all_inner_texts()
+        return "\n".join(filter(None, shown))
 
     async def has_components(self) -> bool:
         await self.__session.wait_until_drawn()
@@ -261,8 +268,7 @@ class ShownMessage:
 
     async def buttons(self) -> list[ShownButton]:
         await self.__session.wait_until_drawn()
-        shown = await self.__buttons.evaluate_all(BUTTONS_OF_NODES)
-        return [ShownButton(**button) for button in shown]
+        return await shown_buttons(self.__buttons)
 
     async def options(self, *, placeholder: str) -> list[str]:
         """The labels a select offers when opened."""
@@ -273,14 +279,20 @@ class ShownMessage:
         await select.click()
         return labels
 
-    async def click(self, *, label: str) -> ShownMessage:
-        """Click a button; the message the bot answered with, or else this one."""
+    async def click(self, *, label: str, below: str | None = None) -> ShownMessage:
+        """Click a button; the message the bot answered with, or else this one.
+
+        `below` tells buttons of one label apart: only the row right after that text of
+        a layout counts.
+        """
         await self.__session.close_open_lists()
-        buttons = await self.buttons()
+        nodes = self.__buttons if below is None else await self.__buttons_below(below)
+        place = "the message" if below is None else f"the row of {below!r}"
+        buttons = await shown_buttons(nodes)
         number = position_of(
             name=label,
             names=[button.label for button in buttons],
-            place="the message's buttons",
+            place=f"the buttons of {place}",
         )
         if buttons[number].disabled:
             shown = ", ".join(
@@ -288,11 +300,11 @@ class ShownMessage:
                 for button in buttons
             )
             raise ScenarioHarnessError(
-                f"button {label!r} is disabled; the message has: {shown}"
+                f"button {label!r} is disabled; {place} has: {shown}"
             )
         return await self.__interact(
             action=f"button {label!r}",
-            perform=self.__buttons.nth(number).click,
+            perform=nodes.nth(number).click,
             nothing_sent="the page sent nothing",
         )
 
@@ -314,6 +326,18 @@ class ShownMessage:
                 OPTIONAL_SELECT_PICKED_AGAIN if is_optional else SAME_OPTION_PICKED
             ),
         )
+
+    async def __buttons_below(self, text: str) -> Locator:
+        """The buttons of the row that follows the layout's only text with `text`."""
+        shown_texts = self.__components.locator(".text-display")
+        texts = await shown_texts.all_inner_texts()
+        matching = [number for number, shown in enumerate(texts) if text in shown]
+        if len(matching) != 1:
+            raise ScenarioHarnessError(
+                f"{len(matching)} texts with {text!r}; the layout has: {texts}"
+            )
+        row = shown_texts.nth(matching[0]).locator("xpath=following-sibling::*[1]")
+        return row.and_(self.__components.locator(".row")).get_by_role("button")
 
     @property
     def __buttons(self) -> Locator:
@@ -532,6 +556,11 @@ async def aria_labels(nodes: Locator) -> list[str]:
 async def node_named(*, nodes: Locator, name: str, place: str) -> Locator:
     names = await aria_labels(nodes)
     return nodes.nth(position_of(name=name, names=names, place=place))
+
+
+async def shown_buttons(nodes: Locator) -> list[ShownButton]:
+    shown = await nodes.evaluate_all(BUTTONS_OF_NODES)
+    return [ShownButton(**button) for button in shown]
 
 
 def position_of(*, name: str, names: Sequence[str], place: str) -> int:

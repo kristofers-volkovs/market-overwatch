@@ -390,7 +390,7 @@ class TestList:
             "No overwatch targets. Add one with /overwatch add."
         )
 
-    async def test_a_page_sends_the_rendered_list_and_its_view_ephemerally(
+    async def test_a_page_sends_its_view_ephemerally(
         self,
         cog: OverwatchCog,
         overwatch_service_mock: AsyncMock,
@@ -400,9 +400,8 @@ class TestList:
             targets=(
                 OverwatchTargetSummary(
                     target_id=11,
-                    number=1,
-                    product_type="video_card",
-                    product_category="electronics",
+                    category_name="Video card",
+                    category_path="electronics/computers/completing-pc/video",
                     target_url=URL,
                     search="",
                     filter_lines=(),
@@ -417,16 +416,9 @@ class TestList:
         await invoke_list(cog=cog, interaction=interaction)
 
         interaction.response.send_message.assert_awaited_once()
-        positional_arguments, keyword_arguments = (
-            interaction.response.send_message.await_args
-        )
-        view = keyword_arguments["view"]
-        assert isinstance(view, OverwatchListView)
+        keyword_arguments = interaction.response.send_message.await_args.kwargs
+        assert isinstance(keyword_arguments["view"], OverwatchListView)
         assert keyword_arguments["ephemeral"] is True
-        assert positional_arguments[0] == view.render()
-        assert positional_arguments[0].startswith(
-            "Overwatch targets, page 1/1\n1. video_card"
-        )
 
     async def test_unexpected_error_has_no_internals(
         self,

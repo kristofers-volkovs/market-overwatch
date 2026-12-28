@@ -13,7 +13,7 @@ from src.discord_bot.filter_view import (
 )
 from src.products import FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
-from tests.discord_bot.conftest import button_labeled, buttons
+from tests.discord_bot.conftest import button_labeled, button_labels
 from tests.scrapers.sslv.conftest import read_fixture
 
 if TYPE_CHECKING:
@@ -102,10 +102,6 @@ def text_inputs(
 
 def selects(*, view: discord.ui.View) -> list[discord.ui.Select[discord.ui.View]]:
     return [child for child in view.children if isinstance(child, discord.ui.Select)]
-
-
-def button_labels(*, view: discord.ui.View) -> list[str | None]:
-    return [button.label for button in buttons(view=view)]
 
 
 def pick(*, select: discord.ui.Select[discord.ui.View], values: list[str]) -> None:
@@ -227,7 +223,7 @@ class TestLayout:
 
         [add_filter] = selects(view=prompt)
         assert len(add_filter.options[0].label) == 100
-        assert all(len(label or "") <= 80 for label in button_labels(view=prompt))
+        assert all(len(label) <= 80 for label in button_labels(view=prompt))
 
 
 class TestOpenFieldInput:

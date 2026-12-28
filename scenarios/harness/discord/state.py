@@ -134,6 +134,7 @@ def stored_components(components: Sequence[dict[str, Any]]) -> list[dict[str, An
     Documented: components/reference, a component without an `id` gets the next number.
     Observed 2026-12-23: `disabled: false` and `required` are left out.
     Observed 2026-12-24: so is an option's `default: false`.
+    Observed 2026-12-28: so is the `id: null` of an emoji that is no server's own.
     Assumed: `default: true` stays.
     """
     numbers = itertools.count(1)
@@ -143,6 +144,8 @@ def stored_components(components: Sequence[dict[str, Any]]) -> list[dict[str, An
         result.pop("required", None)
         if not result.get("disabled"):
             result.pop("disabled", None)
+        if "emoji" in result:
+            result["emoji"] = without_none(result["emoji"])
         if "components" in result:
             result["components"] = [stored(nested) for nested in result["components"]]
         if "options" in result:
@@ -150,6 +153,10 @@ def stored_components(components: Sequence[dict[str, Any]]) -> list[dict[str, An
         return result
 
     return [stored(component) for component in components]
+
+
+def without_none(values: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: value for name, value in values.items() if value is not None}
 
 
 def stored_option(option: dict[str, Any]) -> dict[str, Any]:
@@ -236,24 +243,27 @@ class MessageStore:
                 name: content for name, content in kept_files.items() if name in listed
             }
         edited_files = kept_files | files
+        flags = message.flags
+        if "flags" in payload:
+            sent_flags: int = payload["flags"] or 0
+            check_flags(flags=sent_flags & ~message.flags, allowed=EDIT_FLAGS)
+            flags = flags & ~SUPPRESS_EMBEDS | sent_flags
+        flags &= ~LOADING
         edited: dict[str, Any] = {
             "content": message.content,
             "components": message.components,
+            "flags": flags,
         } | {
             field: payload[field]
             for field in ("content", "components")
             if field in payload
         }
         check_message(payload=edited, has_files=bool(edited_files))
-        if "flags" in payload:
-            flags: int = payload["flags"] or 0
-            check_flags(flags=flags & ~message.flags, allowed=EDIT_FLAGS)
-            message.flags = message.flags & ~SUPPRESS_EMBEDS | flags
+        message.flags = flags
         message.content = stored_content(edited["content"] or "")
         if "components" in payload:
             message.components = stored_components(edited["components"] or [])
         message.files = edited_files
-        message.flags &= ~LOADING
 
     def __store(
         self,

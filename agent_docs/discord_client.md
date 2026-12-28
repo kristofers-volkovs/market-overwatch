@@ -56,11 +56,25 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 | A bare link gets a preview; the page marks it `Link preview: <url>` | ASSUMED | `drawPreviewMarks` in `page.js` |
 | A link in `<>` gets none and is shown without the brackets | ASSUMED | `MARKS` in `page.js` |
 | No link gets one when the message has the flag `SUPPRESS_EMBEDS` | documented: `resources/message` (Message Flags) | `drawBody` in `page.js` |
-| Spaces at the start of a line are kept (the filter lines of `/scrape`, the second lines of `/overwatch list`) | ASSUMED | `.content` in `page.css` |
+| Spaces at the start of a line are kept (the filter lines of `/scrape`) | ASSUMED | `.content` in `page.css` |
 | Spaces and line breaks around the whole text are cut off | confirmed 2026-12-24: Discord's API answered so to `make discord-contract` | `stored_content` in `state.py` |
 | `<t:N>` and `<t:N:f>` show a long date and a short time in the reader's zone | documented: `reference` (Message Formatting) | `drawTimestamp` in `page.js` |
 | Bold, italic, underline, strikethrough and inline code; where exactly each starts and ends | ASSUMED | `MARKS` in `page.js` |
 | Markup such as `<b>` is shown as typed | ASSUMED of Discord, held by tests here | `drawText` in `page.js` |
+
+## Layouts
+
+A message with the flag `IS_COMPONENTS_V2`, as `/overwatch list` sends.
+
+| Behaviour | Status | Where |
+|-----------|--------|-------|
+| It has no `content`, and the flag cannot be taken away by an edit | documented: `components/using-message-components` | `check_layout` in `rules.py` |
+| At most 40 components and 4000 characters of text | documented: `components/reference`; that nested components count is ASSUMED | `check_layout` in `rules.py` |
+| Discord accepts the bot's list, question and empty list, and stores them as sent | confirmed 2026-12-28: Discord's API answered so to `make discord-contract` | `stored_components` in `state.py` |
+| Headings (`##`, `###`), small text (`-#`) and `[text](url)` in a text | documented: `components/reference`; their sizes are ASSUMED | `drawLines`, `MARKS` in `page.js` |
+| A button with an emoji and no label is an icon, without a tooltip | ASSUMED; Discord's API accepts it, confirmed 2026-12-28 by `make discord-contract` | `drawButton` in `page.js` |
+| Links in a layout get no preview | ASSUMED | `drawComponent` in `page.js` |
+| A container is a box with a coloured left edge; its width | ASSUMED | `.container` in `page.css` |
 
 ## Commands
 
@@ -75,9 +89,9 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 
 Shown as typed or left out, so look at these in the real client:
 
-- Lists (`- ` and `1. ` at the start of a line, which the bot does send), headings, quotes, code blocks, spoilers, masked links, mentions, emoji names, backslash escapes, and the other timestamp styles.
+- Lists (`- ` and `1. ` at the start of a line, which the bot does send), headings outside a layout, quotes, code blocks, spoilers, mentions, emoji names, backslash escapes, and the other timestamp styles.
 - The line naming the message that a follow-up, or a reply to a button or select, belongs to.
 - The preview of a text file's content in its attachment.
 - `Dismiss message`, and typing plain messages.
 
-Anything else the page cannot draw fails the scenario: another component type, an emoji on a component, a select of more than one option, command options with choices.
+Anything else the page cannot draw fails the scenario: another component type, an emoji on a select or a server's own emoji on a button, a select of more than one option, command options with choices.

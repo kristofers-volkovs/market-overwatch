@@ -4,6 +4,7 @@ import io
 import json
 import time
 from collections.abc import AsyncIterator
+from functools import partial
 from pathlib import Path
 
 import discord
@@ -35,6 +36,7 @@ from scenarios.harness.throwaway_commands import (
 )
 from src.app import StatusService
 from src.configs import Settings
+from src.discord_bot.callback_button import CallbackButton
 
 PROMPT_CONTENT = "Pick something"
 MARKUP = "<b>x</b> <script>document.title='run'</script>"
@@ -726,7 +728,9 @@ async def test_broken_page(
 
     async def reply(interaction: BotInteraction) -> None:
         view = discord.ui.View()
-        view.add_item(discord.ui.Button(label="Party", emoji="🎉"))
+        view.add_item(
+            discord.ui.Button(label="Party", emoji="<:party:123456789012345678>")
+        )
         await interaction.response.send_message("emoji", view=view)
 
     with (
@@ -811,3 +815,51 @@ async def test_a_video_is_recorded(
     ):
         await app.owner.command("ping")
     assert video_path.stat().st_size > 0
+
+
+async def test_a_button_below_a_text(app: ScenarioApp) -> None:
+    """Of several buttons with one label the one in the row right after a text is clicked."""
+    pressed: list[str] = []
+
+    async def record(*, interaction: BotInteraction, name: str) -> None:
+        pressed.append(name)
+        await interaction.response.defer()
+
+    async def reply(interaction: BotInteraction) -> None:
+        view = discord.ui.LayoutView()
+        for name, label in (
+            ("first", "Press"),
+            ("second", "Press"),
+            ("third", "Other"),
+            ("fourth", "Press"),
+        ):
+            view.add_item(discord.ui.TextDisplay(f"the {name}"))
+            button = CallbackButton(label=label, on_click=partial(record, name=name))
+            view.add_item(discord.ui.ActionRow(button))
+        view.add_item(discord.ui.TextDisplay("the fifth"))
+        view.add_item(discord.ui.Separator())
+        off = CallbackButton(
+            label="Off", on_click=partial(record, name="off"), disabled=True
+        )
+        view.add_item(discord.ui.TextDisplay("the sixth"))
+        view.add_item(discord.ui.ActionRow(off))
+        view.add_item(discord.ui.TextDisplay("the end"))
+        await interaction.response.send_message(view=view)
+
+    message = await run_act(app=app, act=reply)
+    await message.click(label="Press", below="second")
+    assert pressed == ["second"]
+    for below, error in (
+        ("third", "no 'Press' in the buttons of the row of 'third'; it has: Other"),
+        ("the end", "no 'Press' in the buttons of the row of 'the end'"),
+        ("fifth", "no 'Press' in the buttons of the row of 'fifth'"),
+        ("the", "7 texts with 'the'"),
+        ("seventh", "0 texts with 'seventh'"),
+    ):
+        with pytest.raises(ScenarioHarnessError, match=error):
+            await message.click(label="Press", below=below)
+    assert pressed == ["second"]
+    with pytest.raises(
+        ScenarioHarnessError, match=r"the row of 'sixth' has: Off \(disabled\)$"
+    ):
+        await message.click(label="Off", below="sixth")

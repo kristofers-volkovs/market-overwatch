@@ -32,9 +32,9 @@ def shorten(*, text: str, limit: int) -> str:
     return text[: limit - 1] + "…"
 
 
-def link_without_preview(*, url: str, limit: int = MAX_TARGET_URL_LENGTH) -> str:
-    """The URL cut to `limit` and wrapped in <>, which Discord shows without a preview."""
-    return f"<{shorten(text=url, limit=limit)}>"
+def link_without_preview(*, url: str) -> str:
+    """The URL cut short and wrapped in <>, which Discord shows without a preview."""
+    return f"<{shorten(text=url, limit=MAX_TARGET_URL_LENGTH)}>"
 
 
 def search_and_filter_parts(*, search: str, filter_lines: tuple[str, ...]) -> list[str]:

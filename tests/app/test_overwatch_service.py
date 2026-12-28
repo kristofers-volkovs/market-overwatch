@@ -18,6 +18,7 @@ from src.app import (
     ScanAlreadyQueuedError,
     TargetNotFoundError,
 )
+from src.app.overwatch_service import category_name
 from src.db import (
     OverwatchTarget,
     Read,
@@ -268,11 +269,10 @@ class TestListTargets:
         page = await overwatch_service.list_targets(page_number=1)
 
         assert [summary.target_id for summary in page.targets] == [older.id, newer.id]
-        assert [summary.number for summary in page.targets] == [1, 2]
         assert page.page_number == 1
         assert page.page_count == 1
 
-    async def test_numbers_run_through_the_pages(
+    async def test_second_page_holds_the_rest(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget
     ) -> None:
         stored = [
@@ -286,15 +286,17 @@ class TestListTargets:
 
         assert page.page_number == 2
         assert page.page_count == 2
-        assert [summary.number for summary in page.targets] == [6, 7]
         assert [summary.target_id for summary in page.targets] == [
             stored[5].id,
             stored[6].id,
         ]
 
     @pytest.mark.parametrize(
-        ("asked_page", "expected_page", "expected_numbers"),
-        [(0, 1, [1, 2, 3, 4, 5]), (9, 2, [6, 7])],
+        ("asked_page", "expected_page", "expected_searches"),
+        [
+            (0, 1, ["card 0", "card 1", "card 2", "card 3", "card 4"]),
+            (9, 2, ["card 5", "card 6"]),
+        ],
     )
     async def test_clamps_the_page(
         self,
@@ -302,7 +304,7 @@ class TestListTargets:
         add_stored_target: AddStoredTarget,
         asked_page: int,
         expected_page: int,
-        expected_numbers: list[int],
+        expected_searches: list[str],
     ) -> None:
         for index in range(7):
             await add_stored_target(
@@ -312,7 +314,7 @@ class TestListTargets:
         page = await overwatch_service.list_targets(page_number=asked_page)
 
         assert page.page_number == expected_page
-        assert [summary.number for summary in page.targets] == expected_numbers
+        assert [summary.search for summary in page.targets] == expected_searches
 
     async def test_no_targets(self, overwatch_service: OverwatchService) -> None:
         page = await overwatch_service.list_targets(page_number=1)
@@ -321,7 +323,7 @@ class TestListTargets:
         assert page.page_count == 0
         assert page.page_number == 1
 
-    async def test_type_and_category_from_the_registry(
+    async def test_name_from_the_product_class_else_from_the_category(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget
     ) -> None:
         await add_stored_target(target=VIDEO_TARGET)
@@ -330,8 +332,27 @@ class TestListTargets:
         page = await overwatch_service.list_targets(page_number=1)
 
         assert [
-            (summary.product_type, summary.product_category) for summary in page.targets
-        ] == [("video_card", "electronics"), ("generic", "other")]
+            (summary.category_name, summary.category_path) for summary in page.targets
+        ] == [
+            ("Video card", "electronics/computers/video"),
+            ("Things", "other/things"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("category_path", "expected_name"),
+        [
+            ("real-estate/homes/riga-region/all", "Homes / riga region / all"),
+            ("electronics", "Electronics"),
+            ("", ""),
+        ],
+    )
+    def test_name_of_a_category_without_a_product_class(
+        self, category_path: str, expected_name: str
+    ) -> None:
+        assert (
+            category_name(product_class=GenericProduct, category_path=category_path)
+            == expected_name
+        )
 
     async def test_target_text_as_stored(
         self, overwatch_service: OverwatchService, add_stored_target: AddStoredTarget
