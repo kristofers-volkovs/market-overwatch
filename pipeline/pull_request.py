@@ -259,7 +259,7 @@ def video_section(videos: Sequence[Path]) -> str:
     """Each reference alone in its paragraph: `gh` turns it into a player."""
     if not videos:
         return ""
-    shown = [f"### {video.stem.capitalize()}\n\n![]({video})" for video in videos]
+    shown = [f"### {video.stem}\n\n![]({video})" for video in videos]
     return "\n\n".join(["## Video", *shown])
 
 

@@ -16,7 +16,7 @@ from pipeline.pull_request import (
 from pipeline.review import ReviewStep
 from pipeline.reviewers import REVIEWERS, Reviewer
 from pipeline.state import PipelineState
-from pipeline.video import AFTER_VIDEO, BEFORE_VIDEO, VideoRecorder
+from pipeline.video import VideoRecorder, video_name
 
 CHECKS_STEP = "checks"
 VIDEO_STEP = "video"
@@ -49,7 +49,11 @@ def run_pipeline(
         state.save(directory=directory)
     print(f"reviews settled after {len(state.rounds)} round(s)", flush=True)
     videos = record_videos(
-        repository=repository, state=state, directory=directory, commit=commit
+        repository=repository,
+        state=state,
+        directory=directory,
+        commit=commit,
+        branch=branch,
     )
 
     description = read_description(directory)
@@ -101,27 +105,33 @@ def pass_checks(
 
 
 def record_videos(
-    *, repository: GitRepository, state: PipelineState, directory: Path, commit: str
+    *,
+    repository: GitRepository,
+    state: PipelineState,
+    directory: Path,
+    commit: str,
+    branch: str,
 ) -> list[Path]:
     """The videos of this commit, recorded unless they are there."""
     if state.video_scenario is None:
         return []
-    video_directory = directory / "video"
+    recorder = VideoRecorder(
+        repository=repository,
+        scenario=state.video_scenario,
+        directory=directory / "video",
+        name=video_name(branch=branch, scenario=state.video_scenario),
+    )
     if state.passed_at.get(VIDEO_STEP) != commit:
         print(f"recording {state.video_scenario}", flush=True)
-        recorder = VideoRecorder(
-            repository=repository,
-            scenario=state.video_scenario,
-            directory=video_directory,
-        )
         recorder.record_after()
         if state.fixes_bug:
             recorder.record_before(base_commit=repository.common_commit(state.base))
         repository.require_unchanged(commit=commit)
         state.passed_at[VIDEO_STEP] = commit
         state.save(directory=directory)
-    names = [BEFORE_VIDEO, AFTER_VIDEO] if state.fixes_bug else [AFTER_VIDEO]
-    return [video_directory / name for name in names]
+    if state.fixes_bug:
+        return [recorder.before_path, recorder.after_path]
+    return [recorder.after_path]
 
 
 def tell_the_owner(findings: Sequence[NumberedFinding]) -> None:

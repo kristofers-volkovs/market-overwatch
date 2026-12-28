@@ -163,7 +163,7 @@ class TestPublish:
             commit="abc123",
             title="Watch targets",
             body="text",
-            videos=[repository.directory / "output" / "after.webm"],
+            videos=[repository.directory / "output" / "feature-ping.webm"],
             draft=draft,
         )
         assert url == URL
@@ -177,7 +177,7 @@ class TestPublish:
             github=github, repository=repository, monkeypatch=monkeypatch
         )
         assert github.actions == ["push", "create", "ready"]
-        assert f"\n\n![]({repository.directory}/output/after.webm)" in body
+        assert f"\n\n![]({repository.directory}/output/feature-ping.webm)" in body
 
     def test_a_refused_upload_is_not_opened_twice(
         self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
@@ -187,7 +187,7 @@ class TestPublish:
             github=github, repository=repository, monkeypatch=monkeypatch
         )
         assert github.actions == ["push", "create", "edit", "ready"]
-        assert "- `output/after.webm`" in body
+        assert "- `output/feature-ping.webm`" in body
         assert str(repository.directory) not in body
 
     def test_unreviewed_fixes_open_a_draft(

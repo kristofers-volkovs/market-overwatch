@@ -70,4 +70,4 @@ What the reviewers look for is in `pipeline/checklists/`. Only they read it.
 
 `pipeline_output/<branch>/`, ignored by git: `state.json`, `logs/`, `round-<n>/`, `video/` and `pull_request.md`, which you write. Remove the directory to start over.
 
-The video is attached to the pull request when `gh` may upload files, and stays in `video/` in any case. `gh` needs version 2.99 or later and a login, or `GH_TOKEN` in the environment.
+The video is named after the branch and the scenario, `review-pipeline-overwatch-target.webm`; that of a bug before its fix ends in `-before-fix`. Give the branch a name that says what it changes. The video is attached to the pull request when `gh` may upload files, and stays in `video/` in any case. `gh` needs version 2.99 or later and a login, or `GH_TOKEN` in the environment.

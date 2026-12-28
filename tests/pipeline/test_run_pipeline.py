@@ -47,7 +47,7 @@ class FakePrograms:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"video")
         self.names.append(path.stem)
-        if path.stem == "after" or not self.failed_on_base:
+        if not path.stem.endswith("-before-fix") or not self.failed_on_base:
             return PytestResult(command=PASSED, messages_by_failed_test={})
         assert (directory / "code.py").exists()
         return PytestResult(
@@ -114,8 +114,8 @@ class TestRunPipeline:
         assert programs.names[4:] == [
             "review",
             "review",
-            "after",
-            "before",
+            "feature-ping",
+            "feature-ping-before-fix",
             "gh pr create",
             "gh pr ready",
         ]
@@ -137,7 +137,7 @@ class TestRunPipeline:
         run(programs=programs, repository=repository, directory=directory)
 
         assert programs.names[0] == "make lint"
-        assert "after" in programs.names
+        assert "feature-ping" in programs.names
         assert len(PipelineState.load(directory=directory).rounds) == 2
 
     @pytest.mark.parametrize(

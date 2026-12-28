@@ -92,7 +92,7 @@ All in `src.configs.exceptions` unless noted.
 
 ## Naming and Comments
 
-- Names explain themselves: `seconds_since_last_request`, not `delta` or `t`. No abbreviations (`cfg`, `req`, `res`, `impl`, `exc`), no single letters outside comprehensions and tiny lambdas.
+- Names explain themselves: `seconds_since_last_request`, not `delta` or `t`. No abbreviations (`cfg`, `req`, `res`, `impl`, `exc`) except `max`, `min` and `stats`, no single letters outside comprehensions and tiny lambdas.
 - Functions named for what they do or return (`wait_for_database`, `collect_chain`); booleans read as statements (`database_ok`, `retryable`).
 - Prefer a named intermediate variable over a comment explaining an expression.
 - Comments short: one line. Say *why*, never *what* the code already says. No commented-out code, no change history, no section banners.
