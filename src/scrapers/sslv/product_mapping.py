@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, DecimalException
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime
@@ -98,31 +98,30 @@ def map_generic(scraped: ScrapedProduct) -> GenericProduct:
     return GenericProduct(**common_fields(scraped=scraped))
 
 
-CATEGORY_MAPPERS: dict[str, ProductMapper] = {
-    "electronics/computers/completing-pc/video": map_video_card,
-    "real-estate/flats": map_flat,
+class CategoryMapping(NamedTuple):
+    """The class a category's products get and the function that builds them."""
+
+    product_class: type[Product]
+    to_product: ProductMapper
+
+
+GENERIC_MAPPING = CategoryMapping(product_class=GenericProduct, to_product=map_generic)
+CATEGORY_MAPPINGS: dict[str, CategoryMapping] = {
+    "electronics/computers/completing-pc/video": CategoryMapping(
+        product_class=VideoCard, to_product=map_video_card
+    ),
+    "real-estate/flats": CategoryMapping(product_class=Flat, to_product=map_flat),
 }
 
 
-def find_mapper(*, category_path: str) -> ProductMapper:
-    """The mapper of the longest prefix matching whole path segments; map_generic without one."""
+def find_mapping(*, category_path: str) -> CategoryMapping:
+    """That of the longest prefix matching whole path segments; the generic one without a match."""
     matching = [
         prefix
-        for prefix in CATEGORY_MAPPERS
+        for prefix in CATEGORY_MAPPINGS
         if f"{category_path}/".startswith(f"{prefix}/")
     ]
-    return CATEGORY_MAPPERS[max(matching, key=len)] if matching else map_generic
-
-
-MAPPER_PRODUCT_CLASSES: dict[ProductMapper, type[Product]] = {
-    map_video_card: VideoCard,
-    map_flat: Flat,
-    map_generic: GenericProduct,
-}
-
-
-def find_product_class(*, category_path: str) -> type[Product]:
-    return MAPPER_PRODUCT_CLASSES[find_mapper(category_path=category_path)]
+    return CATEGORY_MAPPINGS[max(matching, key=len)] if matching else GENERIC_MAPPING
 
 
 def common_fields(*, scraped: ScrapedProduct) -> CommonFields:

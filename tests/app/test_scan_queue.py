@@ -3,21 +3,11 @@ import logging
 
 import pytest
 
-from src.app import SCAN_QUEUE_TASK_NAME, ScanQueue
+from src.app import ScanQueue
 from src.app.scan_queue import ScanJob
+from tests.app.conftest import queue_tasks, wait_for_queue_to_end
 
 TIMEOUT_SECONDS = 1
-
-
-def queue_tasks() -> list[asyncio.Task[object]]:
-    return [
-        task for task in asyncio.all_tasks() if task.get_name() == SCAN_QUEUE_TASK_NAME
-    ]
-
-
-async def wait_for_queue_to_end() -> None:
-    [task] = queue_tasks()
-    await asyncio.wait_for(task, timeout=TIMEOUT_SECONDS)
 
 
 def recording_job(*, name: str, events: list[str]) -> ScanJob:
@@ -177,6 +167,32 @@ class TestScanQueue:
         assert not scan_queue.has_target(target_id=2)
         assert queue_tasks() == []
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
+
+    async def test_a_submit_during_or_after_close_is_refused(
+        self, scan_queue: ScanQueue
+    ) -> None:
+        started = asyncio.Event()
+        refusals: list[RuntimeError] = []
+
+        async def submit_when_cancelled() -> None:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                # An assertion here would be lost: nobody awaits the job's outcome.
+                try:
+                    scan_queue.submit(job=recording_job(name="late", events=[]))
+                except RuntimeError as refusal:
+                    refusals.append(refusal)
+
+        scan_queue.submit(job=submit_when_cancelled)
+        await asyncio.wait_for(started.wait(), timeout=TIMEOUT_SECONDS)
+        await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
+
+        assert [str(refusal) for refusal in refusals] == ["the scan queue is closed"]
+        with pytest.raises(RuntimeError, match="closed"):
+            scan_queue.submit(job=recording_job(name="later", events=[]))
+        assert queue_tasks() == []
 
     async def test_close_when_idle_returns(self, scan_queue: ScanQueue) -> None:
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)

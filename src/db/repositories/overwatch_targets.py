@@ -22,6 +22,13 @@ class OverwatchTargetRepository(BaseRepository[OverwatchTarget]):
         )
         return list((await session.scalars(statement)).all())
 
+    async def get_active(
+        self, *, session: AsyncSession, target_id: int
+    ) -> OverwatchTarget | None:
+        """The target; None when it is unknown or deleted."""
+        target = await self.get_by_id(session=session, row_id=target_id)
+        return None if target is None or target.is_deleted else target
+
     async def mark_deleted(
         self, *, session: AsyncSession, target: OverwatchTarget, deleted_at: datetime
     ) -> None:

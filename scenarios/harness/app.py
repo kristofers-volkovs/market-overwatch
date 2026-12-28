@@ -6,6 +6,7 @@ from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
     asynccontextmanager,
+    nullcontext,
 )
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +35,7 @@ from scenarios.harness.steps import (
     empty_directory,
     write_recorded_messages,
 )
+from scenarios.harness.video import SILENT_NARRATOR, VideoNarrator, record_video
 from src.app import SCAN_QUEUE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings
@@ -243,36 +245,52 @@ async def run_scenario_app(
     settings: Settings,
     browser: Browser,
     artifacts_directory: Path,
+    video_path: Path | None = None,
     reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS,
 ) -> AsyncGenerator[ScenarioApp]:
     """The booted application, and its look-alike page open in the browser.
 
     The directory is emptied first; screenshots and the bot's messages are left in it.
+    With a video path the scenario is recorded, slowed down for a person to follow.
     """
     empty_directory(artifacts_directory)
     async with (
         run_booted_app(
             settings=settings, reply_deadline_seconds=reply_deadline_seconds
         ) as booted,
-        open_local_page(browser=browser) as page,
+        open_local_page(
+            browser=browser, allow_inline_styles=video_path is not None
+        ) as page,
     ):
+        narrator = SILENT_NARRATOR if video_path is None else VideoNarrator(page=page)
         owner = DiscordOwner(
-            page=page, server=booted.server, command_errors=booted.command_errors
+            page=page,
+            server=booted.server,
+            command_errors=booted.command_errors,
+            narrator=narrator,
         )
         await owner.open()
+        recording = (
+            nullcontext()
+            if video_path is None
+            else record_video(page=page, path=video_path)
+        )
         try:
-            yield ScenarioApp(
-                bot=booted.bot,
-                server=booted.server,
-                sslv=booted.sslv,
-                settings=booted.settings,
-                session_factory=booted.session_factory,
-                command_errors=booted.command_errors,
-                owner=owner,
-                steps=ScenarioSteps(
-                    directory=artifacts_directory, take_screenshot=owner.screenshot
-                ),
-            )
+            async with recording:
+                yield ScenarioApp(
+                    bot=booted.bot,
+                    server=booted.server,
+                    sslv=booted.sslv,
+                    settings=booted.settings,
+                    session_factory=booted.session_factory,
+                    command_errors=booted.command_errors,
+                    owner=owner,
+                    steps=ScenarioSteps(
+                        directory=artifacts_directory,
+                        take_screenshot=owner.screenshot,
+                        narrator=narrator,
+                    ),
+                )
         finally:
             write_recorded_messages(
                 directory=artifacts_directory,

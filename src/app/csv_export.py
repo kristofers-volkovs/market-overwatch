@@ -96,6 +96,25 @@ def products_to_csv(*, products: Sequence[Product]) -> bytes:
     return buffer.getvalue().encode("utf-8")
 
 
+def build_products_csv(
+    *,
+    products: Sequence[Product],
+    source: str,
+    category_path: str,
+    csv_kind: str | None,
+    now: datetime,
+) -> CsvFile | None:
+    """The products as a named attachment; None without products."""
+    if not products:
+        return None
+    return build_csv_file(
+        content=products_to_csv(products=products),
+        filename_stem=csv_filename_stem(
+            source=source, category_path=category_path, csv_kind=csv_kind, now=now
+        ),
+    )
+
+
 def build_csv_file(*, content: bytes, filename_stem: str) -> CsvFile:
     """Plain `.csv` up to the threshold, `.csv.gz` above it."""
     if len(content) > GZIP_THRESHOLD_BYTES:

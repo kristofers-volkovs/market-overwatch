@@ -12,11 +12,12 @@ Python 3.14, uv, asyncio, discord.py, httpx, selectolax, SQLAlchemy 2 (async) + 
 
 - `make run-db` — start PostgreSQL in Docker
 - `make run` — run app on host (needs `run-db`)
-- `make check` — lint-fix + format + type-check on `src/`, `tests/`, `scenarios/` and root `conftest.py`, import contracts on `src`. Must pass before work done.
+- `make check` — lint-fix + format + type-check on `src/`, `tests/`, `scenarios/`, `pipeline/` and root `conftest.py`, import contracts on `src`. Must pass before work done.
 - `make test` — run test suite in `tests/`, harness tests included (starts db first)
 - `make browser` — install Chromium for the scenarios, once
 - `make scenarios` — run whole-application scenario tests in `scenarios/`: a browser at a look-alike of Discord (starts db first; never beside `make test`). Look at the screenshots in `scenarios/artifacts/` after touching one.
 - `make discord-contract` — run the scenarios, then compare the fake Discord's rules with real Discord; the only check that contacts it
+- `make ship` — run the review pipeline for the branch: checks, two reviewers, video, pull request. Only when the owner asks for the pipeline; read `agent_docs/pipeline.md` first
 - `make migrations title="..."` — autogenerate migration; app applies pending migrations at start
 - `make prod` — full stack (app + db) in Docker
 
@@ -35,4 +36,5 @@ Read all relevant agent docs before non-trivial work:
 - `agent_docs/conventions.md` — before writing code: models, settings, storage, repositories, exceptions, logging, style
 - `agent_docs/testing.md` — before writing or changing tests
 - `agent_docs/sslv_site.md` — before anything that fetches or parses ss.lv
+- `agent_docs/pipeline.md` — when the owner asks for the pipeline, or before changing `pipeline/`
 - `agent_docs/discord_client.md` — before changing the look-alike page, or relying on how the Discord client behaves

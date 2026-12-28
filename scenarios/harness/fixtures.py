@@ -27,6 +27,14 @@ from scenarios.harness.steps import ARTIFACTS_DIRECTORY
 from src.configs import Settings
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--record-video",
+        type=Path,
+        help="record the one scenario that runs, slowed down, to this .webm file",
+    )
+
+
 @pytest.fixture(scope="session")
 def scenario_settings(settings: Settings) -> Settings:
     return settings.model_copy(
@@ -64,12 +72,16 @@ def artifacts_directory(request: pytest.FixtureRequest) -> Path:
 
 @pytest.fixture
 async def app(
-    scenario_settings: Settings, browser: Browser, artifacts_directory: Path
+    request: pytest.FixtureRequest,
+    scenario_settings: Settings,
+    browser: Browser,
+    artifacts_directory: Path,
 ) -> AsyncIterator[ScenarioApp]:
     """The real application and the owner at its page, booted fresh for one scenario."""
     async with run_scenario_app(
         settings=scenario_settings,
         browser=browser,
         artifacts_directory=artifacts_directory,
+        video_path=request.config.getoption("--record-video"),
     ) as scenario_app:
         yield scenario_app

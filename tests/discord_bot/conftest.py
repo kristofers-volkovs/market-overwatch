@@ -7,11 +7,30 @@ import discord
 import pytest
 from pytest_mock import MockerFixture
 
-from src.app import OverwatchService
+from src.app import FilterForm, OverwatchService
+from src.discord_bot.filter_view import FilterPrompt
+from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 
 type NewInteraction = Callable[[], MagicMock]
 
 CHANNEL_ID = 3003
+URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
+PRICE = FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT)
+CONDITION = FilterField(
+    key="condition",
+    label="Stāv.",
+    kind=FilterKind.CHOICE,
+    choices=(
+        FilterChoice(value="new", label="jauna"),
+        FilterChoice(value="used", label="lietota"),
+    ),
+)
+PRICE_MAXIMUM_300 = FilterValue(
+    key="price", label="Cena", maximum="300", display="max 300"
+)
+CONDITION_USED = FilterValue(
+    key="condition", label="Stāv.", value="used", display="lietota"
+)
 # Everything the bot needs to post a CSV, in a channel or a thread.
 POSTING_PERMISSIONS = discord.Permissions(
     send_messages=True, send_messages_in_threads=True, attach_files=True
@@ -50,3 +69,63 @@ def overwatch_service_mock(mocker: MockerFixture) -> AsyncMock:
     """OverwatchService stand-in; each test sets the answers it needs."""
     mock: AsyncMock = mocker.AsyncMock(spec=OverwatchService)
     return mock
+
+
+@pytest.fixture
+def component_interaction(new_interaction: NewInteraction) -> MagicMock:
+    """A second interaction: a press on the filter prompt."""
+    return new_interaction()
+
+
+def original_reply(*, interaction: MagicMock) -> str:
+    """The text the deferred reply was edited to, after checking it carries no view."""
+    interaction.edit_original_response.assert_awaited_once()
+    keyword_arguments = interaction.edit_original_response.await_args.kwargs
+    assert "view" not in keyword_arguments
+    content: str = keyword_arguments["content"]
+    return content
+
+
+def shown_prompt(*, interaction: MagicMock) -> FilterPrompt:
+    interaction.edit_original_response.assert_awaited_once()
+    keyword_arguments = interaction.edit_original_response.await_args.kwargs
+    prompt = keyword_arguments["view"]
+    assert isinstance(prompt, FilterPrompt)
+    assert keyword_arguments["content"] == prompt.render()
+    return prompt
+
+
+def confirm_reply(*, interaction: MagicMock) -> str:
+    """The text the prompt was edited to on confirming, after checking the view is gone."""
+    interaction.response.edit_message.assert_awaited_once()
+    keyword_arguments = interaction.response.edit_message.await_args.kwargs
+    assert keyword_arguments["view"] is None
+    content: str = keyword_arguments["content"]
+    return content
+
+
+def buttons(*, view: discord.ui.View) -> list[discord.ui.Button[discord.ui.View]]:
+    return [child for child in view.children if isinstance(child, discord.ui.Button)]
+
+
+def button_labeled(
+    *, view: discord.ui.View, label: str
+) -> discord.ui.Button[discord.ui.View]:
+    [button] = [button for button in buttons(view=view) if button.label == label]
+    return button
+
+
+async def dispatch_press(
+    *, view: discord.ui.View, label: str, interaction: MagicMock
+) -> None:
+    """Press a button the way discord.py does: a finished view does not answer."""
+    task = view._dispatch_item(button_labeled(view=view, label=label), interaction)
+    assert task is not None, "the view is finished"
+    await task
+
+
+def with_fields(*, service_mock: AsyncMock) -> None:
+    """The category offers a price and a condition filter."""
+    service_mock.read_filter_form.return_value = FilterForm(
+        target_url=URL, fields=(PRICE, CONDITION)
+    )

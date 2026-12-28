@@ -793,3 +793,21 @@ async def test_missing_browser_names_the_command(
     with pytest.raises(pytest.fail.Exception, match="Run `make browser`"):
         async with launch_browser():
             pass
+
+
+async def test_a_video_is_recorded(
+    scenario_settings: Settings, browser: Browser, tmp_path: Path
+) -> None:
+    """With a video path the scenario leaves a video, and its steps still pass."""
+    video_path = tmp_path / "ping.webm"
+    async with (
+        run_scenario_app(
+            settings=scenario_settings,
+            browser=browser,
+            artifacts_directory=tmp_path / "artifacts",
+            video_path=video_path,
+        ) as app,
+        app.step("1. /ping replies"),
+    ):
+        await app.owner.command("ping")
+    assert video_path.stat().st_size > 0

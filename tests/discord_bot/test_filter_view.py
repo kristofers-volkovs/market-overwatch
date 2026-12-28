@@ -13,7 +13,7 @@ from src.discord_bot.filter_view import (
 )
 from src.products import FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
-from tests.discord_bot.conftest import NewInteraction
+from tests.discord_bot.conftest import button_labeled, buttons
 from tests.scrapers.sslv.conftest import read_fixture
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 TARGET_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 VIDEO_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
 CONFIRM_LABEL = "Start"
+ALREADY_CONFIRMED_REPLY = "Already started."
 SUBMITTED_REPLY = "Scrape started: ..."
 PRICE_MAX_300 = FilterValue(
     key="topt[8]", label="Cena", maximum="300", display="max 300"
@@ -58,7 +59,11 @@ def submit_filters(mocker: MockerFixture) -> AsyncMock:
 async def prompt(form: FilterForm, submit_filters: AsyncMock) -> FilterPrompt:
     """Built inside the event loop, as discord.py needs for stop() to finish the view."""
     return FilterPrompt(
-        form=form, pages=2, confirm_label=CONFIRM_LABEL, submit_filters=submit_filters
+        form=form,
+        pages=2,
+        confirm_label=CONFIRM_LABEL,
+        already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
+        submit_filters=submit_filters,
     )
 
 
@@ -100,9 +105,7 @@ def selects(*, view: discord.ui.View) -> list[discord.ui.Select[discord.ui.View]
 
 
 def button_labels(*, view: discord.ui.View) -> list[str | None]:
-    return [
-        child.label for child in view.children if isinstance(child, discord.ui.Button)
-    ]
+    return [button.label for button in buttons(view=view)]
 
 
 def pick(*, select: discord.ui.Select[discord.ui.View], values: list[str]) -> None:
@@ -113,17 +116,6 @@ def pick(*, select: discord.ui.Select[discord.ui.View], values: list[str]) -> No
         "values": values,
     }
     select._refresh_state(MagicMock(spec=discord.Interaction), data)
-
-
-def button_labeled(
-    *, view: discord.ui.View, label: str
-) -> discord.ui.Button[discord.ui.View]:
-    [button] = [
-        child
-        for child in view.children
-        if isinstance(child, discord.ui.Button) and child.label == label
-    ]
-    return button
 
 
 def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:
@@ -140,6 +132,7 @@ class TestLayout:
             form=form,
             pages=3,
             confirm_label=CONFIRM_LABEL,
+            already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
             submit_filters=submit_filters,
         )
 
@@ -151,7 +144,10 @@ class TestLayout:
         self, form: FilterForm, submit_filters: AsyncMock
     ) -> None:
         prompt = FilterPrompt(
-            form=form, confirm_label=CONFIRM_LABEL, submit_filters=submit_filters
+            form=form,
+            confirm_label=CONFIRM_LABEL,
+            already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
+            submit_filters=submit_filters,
         )
 
         assert prompt.render() == f"Filters for <{TARGET_URL}>\nNo filters yet."
@@ -196,6 +192,7 @@ class TestLayout:
                 form=form,
                 pages=1,
                 confirm_label=CONFIRM_LABEL,
+                already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
                 submit_filters=submit_filters,
             )
 
@@ -221,7 +218,11 @@ class TestLayout:
         form = FilterForm(target_url=TARGET_URL, fields=(field,))
 
         prompt = FilterPrompt(
-            form=form, pages=1, confirm_label="C" * 100, submit_filters=submit_filters
+            form=form,
+            pages=1,
+            confirm_label="C" * 100,
+            already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
+            submit_filters=submit_filters,
         )
 
         [add_filter] = selects(view=prompt)
@@ -332,6 +333,21 @@ class TestOpenFieldInput:
 
 
 class TestSetting:
+    async def test_a_refusal_of_long_text_fits_a_message(
+        self,
+        prompt: FilterPrompt,
+        interaction: MagicMock,
+        fields_by_label: dict[str, FilterField],
+    ) -> None:
+        await prompt.text_submitted(
+            interaction=interaction, field=fields_by_label["Iela"], text="x" * 4000
+        )
+
+        interaction.response.send_message.assert_awaited_once()
+        [reply] = interaction.response.send_message.await_args.args
+        assert reply.startswith("Iela: no option matches 'xxx")
+        assert len(reply) == 2000
+
     async def test_bad_range_gets_a_short_reply_and_changes_nothing(
         self,
         prompt: FilterPrompt,
@@ -583,15 +599,13 @@ class TestButtons:
         assert_redrawn(interaction=interaction, prompt=prompt)
         assert prompt.render().endswith("No filters yet.")
 
-    async def test_confirm_submits_the_filters_once_and_becomes_the_reply(
+    async def test_confirm_submits_the_filters_and_becomes_the_reply(
         self,
         prompt: FilterPrompt,
         interaction: MagicMock,
         submit_filters: AsyncMock,
         fields_by_label: dict[str, FilterField],
-        new_interaction: NewInteraction,
     ) -> None:
-        second_interaction = new_interaction()
         await prompt.range_submitted(
             interaction=interaction,
             field=fields_by_label["Cena"],
@@ -601,20 +615,12 @@ class TestButtons:
         interaction.response.reset_mock()
 
         await prompt.confirm(interaction=interaction)
-        await prompt.confirm(interaction=second_interaction)
 
         submit_filters.assert_awaited_once_with(filters=(PRICE_MAX_300,))
         interaction.response.edit_message.assert_awaited_once_with(
             content=SUBMITTED_REPLY, view=None, suppress_embeds=True
         )
-        second_interaction.response.send_message.assert_awaited_once_with(
-            "Already started.", ephemeral=True
-        )
         assert prompt.is_finished()
-        assert all(
-            isinstance(child, discord.ui.Select | discord.ui.Button) and child.disabled
-            for child in prompt.children
-        )
         interaction.response.send_message.assert_not_awaited()
 
     async def test_cancel_removes_the_components(

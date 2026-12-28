@@ -7,14 +7,14 @@ from datetime import datetime
 from functools import partial
 
 from src.app.clock import utc_now
-from src.app.csv_export import build_csv_file, csv_filename_stem, products_to_csv
+from src.app.csv_export import build_products_csv
 from src.app.dto import CsvFile, FilterForm, ScrapeStarted, ScrapeStats
-from src.app.filter_input import filter_lines, filters_log_text, search_log_text
 from src.app.listing import MAX_PAGES, error_line, read_listing
 from src.app.protocols import ScrapeNotifierProtocol
 from src.app.scan_queue import ScanQueue
 from src.app.scraper_registry import ScraperRegistry
 from src.app.target_resolver import TargetResolver
+from src.app.target_text import filter_lines, filters_log_text, search_log_text
 from src.configs import error_context, handle_error
 from src.products import FilterValue, Product
 from src.scrapers.protocols import ScanTarget, ScraperProtocol
@@ -188,15 +188,10 @@ class ScrapeService:
             stats.partial,
             stats.elapsed_seconds,
         )
-        if not products:
-            return stats, None
-        filename_stem = csv_filename_stem(
+        return stats, build_products_csv(
+            products=products,
             source=target.source,
             category_path=target.category_path,
             csv_kind=None,
             now=self.__now(),
         )
-        csv_file = build_csv_file(
-            content=products_to_csv(products=products), filename_stem=filename_stem
-        )
-        return stats, csv_file

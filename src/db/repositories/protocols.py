@@ -28,6 +28,10 @@ class RepositoryProtocol[ModelType: Base](Protocol):
 class OverwatchTargetRepositoryProtocol(RepositoryProtocol[OverwatchTarget], Protocol):
     async def list_active(self, *, session: AsyncSession) -> list[OverwatchTarget]: ...
 
+    async def get_active(
+        self, *, session: AsyncSession, target_id: int
+    ) -> OverwatchTarget | None: ...
+
     async def mark_deleted(
         self, *, session: AsyncSession, target: OverwatchTarget, deleted_at: datetime
     ) -> None:

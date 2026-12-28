@@ -43,15 +43,15 @@ class SpacedRequestSender:
         ):
             try:
                 return await attempt()
-            except SslvError as exc:
-                if not exc.retryable:
+            except SslvError as error:
+                if not error.retryable:
                     raise
                 logger.warning(
                     "%s %s failed on attempt %d (%s), retrying in %.0f s",
                     method,
                     url,
                     attempt_number,
-                    exc,
+                    error,
                     retry_wait_seconds,
                 )
             # Outside the lock, so other requests are not blocked by this wait.
@@ -75,10 +75,10 @@ class SpacedRequestSender:
                 response = await self.__http_client.request(
                     method, url, data=form, headers=headers, follow_redirects=False
                 )
-            except httpx.TransportError as exc:
-                raise SslvError("transport error", url=url, retryable=True) from exc
-            except httpx.RequestError as exc:
-                raise SslvError("request failed", url=url, retryable=False) from exc
+            except httpx.TransportError as error:
+                raise SslvError("transport error", url=url, retryable=True) from error
+            except httpx.RequestError as error:
+                raise SslvError("request failed", url=url, retryable=False) from error
             finally:
                 self.__last_request_ended_at = self.__clock()
                 self.__http_client.cookies.clear()

@@ -1,5 +1,6 @@
 """Watched targets: add, list, scan now, remove, and a target's CSV from stored snapshots."""
 
+import asyncio
 import logging
 import math
 from collections.abc import Callable, Sequence
@@ -9,9 +10,8 @@ from functools import partial
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.clock import utc_now
-from src.app.csv_export import build_csv_file, csv_filename_stem, products_to_csv
+from src.app.csv_export import build_products_csv
 from src.app.dto import (
-    CsvFile,
     FilterForm,
     OverwatchTargetAdded,
     OverwatchTargetPage,
@@ -23,13 +23,13 @@ from src.app.exceptions import (
     ScanAlreadyQueuedError,
     TargetNotFoundError,
 )
-from src.app.filter_input import filter_lines
 from src.app.listing import MAX_PAGES
 from src.app.scan_queue import ScanQueue
 from src.app.scraper_registry import ScraperRegistry
 from src.app.stored_rows import scan_target_from_stored, scraped_from_stored
 from src.app.target_resolver import TargetResolver
 from src.app.target_scan_service import TargetScanService
+from src.app.target_text import filter_lines
 from src.configs import error_context, handle_error
 from src.db import OverwatchTarget, ScanKind
 from src.db.repositories.protocols import (
@@ -95,6 +95,8 @@ class OverwatchService:
         self.__snapshot_repository = snapshot_repository
         self.__scan_repository = scan_repository
         self.__now = now
+        # Two adds at once would both find no equal target; two removes would both delete.
+        self.__changing_targets = asyncio.Lock()
 
     async def read_filter_form(
         self, *, url: str | None, search: str | None
@@ -111,7 +113,7 @@ class OverwatchService:
     ) -> OverwatchTargetAdded:
         """Store the target unless an equal one is watched, then queue a deep scan of it."""
         target = self.__target_resolver.resolve(url=url, search=search, filters=filters)
-        async with self.__session_factory() as session:
+        async with self.__changing_targets, self.__session_factory() as session:
             active_targets = await self.__target_repository.list_active(session=session)
             if any(
                 is_same_target(
@@ -206,7 +208,7 @@ class OverwatchService:
 
     async def remove_target(self, *, target_id: int) -> None:
         """Mark the target removed; its products, snapshots, reads and scans stay."""
-        async with self.__session_factory() as session:
+        async with self.__changing_targets, self.__session_factory() as session:
             target = await self.__get_active_target(
                 session=session, target_id=target_id
             )
@@ -226,7 +228,6 @@ class OverwatchService:
                 session=session, target_id=target_id
             )
         products: list[Product] = []
-        products_left_out = 0
         for stored_product, snapshot in stored_rows:
             try:
                 with error_context(
@@ -242,33 +243,27 @@ class OverwatchService:
                             )
                         )
                     )
-            except Exception as exc:
-                handle_error(exc)
-                products_left_out += 1
-        csv_file: CsvFile | None = None
-        if products:
-            csv_file = build_csv_file(
-                content=products_to_csv(products=products),
-                filename_stem=csv_filename_stem(
-                    source=target.source,
-                    category_path=target.category_path,
-                    csv_kind="overwatch",
-                    now=self.__now(),
-                ),
-            )
+            except Exception as error:
+                handle_error(error)
         return TargetCsv(
-            csv_file=csv_file,
+            csv_file=build_products_csv(
+                products=products,
+                source=target.source,
+                category_path=target.category_path,
+                csv_kind="overwatch",
+                now=self.__now(),
+            ),
             product_count=len(products),
-            products_left_out=products_left_out,
+            products_left_out=len(stored_rows) - len(products),
         )
 
     async def __get_active_target(
         self, *, session: AsyncSession, target_id: int
     ) -> OverwatchTarget:
-        target = await self.__target_repository.get_by_id(
-            session=session, row_id=target_id
+        target = await self.__target_repository.get_active(
+            session=session, target_id=target_id
         )
-        if target is None or target.is_deleted:
+        if target is None:
             raise TargetNotFoundError(f"no target {target_id}, or it was removed")
         return target
 

@@ -15,6 +15,10 @@ ACTION_TIMEOUT_MILLISECONDS = 5000
 # Nobody watches: a click waits for two frames, which need not be 1/60 second apart.
 BROWSER_ARGUMENTS = ["--disable-frame-rate-limit"]
 
+SCROLL_TO_NEWEST_MESSAGE = """
+() => { const log = document.getElementById("log"); log.scrollTop = log.scrollHeight; }
+"""
+
 
 @asynccontextmanager
 async def launch_browser() -> AsyncGenerator[Browser]:
@@ -40,14 +44,20 @@ async def refuse(route: Route) -> None:
 
 
 @asynccontextmanager
-async def open_local_page(*, browser: Browser) -> AsyncGenerator[Page]:
-    """A page with nothing remembered, that reaches this machine only."""
+async def open_local_page(
+    *, browser: Browser, allow_inline_styles: bool = False
+) -> AsyncGenerator[Page]:
+    """A page with nothing remembered, that reaches this machine only.
+
+    The page's own policy refuses inline styles; what is drawn over a video needs them.
+    """
     context = await browser.new_context(
         viewport={"width": 1100, "height": 900},
         locale="en-US",
         timezone_id="Europe/Riga",
         color_scheme="dark",
         service_workers="block",
+        bypass_csp=allow_inline_styles,
     )
     try:
         context.set_default_timeout(ACTION_TIMEOUT_MILLISECONDS)
@@ -55,3 +65,7 @@ async def open_local_page(*, browser: Browser) -> AsyncGenerator[Page]:
         yield await context.new_page()
     finally:
         await context.close()
+
+
+async def scroll_to_newest_message(page: Page) -> None:
+    await page.evaluate(SCROLL_TO_NEWEST_MESSAGE)

@@ -1,4 +1,4 @@
-"""Filter input from the owner to FilterValues, typed text matched against long choice lists, and filter text."""
+"""Filter input from the owner to FilterValues, typed text matched against long choice lists."""
 
 import difflib
 import re
@@ -7,7 +7,6 @@ from typing import NamedTuple
 
 from src.app.exceptions import FilterInputError
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
-from src.scrapers.protocols import ScanTarget
 
 MAX_SUGGESTIONS = 10
 SUGGESTION_CUTOFF = 0.6
@@ -110,21 +109,6 @@ def build_matched_choice_value(*, field: FilterField, text: str) -> FilterValue:
 
 def filter_line(*, filter_value: FilterValue) -> str:
     return f"{filter_value.label}: {filter_value.display}"
-
-
-def filter_lines(*, target: ScanTarget) -> tuple[str, ...]:
-    return tuple(
-        filter_line(filter_value=filter_value) for filter_value in target.filters
-    )
-
-
-def filters_log_text(*, target: ScanTarget) -> str:
-    lines = filter_lines(target=target)
-    return f"[{'; '.join(lines)}]" if lines else "none"
-
-
-def search_log_text(*, target: ScanTarget) -> str:
-    return repr(target.search) if target.search else "none"
 
 
 def fold_case_and_diacritics(*, text: str) -> str:

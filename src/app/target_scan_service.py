@@ -10,13 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.clock import utc_now
 from src.app.dto import TargetScanStats
-from src.app.filter_input import filters_log_text, search_log_text
 from src.app.listing import ListingResult, error_line, read_listing
 from src.app.row_change import row_changed
 from src.app.stored_rows import scan_target_from_stored
+from src.app.target_text import filters_log_text, search_log_text
 from src.configs import error_context, handle_error
 from src.db import (
-    OverwatchTarget,
     Read,
     Scan,
     ScanKind,
@@ -97,15 +96,18 @@ class TargetScanService:
         row `running`.
         """
         try:
-            target = await self.__load_active_target(target_id=target_id)
+            async with self.__session_factory() as session:
+                target = await self.__target_repository.get_active(
+                    session=session, target_id=target_id
+                )
             if target is None:
                 logger.info(
                     "Target scan skipped: target %d is unknown or removed", target_id
                 )
                 return
             scan_id = await self.__start_scan(target_id=target_id, kind=kind)
-        except Exception as exc:
-            handle_error(exc)
+        except Exception as error:
+            handle_error(error)
             return
         counts = ScanCounts()
         started_at = self.__monotonic()
@@ -133,8 +135,8 @@ class TargetScanService:
             for row in listing.rows:
                 await self.__store_row(row=row, scan_id=scan_id, counts=counts)
             status = scan_status(listing=listing)
-        except Exception as exc:
-            handle_error(exc)
+        except Exception as error:
+            handle_error(error)
             status = ScanStatus.FAILED
         # Best effort, in a fresh session: the database itself may be what broke.
         try:
@@ -143,17 +145,8 @@ class TargetScanService:
                 status=status,
                 stats=counts.to_stats(elapsed_seconds=self.__monotonic() - started_at),
             )
-        except Exception as exc:
-            handle_error(exc)
-
-    async def __load_active_target(self, *, target_id: int) -> OverwatchTarget | None:
-        async with self.__session_factory() as session:
-            target = await self.__target_repository.get_by_id(
-                session=session, row_id=target_id
-            )
-        if target is None or target.is_deleted:
-            return None
-        return target
+        except Exception as error:
+            handle_error(error)
 
     async def __start_scan(self, *, target_id: int, kind: ScanKind) -> int:
         async with self.__session_factory() as session:
@@ -223,25 +216,40 @@ class TargetScanService:
                 scraped = await self.__scraper.fetch_product(
                     row=row, scraped_at=self.__now()
                 )
-        except Exception as exc:
-            handle_error(exc)
-            counts.errors.append(error_line(exc))
+        except Exception as error:
+            handle_error(error)
+            counts.errors.append(error_line(error))
             return None
         counts.details_fetched += 1
         return scraped
 
     async def __store_read(self, *, snapshot: Snapshot, scan_id: int) -> None:
         async with self.__session_factory() as session:
-            await self.__read_repository.add(
+            await self.__add_read(
                 session=session,
-                instance=Read(
-                    product_id=snapshot.product_id,
-                    snapshot_id=snapshot.id,
-                    scan_id=scan_id,
-                    read_at=self.__now(),
-                ),
+                snapshot=snapshot,
+                scan_id=scan_id,
+                read_at=self.__now(),
             )
             await session.commit()
+
+    async def __add_read(
+        self,
+        *,
+        session: AsyncSession,
+        snapshot: Snapshot,
+        scan_id: int,
+        read_at: datetime,
+    ) -> None:
+        await self.__read_repository.add(
+            session=session,
+            instance=Read(
+                product_id=snapshot.product_id,
+                snapshot_id=snapshot.id,
+                scan_id=scan_id,
+                read_at=read_at,
+            ),
+        )
 
     async def __store_snapshot(
         self,
@@ -281,14 +289,8 @@ class TargetScanService:
                     created_at=written_at,
                 ),
             )
-            await self.__read_repository.add(
-                session=session,
-                instance=Read(
-                    product_id=product_id,
-                    snapshot_id=snapshot.id,
-                    scan_id=scan_id,
-                    read_at=written_at,
-                ),
+            await self.__add_read(
+                session=session, snapshot=snapshot, scan_id=scan_id, read_at=written_at
             )
             await session.commit()
 

@@ -13,7 +13,7 @@ from src.scrapers import ScraperError
 from tests.conftest import TARGET
 
 URL = "https://www.ss.lv/lv/electronics/computers/video/"
-FIELDS = [
+FIELDS = (
     FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT),
     FilterField(
         key="condition",
@@ -21,7 +21,7 @@ FIELDS = [
         kind=FilterKind.CHOICE,
         choices=(FilterChoice(value="6752", label="lietota"),),
     ),
-]
+)
 PRICE_MAXIMUM = FilterValue(key="price", label="Cena", maximum="300", display="max 300")
 
 
@@ -68,7 +68,7 @@ class TestReadFilterForm:
 
         form = await target_resolver.read_filter_form(url=URL, search="rtx 3060")
 
-        assert form == FilterForm(target_url=TARGET.display_url, fields=tuple(FIELDS))
+        assert form == FilterForm(target_url=TARGET.display_url, fields=FIELDS)
         scraper_mock.resolve_target.assert_called_once_with(url=URL, search="rtx 3060")
         scraper_mock.read_filter_fields.assert_awaited_once_with(target=TARGET)
 

@@ -16,6 +16,7 @@ from src.discord_bot.permissions import missing_posting_permissions_reply
 from src.products import FilterValue
 
 START_LABEL = "Start"
+ALREADY_STARTED_MESSAGE = "Already started."
 
 
 def format_scrape_started(*, started: ScrapeStarted) -> str:
@@ -97,5 +98,6 @@ class ScrapeCog(commands.Cog):
             form=form,
             confirm_label=START_LABEL,
             submit_filters=start_scrape_with_filters,
+            already_confirmed_reply=ALREADY_STARTED_MESSAGE,
             pages=pages,
         )

@@ -15,9 +15,9 @@ OVERWATCH_VIDEO_CSV_FILENAME = re.compile(r"sslv-video-overwatch-\d{8}-\d{6}\.cs
 OVERWATCH_TABLES = ("overwatch_targets", "products", "snapshots", "reads", "scans")
 
 
-async def run_overwatch_add(*, app: ScenarioApp, **options: str) -> ShownMessage:
+async def run_overwatch_add(*, app: ScenarioApp, url: str) -> ShownMessage:
     """Type /overwatch add; the ephemeral message its deferred reply became."""
-    reply = await app.owner.command("overwatch add", **options)
+    reply = await app.owner.command("overwatch add", url=url)
     assert (reply.callback_type, reply.ephemeral) == (DEFER_MESSAGE, True)
     return reply
 
@@ -33,6 +33,8 @@ async def table_counts(*, app: ScenarioApp) -> dict[str, int]:
     """Row count of each table /overwatch writes, by table name."""
     async with app.session_factory() as session:
         return {
-            table: int(await session.scalar(text(f"SELECT count(*) FROM {table}")) or 0)
+            table: (
+                await session.execute(text(f"SELECT count(*) FROM {table}"))
+            ).scalar_one()
             for table in OVERWATCH_TABLES
         }

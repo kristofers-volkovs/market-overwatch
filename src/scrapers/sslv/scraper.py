@@ -21,8 +21,7 @@ from src.scrapers.sslv.list_parser import (
     parse_total_pages,
 )
 from src.scrapers.sslv.product_mapping import (
-    find_mapper,
-    find_product_class,
+    find_mapping,
     map_generic,
 )
 from src.scrapers.sslv.protocols import SslvClientProtocol, SslvSessionProtocol
@@ -60,12 +59,12 @@ async def apply_filter(
         raise SslvError("filter was not stored", url=filter_url, retryable=False)
     try:
         return await session.fetch(url=filter_url)
-    except SslvError as exc:
-        if not exc.redirected:
+    except SslvError as error:
+        if not error.redirected:
             raise
         raise SslvError(
             "filter was not stored", url=filter_url, retryable=False
-        ) from exc
+        ) from error
 
 
 def build_listing_page(
@@ -101,13 +100,15 @@ class SslvScraper:
     def resolve_target(self, *, url: str | None, search: str | None) -> ScanTarget:
         return resolve_target(url=url, search=search)
 
-    async def read_filter_fields(self, *, target: ScanTarget) -> list[FilterField]:
+    async def read_filter_fields(
+        self, *, target: ScanTarget
+    ) -> tuple[FilterField, ...]:
         """Read the category page's filter form; search results are not filtered by ss.lv."""
         if target.search:
-            return []
+            return ()
         page_url = list_page_url(target=target, page_number=1)
         html = await self.__client.fetch(url=page_url)
-        return list(parse_filter_form(html=html, page_url=page_url).fields)
+        return parse_filter_form(html=html, page_url=page_url).fields
 
     def with_filters(
         self, *, target: ScanTarget, filters: Sequence[FilterValue]
@@ -146,8 +147,8 @@ class SslvScraper:
             page_url = list_page_url(target=target, page_number=page_number)
             try:
                 html = await self.__client.fetch(url=page_url)
-            except SslvError as exc:
-                if not exc.redirected:
+            except SslvError as error:
+                if not error.redirected:
                     raise
                 # The list shrank since page 1 (sslv_site.md "Pagination").
                 log_early_end(
@@ -204,15 +205,15 @@ class SslvScraper:
                 page_url = filter_page_url(target=target, page_number=page_number)
                 try:
                     html = await session.fetch(url=page_url)
-                except SslvError as exc:
-                    if not exc.redirected:
+                except SslvError as error:
+                    if not error.redirected:
                         raise
                     # A lost filter session answers the same way (sslv_site.md "Category Filters").
                     raise SslvError(
                         "filter was lost or the list shrank",
                         url=page_url,
                         retryable=False,
-                    ) from exc
+                    ) from error
                 require_filter_echo(
                     html=html, page_url=page_url, posted_filter=posted_filter
                 )
@@ -245,17 +246,17 @@ class SslvScraper:
 
     def to_product(self, *, scraped: ScrapedProduct) -> Product:
         """Map by the product's own category; a mapper that raises is logged, generic kept."""
-        mapper = find_mapper(category_path=scraped.category_path)
+        mapping = find_mapping(category_path=scraped.category_path)
         try:
             with error_context(
                 "mapping a product",
                 source_id=scraped.source_id,
                 category_path=scraped.category_path,
             ):
-                return mapper(scraped)
-        except Exception as exc:
-            handle_error(exc)
+                return mapping.to_product(scraped)
+        except Exception as error:
+            handle_error(error)
         return map_generic(scraped)
 
     def product_class(self, *, category_path: str) -> type[Product]:
-        return find_product_class(category_path=category_path)
+        return find_mapping(category_path=category_path).product_class

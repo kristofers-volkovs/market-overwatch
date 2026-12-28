@@ -1,0 +1,73 @@
+# Review pipeline
+
+From finished code to a pull request the owner can review. The owner asks for it in the task ("then follow the pipeline"). You built the change, so you are the **builder**: you fix, decide and commit. The pipeline runs everything else and ends each time with `NEXT:`, what to do now, or `DONE:`.
+
+## Use
+
+Work on a branch of its own, commit, then once per branch:
+
+```bash
+uv run python -m pipeline start --video scenarios/test_overwatch.py::test_overwatch_target
+```
+
+`--video` is the scenario that shows the change; write or extend one if none does. A bug fix adds `--fixes-bug`: the same scenario is also recorded on the base, where it has to fail. A change with nothing to see takes `--no-video '<reason>'` instead. To review code that is on the base already, give `--review-since <commit>` and, for each part of it, `--review-path <path>`.
+
+Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of reviews takes 5 to 20 minutes: run it in the background. Leave the files alone until it ends: a change while it runs voids the results. Do not run `make test` or `make scenarios` beside it.
+
+## Steps
+
+| Step | What runs |
+| --- | --- |
+| 1. Linters | `make lint` |
+| 2. Unit tests | `tests/`, beside step 3 |
+| 3. Scenarios | `tests/scenarios/` and `scenarios/` |
+| 4. Reviews | Claude Opus and GPT Astra, in fresh sessions that see neither each other nor you |
+| 5. Video | the scenario, slowed down, with titles |
+| 6. Pull request | pushed and opened, or updated |
+
+A test that fails on the base with the same message does not stop the pipeline; the pull request lists it. Results belong to one commit: after any commit steps 1 to 3 run again and a new round reviews what changed. In round 1 each reviewer has a session for bugs and one for code quality; a later round has one session each, for the fixes only. After round 3 there is no further review: the pull request is a draft and says that its last fixes are unreviewed.
+
+## Deciding on findings
+
+`findings.md` in the round's directory has them all. Check each against the code: a reviewer can be wrong. Then fill in `decisions.json`:
+
+| Verdict | When | Reason |
+| --- | --- | --- |
+| `fixed` | right, and this change introduced it | optional |
+| `rejected` | wrong, or the fix would make the code worse | why; it goes in the pull request |
+| `duplicate` | another finding says the same, of this round or an earlier one | that finding's id; it is not a duplicate itself |
+| `pre-existing` | right, but there before this change | needed if the reviewer said `introduced` |
+
+Do not fix a pre-existing issue; the pull request lists it. Ask the owner instead when it blocks the change. A security finding that is not fixed, pre-existing or rejected, is only counted there, as the repository is public: `make ship` prints it at the end, and you tell the owner.
+
+A behaviour that was wrong gets a test that fails without the fix.
+
+## Issue classes
+
+Every finding has all three. Nothing else is accepted.
+
+**Origin:** `introduced` by the change under review, or `pre-existing`: wrong before it too. Everything in the diff under review counts as introduced.
+
+| Severity | Means |
+| --- | --- |
+| `critical` | crash, data lost or wrong in the database, a security hole |
+| `major` | wrong behaviour, or code the next change will likely break on |
+| `minor` | right behaviour, worse than it should be: a name, a repeated line, a stale sentence |
+
+| Area | About |
+| --- | --- |
+| `correctness`, `security`, `data`, `performance` | what the code does |
+| `tests`, `documentation` | what is missing or no longer true there |
+| `bloat` | code or logic nothing needs |
+| `complexity` | complicated without a reason |
+| `spaghetti` | tangled flow, one function with several jobs |
+| `modularity` | code in the wrong place, parts to split or join |
+| `naming` | a name that does not say what it is; any shortening |
+
+What the reviewers look for is in `pipeline/checklists/`. Only they read it.
+
+## Output
+
+`pipeline_output/<branch>/`, ignored by git: `state.json`, `logs/`, `round-<n>/`, `video/` and `pull_request.md`, which you write. Remove the directory to start over.
+
+The video is named after the branch and the scenario, `review-pipeline-overwatch-target.webm`; that of a bug before its fix ends in `-before-fix`. Give the branch a name that says what it changes. The video is attached to the pull request when `gh` may upload files, and stays in `video/` in any case. `gh` needs version 2.99 or later and a login, or `GH_TOKEN` in the environment.

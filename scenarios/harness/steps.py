@@ -13,6 +13,7 @@ from typing import Protocol
 import pytest
 
 from scenarios.harness.discord.state import RecordedMessage
+from scenarios.harness.video import SILENT_NARRATOR, Narrator
 
 logger = logging.getLogger(__name__)
 
@@ -40,15 +41,23 @@ def named_step(title: str) -> Generator[None]:
 class ScenarioSteps:
     """Named steps that each end with a screenshot, also when they fail."""
 
-    def __init__(self, *, directory: Path, take_screenshot: TakeScreenshot) -> None:
+    def __init__(
+        self,
+        *,
+        directory: Path,
+        take_screenshot: TakeScreenshot,
+        narrator: Narrator = SILENT_NARRATOR,
+    ) -> None:
         self.__directory = directory
         self.__take_screenshot = take_screenshot
+        self.__narrator = narrator
         self.__count = 0
 
     @asynccontextmanager
     async def step(self, title: str) -> AsyncGenerator[None]:
         self.__count += 1
         path = self.__directory / screenshot_name(number=self.__count, title=title)
+        await self.__narrator.show_step(title)
         try:
             with named_step(title):
                 yield

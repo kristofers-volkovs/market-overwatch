@@ -15,9 +15,11 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from scenarios.harness.browser import scroll_to_newest_message
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message, MessageOrigin
 from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.video import SILENT_NARRATOR, Narrator
 
 # Guards: the bot and the page answer within milliseconds.
 REPLY_TIMEOUT_SECONDS = 10.0
@@ -31,9 +33,6 @@ OPTIONAL_SELECT_PICKED_AGAIN = (
 PAGE_SHOWS_REVISION = """
 number => document.body.dataset.problem
     ?? Number(document.body.dataset.revision) >= number
-"""
-SCROLL_TO_NEWEST_MESSAGE = """
-() => { const log = document.getElementById("log"); log.scrollTop = log.scrollHeight; }
 """
 ARIA_LABELS = "nodes => nodes.map(node => node.getAttribute('aria-label'))"
 BUTTONS_OF_NODES = """
@@ -56,11 +55,13 @@ class PageSession:
         browser_page: Page,
         server: FakeDiscordServer,
         command_errors: Sequence[Exception],
+        narrator: Narrator = SILENT_NARRATOR,
     ) -> None:
         self.browser_page = browser_page
         self.look_alike_page = server.look_alike_page
         self.__server = server
         self.__command_errors = command_errors
+        self.__narrator = narrator
         # How many of each list an error has named, or an earlier action left behind.
         self.__problems_told = 0
         self.__unexpected_problems_told = 0
@@ -93,6 +94,7 @@ class PageSession:
         self.__raise_new_problem(action)
         self.__problems_told = len(self.__server.problems)
         self.__command_errors_told = len(self.__command_errors)
+        await self.__narrator.show_action(action)
         number_before = await self.__last_interaction_number()
         try:
             await perform()
@@ -127,6 +129,7 @@ class PageSession:
             )
         await self.wait_until_drawn()
         self.__raise_new_problem(action)
+        await self.__narrator.show_newest_message()
         return interaction
 
     async def wait_for[Found](
@@ -355,11 +358,16 @@ class DiscordOwner:
         page: Page,
         server: FakeDiscordServer,
         command_errors: Sequence[Exception],
+        narrator: Narrator = SILENT_NARRATOR,
     ) -> None:
         self.__page = page
         self.__address = server.page_url
+        self.__narrator = narrator
         self.__session = PageSession(
-            browser_page=page, server=server, command_errors=command_errors
+            browser_page=page,
+            server=server,
+            command_errors=command_errors,
+            narrator=narrator,
         )
         self.__returned_ids: set[int] = set()  # of channel messages and follow-ups
 
@@ -466,7 +474,7 @@ class DiscordOwner:
         await self.__take_screenshot(path=path)
 
     async def __take_screenshot(self, *, path: Path) -> None:
-        await self.__page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
+        await scroll_to_newest_message(self.__page)
         await self.__page.screenshot(path=path, animations="disabled")
 
     async def __next_message(
@@ -490,6 +498,7 @@ class DiscordOwner:
         )
         self.__returned_ids.add(found.id)
         await self.__session.wait_until_drawn()
+        await self.__narrator.show_newest_message()
         return ShownMessage(session=self.__session, message_id=found.id)
 
     def __menu(self, name: str) -> Locator:
