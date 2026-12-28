@@ -109,10 +109,10 @@ class OverwatchTargetSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     target_id: int
-    # Position in the whole list, from 1.
-    number: int
-    product_type: str
-    product_category: str
+    # `Video card`, or the category's last part when it has no product class of its own;
+    # empty for a search of the whole site.
+    category_name: str
+    category_path: str
     target_url: str
     search: str
     filter_lines: tuple[str, ...]

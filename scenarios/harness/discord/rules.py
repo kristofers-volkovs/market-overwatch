@@ -5,7 +5,7 @@ known raises `ScenarioHarnessError` naming the rule. Each group of rules names i
 source; documentation pages are under docs.discord.com/developers, read 2026-12-24.
 """
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from scenarios.harness.errors import ScenarioHarnessError
@@ -21,6 +21,9 @@ ACTION_ROW = 1
 BUTTON = 2
 STRING_SELECT = 3
 TEXT_INPUT = 4
+TEXT_DISPLAY = 10
+SEPARATOR = 14
+CONTAINER = 17
 
 # Documented: interactions/receiving-and-responding (Interaction Type, Callback Type)
 COMMAND_INTERACTION = 2
@@ -65,7 +68,7 @@ LOADING = 1 << 7
 # sent again, and of all flags only SUPPRESS_EMBEDS can be taken away.
 EDIT_FLAGS = SUPPRESS_EMBEDS | IS_COMPONENTS_V2
 # Allowed by Discord, but they bring rules of their own that are not written here.
-UNSUPPORTED_FLAGS = IS_VOICE_MESSAGE | IS_COMPONENTS_V2
+UNSUPPORTED_FLAGS = IS_VOICE_MESSAGE
 
 # Documented: resources/message
 MAX_CONTENT_LENGTH = 2000
@@ -73,6 +76,9 @@ MAX_CONTENT_LENGTH = 2000
 MAX_ROWS = 5
 MAX_ROW_COMPONENTS = 5
 MAX_CUSTOM_ID_LENGTH = 100
+# Documented: components/reference, for a message with the flag IS_COMPONENTS_V2.
+MAX_LAYOUT_COMPONENTS = 40
+MAX_LAYOUT_TEXT_LENGTH = 4000
 MAX_BUTTON_LABEL_LENGTH = 80
 MAX_SELECT_OPTIONS = 25
 MAX_SELECT_PLACEHOLDER_LENGTH = 150
@@ -129,6 +135,9 @@ def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
 
     An edit is checked as the whole message it would leave.
     """
+    if (payload.get("flags") or 0) & IS_COMPONENTS_V2:
+        check_layout(payload=payload, has_files=has_files)
+        return
     content = payload.get("content") or ""
     rows = payload.get("components") or []
     refuse_field_errors(
@@ -150,6 +159,60 @@ def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
             code=EMPTY_MESSAGE,
             message="Cannot send an empty message",
         )
+
+
+def check_layout(*, payload: Mapping[str, Any], has_files: bool) -> None:
+    """A message of components only; Discord's answers to a broken rule are unknown."""
+    # Documented: components/using-message-components, components/reference
+    # Assumed: components inside others count toward the limit.
+    if payload.get("content") or has_files:
+        raise ScenarioHarnessError("a layout has no content and shows no files here")
+    components = payload.get("components") or []
+    if not components:
+        raise ScenarioHarnessError("a layout has at least one component")
+    every_component = list(with_nested(components))
+    require_at_most(
+        name="the number of a layout's components",
+        number=len(every_component),
+        limit=MAX_LAYOUT_COMPONENTS,
+    )
+    require_at_most(
+        name="the length of a layout's texts",
+        number=sum(len(text) for text in layout_texts(components)),
+        limit=MAX_LAYOUT_TEXT_LENGTH,
+    )
+    seen_custom_ids: set[str] = set()
+    for component in components:
+        require_component_type(
+            component=component,
+            known_types=[CONTAINER, TEXT_DISPLAY, SEPARATOR, ACTION_ROW],
+        )
+        nested = component["components"] if component["type"] == CONTAINER else []
+        for part in nested or [component]:
+            require_component_type(
+                component=part, known_types=[TEXT_DISPLAY, SEPARATOR, ACTION_ROW]
+            )
+            if part["type"] == ACTION_ROW and (
+                errors := message_row_errors(row=part, seen_custom_ids=seen_custom_ids)
+            ):
+                raise ScenarioHarnessError(f"a row Discord refuses: {errors}")
+
+
+def with_nested(
+    components: Iterable[Mapping[str, Any]],
+) -> Iterator[Mapping[str, Any]]:
+    for component in components:
+        yield component
+        yield from with_nested(component.get("components") or [])
+
+
+def layout_texts(components: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The texts of a layout, from top to bottom."""
+    return [
+        required_text(source=component, field="content")
+        for component in with_nested(components)
+        if component["type"] == TEXT_DISPLAY
+    ]
 
 
 def check_callback_type(*, interaction_type: int, callback_type: int) -> None:

@@ -54,24 +54,25 @@ TARGET_ADDED_MESSAGE = (
     " its data will be under /overwatch list."
 )
 NO_FILTERS_ADD_PROMPT = f"Filters for <{LIST_URL}>\nNo filters yet."
-LIST_HEADING = "Overwatch targets, page 1/1"
-TARGET_FIRST_LINE = f"1. video_card · electronics · <{LIST_URL}>"
-TARGET_SECOND_LINE_PATTERN = re.compile(
-    rf"   filters {re.escape(FILTER_SUMMARY)} · last scan <t:(\d+):f>"
-    rf" · products {AD_COUNT}"
+TARGET_TEXT = re.compile(
+    re.escape(
+        f"### [Video card]({LIST_URL})\n"
+        "-# electronics / computers / completing-pc / video\n"
+        f"**Filters:** {FILTER_SUMMARY}\n"
+        f"**Saved ads:** {AD_COUNT} · **Last scan:** "
+    )
+    + r"<t:(\d+):f>"
 )
 LIST_BUTTONS = [
-    ShownButton(label="CSV 1", disabled=False),
-    ShownButton(label="Scan 1", disabled=False),
-    ShownButton(label="Remove 1", disabled=False),
-    ShownButton(label="◀ Prev", disabled=True),
-    ShownButton(label="Next ▶", disabled=True),
+    ShownButton(label="Get CSV", disabled=False),
+    ShownButton(label="Scan now", disabled=False),
+    ShownButton(label="Stop watching", disabled=False),
 ]
 CONFIRMATION_BUTTONS = [
-    ShownButton(label="Remove", disabled=False),
-    ShownButton(label="Back", disabled=False),
+    ShownButton(label="Stop watching", disabled=False),
+    ShownButton(label="Keep it", disabled=False),
 ]
-SCAN_QUEUED_MESSAGE = "Deep scan of target 1 queued."
+SCAN_QUEUED_MESSAGE = f"Scan of **Video card** ({FILTER_SUMMARY}) queued."
 CHANGED_PRICE = Decimal(999)
 # (key, minimum, maximum, value) of Cena max 300 and Stāv. lietota.
 STORED_FILTERS = {("topt[8]", None, "300", None), ("opt[352]", None, None, "6752")}
@@ -107,23 +108,22 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
        (GET, POST, GET of filter/), then the N detail pages.
     3. The same target again, filters picked in the other order: refused as
        already watched; no table changed; ss.lv saw only the form request.
-    4. /overwatch list: ephemeral, page 1/1, the target's two lines with its
-       filters, last scan and N products; CSV 1, Scan 1, Remove 1, Prev and
-       Next disabled.
-    5. CSV 1: the list is redrawn; a channel message with one
+    4. /overwatch list: ephemeral, the target's name linked, its category,
+       filters, N saved ads and last scan; Get CSV, Scan now, Stop watching.
+    5. Get CSV: the list is redrawn; a channel message with one
        sslv-video-overwatch-... file, the common and video card columns, the
        filtered page's ads in order, each scraped_at its snapshot's
        created_at.
-    6. Scan 1: queued; after it, 2N reads and still N snapshots; the scan saw
+    6. Scan now: queued; after it, 2N reads and still N snapshots; the scan saw
        N products; ss.lv saw no detail page.
-    7. One row's price changed on the served filtered page, Scan 1: N + 1
+    7. One row's price changed on the served filtered page, Scan now: N + 1
        snapshots, one detail request for that ad; its newest read points at
        the new snapshot, its first snapshot still holds the old price.
-    8. Scan 1 held at ss.lv, then /scrape search:rtx 3060: queued behind that
+    8. Scan now held at ss.lv, then /scrape search:rtx 3060: queued behind that
        scan. Released, the CSV arrives; the tables hold what the scan wrote
        (N reads, one scan row) and nothing of the scrape.
-    9. Remove 1 on a new list: the confirmation, in its place.
-    10. Back: the list again; Remove 1, Remove: the empty list, no buttons. The
+    9. Stop watching on a new list: the question, in its place.
+    10. Keep it: the list again; Stop watching, twice: the empty list, no buttons. The
        target is marked deleted, its products, snapshots, reads and scans stay.
     """
     app.sslv.serve(url=LIST_URL, html=LIST_HTML)
@@ -220,29 +220,29 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         "4. /overwatch list shows the target with its scan and products"
     ):
         listing = await run_overwatch_list(app=app)
-        heading, first_line, second_line = listing.content.splitlines()
-        assert heading == LIST_HEADING
-        assert first_line == TARGET_FIRST_LINE
-        second_line_match = TARGET_SECOND_LINE_PATTERN.fullmatch(second_line)
-        assert second_line_match is not None, second_line
+        heading, target_text, _ = listing.texts
+        assert heading == "## Watched targets"
+        target_text_match = TARGET_TEXT.fullmatch(target_text)
+        assert target_text_match is not None, target_text
         [(finished_at,)] = await query_rows(
             app=app, sql="SELECT finished_at FROM scans"
         )
-        assert int(second_line_match.group(1)) == int(finished_at.timestamp())
-        *_, shown_second_line = (await listing.text()).splitlines()
-        assert shown_second_line.startswith(f"   filters {FILTER_SUMMARY} · last scan ")
+        assert int(target_text_match.group(1)) == int(finished_at.timestamp())
+        shown_lines = (await listing.text()).splitlines()
+        assert shown_lines[:2] == ["Watched targets", "Video card"]
+        assert f"Filters: {FILTER_SUMMARY}" in shown_lines
         assert await listing.buttons() == LIST_BUTTONS
 
     async with app.step(
-        "5. CSV 1 posts the target's products, scraped_at per snapshot"
+        "5. Get CSV posts the target's products, scraped_at per snapshot"
     ):
-        listed = listing.content
-        await click_to_redraw(message=listing, label="CSV 1")
-        assert listing.content == listed
+        listed = listing.texts
+        await click_to_redraw(message=listing, label="Get CSV")
+        assert listing.texts == listed
         assert await listing.buttons() == LIST_BUTTONS
         message = await app.owner.next_channel_message()
         assert message.content == (
-            f"Overwatch CSV, target 1: {TARGET_PARTS} | products {AD_COUNT}"
+            f"Overwatch CSV: {TARGET_PARTS} | products {AD_COUNT}"
         )
         [filename] = message.files
         assert OVERWATCH_VIDEO_CSV_FILENAME.fullmatch(filename), filename
@@ -266,15 +266,15 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
                 == created_at_by_source_id[row["source_id"]]
             ), row["source_id"]
 
-    async with app.step("6. Scan 1 writes reads only: no detail page, no snapshot"):
+    async with app.step("6. Scan now writes reads only: no detail page, no snapshot"):
         requests_before = len(app.sslv.requests)
-        queued = await listing.click(label="Scan 1")
+        queued = await listing.click(label="Scan now")
         assert (queued.callback_type, queued.ephemeral, queued.content) == (
             SEND_MESSAGE,
             True,
             SCAN_QUEUED_MESSAGE,
         )
-        assert await queued.text() == SCAN_QUEUED_MESSAGE
+        assert await queued.text() == SCAN_QUEUED_MESSAGE.replace("**", "")
         await app.wait_for_scans_to_end()
         counts = await table_counts(app=app)
         assert (counts["reads"], counts["snapshots"], counts["scans"]) == (
@@ -309,9 +309,9 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             ),
         )
         requests_before = len(app.sslv.requests)
-        queued = await listing.click(label="Scan 1")
+        queued = await listing.click(label="Scan now")
         assert queued.content == SCAN_QUEUED_MESSAGE
-        assert await queued.text() == SCAN_QUEUED_MESSAGE
+        assert await queued.text() == SCAN_QUEUED_MESSAGE.replace("**", "")
         await app.wait_for_scans_to_end()
         counts = await table_counts(app=app)
         assert (counts["snapshots"], counts["reads"]) == (
@@ -342,7 +342,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     ):
         counts_before = await table_counts(app=app)
         app.sslv.pause()
-        await listing.click(label="Scan 1")
+        await listing.click(label="Scan now")
         reply = await run_scrape(app=app, search="rtx 3060")
         assert reply.content.startswith("Scrape queued behind 1 scan(s): ")
         app.sslv.resume()
@@ -356,23 +356,24 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
             "scans": counts_before["scans"] + 1,
         }
 
-    async with app.step("9. Remove 1 asks before it removes"):
+    async with app.step("9. Stop watching asks first"):
         counts_before = await table_counts(app=app)
         listing = await run_overwatch_list(app=app)
-        _, *target_lines = listing.content.splitlines()
-        await click_to_redraw(message=listing, label="Remove 1")
-        assert listing.content == "\n".join(["Remove target 1?", *target_lines])
+        listed = listing.texts
+        _, target_text, _ = listed
+        await click_to_redraw(message=listing, label="Stop watching")
+        assert listing.texts[:2] == ["## Stop watching this target?", target_text]
         assert await listing.buttons() == CONFIRMATION_BUTTONS
 
-    async with app.step("10. Remove 1 after Back: the list empties, the rows stay"):
-        await click_to_redraw(message=listing, label="Back")
-        assert listing.content == "\n".join([LIST_HEADING, *target_lines])
+    async with app.step("10. confirmed after Keep it: the list empties, the rows stay"):
+        await click_to_redraw(message=listing, label="Keep it")
+        assert listing.texts == listed
         assert await listing.buttons() == LIST_BUTTONS
-        await click_to_redraw(message=listing, label="Remove 1")
-        await click_to_redraw(message=listing, label="Remove")
-        assert listing.content == EMPTY_LIST_MESSAGE
+        await click_to_redraw(message=listing, label="Stop watching")
+        await click_to_redraw(message=listing, label="Stop watching")
+        assert listing.texts == [EMPTY_LIST_MESSAGE]
         assert await listing.text() == EMPTY_LIST_MESSAGE
-        assert not await listing.has_components()
+        assert await listing.buttons() == []
         [(is_deleted, deleted_at)] = await query_rows(
             app=app, sql="SELECT is_deleted, deleted_at FROM overwatch_targets"
         )

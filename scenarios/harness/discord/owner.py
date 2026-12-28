@@ -16,6 +16,12 @@ from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from scenarios.harness.browser import scroll_to_newest_message
+from scenarios.harness.discord.rules import (
+    BUTTON,
+    TEXT_DISPLAY,
+    layout_texts,
+    with_nested,
+)
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message, MessageOrigin
 from scenarios.harness.errors import ScenarioHarnessError
@@ -239,6 +245,11 @@ class ShownMessage:
         return self.__message.content
 
     @property
+    def texts(self) -> list[str]:
+        """The texts of a layout as the bot sent them, from the server."""
+        return layout_texts(self.__message.components)
+
+    @property
     def ephemeral(self) -> bool:
         return self.__message.ephemeral
 
@@ -253,7 +264,8 @@ class ShownMessage:
     async def text(self) -> str:
         """As the page shows it: the text, marks of link previews and attachments."""
         await self.__session.wait_until_drawn()
-        return await self.__node.locator(".body").inner_text()
+        shown = await self.__node.locator(".body, .text-display").all_inner_texts()
+        return "\n".join(filter(None, shown))
 
     async def has_components(self) -> bool:
         await self.__session.wait_until_drawn()
@@ -273,14 +285,18 @@ class ShownMessage:
         await select.click()
         return labels
 
-    async def click(self, *, label: str) -> ShownMessage:
-        """Click a button; the message the bot answered with, or else this one."""
+    async def click(self, *, label: str, below: str | None = None) -> ShownMessage:
+        """Click a button; the message the bot answered with, or else this one.
+
+        `below` tells buttons of one label apart: the first one after that text.
+        """
         await self.__session.close_open_lists()
         buttons = await self.buttons()
         number = position_of(
             name=label,
             names=[button.label for button in buttons],
             place="the message's buttons",
+            start=None if below is None else self.__buttons_above(below),
         )
         if buttons[number].disabled:
             shown = ", ".join(
@@ -314,6 +330,16 @@ class ShownMessage:
                 OPTIONAL_SELECT_PICKED_AGAIN if is_optional else SAME_OPTION_PICKED
             ),
         )
+
+    def __buttons_above(self, text: str) -> int:
+        """How many buttons a layout has before its only text that holds `text`."""
+        parts = list(with_nested(self.__message.components))
+        [text_index] = [
+            index
+            for index, part in enumerate(parts)
+            if part["type"] == TEXT_DISPLAY and text in part["content"]
+        ]
+        return sum(part["type"] == BUTTON for part in parts[:text_index])
 
     @property
     def __buttons(self) -> Locator:
@@ -534,8 +560,15 @@ async def node_named(*, nodes: Locator, name: str, place: str) -> Locator:
     return nodes.nth(position_of(name=name, names=names, place=place))
 
 
-def position_of(*, name: str, names: Sequence[str], place: str) -> int:
-    """Where the only one of that name is; the error lists what is there."""
+def position_of(
+    *, name: str, names: Sequence[str], place: str, start: int | None = None
+) -> int:
+    """Where the only one of that name is; the error lists what is there.
+
+    With `start` there may be more: the first one from there on.
+    """
+    if start is not None and name in names[start:]:
+        return names.index(name, start)
     count = names.count(name)
     if count != 1:
         raise ScenarioHarnessError(

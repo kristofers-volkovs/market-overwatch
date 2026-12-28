@@ -85,7 +85,7 @@ class OverwatchCog(commands.Cog):
 
     @overwatch.command(
         name="list",
-        description="List watched targets with CSV, Scan and Remove buttons.",
+        description="See the watched targets: get their ads, scan them now or stop watching.",
     )
     async def list_targets(
         self, interaction: discord.Interaction[discord.Client]
@@ -102,6 +102,4 @@ class OverwatchCog(commands.Cog):
             await interaction.response.send_message(EMPTY_LIST_MESSAGE, ephemeral=True)
             return
         view = OverwatchListView(overwatch_service=self.__overwatch_service, page=page)
-        await interaction.response.send_message(
-            view.render(), view=view, ephemeral=True
-        )
+        await interaction.response.send_message(view=view, ephemeral=True)

@@ -223,6 +223,20 @@ time { color: var(--muted); font-size: 12px; }
 .components { margin: 8px 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .row + .row { margin-top: 8px; }
+.container {
+  max-width: 600px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--raised);
+}
+.container > * + * { margin-top: 8px; }
+.text-display { overflow-wrap: anywhere; }
+.heading-2 { color: var(--strong); font-size: 20px; font-weight: 700; }
+.heading-3 { color: var(--strong); font-size: 16px; font-weight: 700; }
+.subtext { color: var(--muted); font-size: 13px; }
+.separator { height: 1px; margin: 12px 0; border: 0; background: var(--line); }
 .button {
   min-width: 60px;
   min-height: 32px;

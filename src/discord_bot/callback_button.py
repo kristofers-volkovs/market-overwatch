@@ -1,7 +1,7 @@
 """A message button that calls a function."""
 
 from collections.abc import Awaitable
-from typing import Protocol
+from typing import Any, Protocol
 
 import discord
 
@@ -12,16 +12,16 @@ class OnClick(Protocol):
     ) -> Awaitable[None]: ...
 
 
-class CallbackButton(discord.ui.Button[discord.ui.View]):
+class CallbackButton(discord.ui.Button[Any]):
     def __init__(
         self,
         *,
         label: str,
         on_click: OnClick,
         style: discord.ButtonStyle = discord.ButtonStyle.secondary,
-        row: int | None = None,
+        disabled: bool = False,
     ) -> None:
-        super().__init__(label=label, style=style, row=row)
+        super().__init__(label=label, style=style, disabled=disabled)
         self.__on_click = on_click
 
     async def callback(self, interaction: discord.Interaction[discord.Client]) -> None:

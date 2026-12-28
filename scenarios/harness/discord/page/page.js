@@ -7,6 +7,10 @@
 const BUTTON = 2;
 const STRING_SELECT = 3;
 const TEXT_INPUT = 4;
+const TEXT_DISPLAY = 10;
+const SEPARATOR = 14;
+const CONTAINER = 17;
+const ACTION_ROW = 1;
 const PARAGRAPH = 2;
 const COMMAND_INTERACTION = 2;
 const COMPONENT_INTERACTION = 3;
@@ -100,6 +104,10 @@ function closeTopmost() {
 const MARKS = [
   { pattern: /`([^`\n]+)`/, draw: ([, code]) => element("code", {}, code) },
   { pattern: /<t:(\d{1,12})(?::f)?>/, draw: ([, seconds]) => drawTimestamp(Number(seconds)) },
+  {
+    pattern: /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/,
+    draw: ([, text, url]) => drawLink(url, text),
+  },
   { pattern: /<(https?:\/\/[^\s<>]+)>/, draw: ([, url]) => drawLink(url) },
   {
     pattern: /https?:\/\/[^\s<]*[^\s<.,:;"'\])]/,
@@ -136,8 +144,8 @@ function drawText(text) {
   return drawn;
 }
 
-function drawLink(url) {
-  return element("a", { href: url, target: "_blank", rel: "noreferrer" }, url);
+function drawLink(url, text = url) {
+  return element("a", { href: url, target: "_blank", rel: "noreferrer" }, text);
 }
 
 function drawTimestamp(seconds) {
@@ -297,18 +305,55 @@ function drawEphemeralNote() {
 // --- Buttons and selects
 
 function drawComponents(message) {
-  const rows = message.components.map((row) =>
-    element(
-      "div",
-      { className: "row" },
-      ...row.components.map((component) => drawComponent(component, message.id)),
-    ),
-  );
+  const rows = message.components.map((component) => drawLayout(component, message.id));
   return element(
     "div",
     { className: "components", role: "group", ariaLabel: "Components" },
     ...rows,
   );
+}
+
+/** What stands on its own in a message: a row, or a part of a layout. */
+function drawLayout(component, messageId) {
+  switch (component.type) {
+    case ACTION_ROW:
+      return element(
+        "div",
+        { className: "row" },
+        ...component.components.map((nested) => drawComponent(nested, messageId)),
+      );
+    case TEXT_DISPLAY:
+      return element("div", { className: "text-display" }, ...drawLines(component.content));
+    case SEPARATOR:
+      return element("hr", { className: "separator" });
+    case CONTAINER: {
+      const container = element(
+        "div",
+        { className: "container" },
+        ...component.components.map((nested) => drawLayout(nested, messageId)),
+      );
+      const colour = (component.accent_color ?? 0).toString(16).padStart(6, "0");
+      container.style.borderLeftColor = `#${colour}`;
+      return container;
+    }
+    default:
+      return unsupported(`component type ${component.type}`);
+  }
+}
+
+const LINE_STYLES = [
+  { start: "### ", className: "heading-3" },
+  { start: "## ", className: "heading-2" },
+  { start: "-# ", className: "subtext" },
+];
+
+/** The lines of a layout's text, headings and small text by how they start. */
+function drawLines(text) {
+  return text.split("\n").map((line) => {
+    const style = LINE_STYLES.find(({ start }) => line.startsWith(start));
+    const shown = style ? line.slice(style.start.length) : line;
+    return element("div", { className: style?.className ?? "line" }, drawText(shown));
+  });
 }
 
 function drawComponent(component, messageId) {

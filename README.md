@@ -47,7 +47,7 @@ make run
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. On its Bot page, reset the token and copy it into `DISCORD_BOT_TOKEN` in `.env`. No privileged intents are needed.
-3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes and the Send Messages, Send Messages in Threads and Attach Files permissions. `/scrape` and the CSV buttons of `/overwatch list` refuse where the bot lacks the ones it needs to post a CSV: Send Messages (Send Messages in Threads in a thread) and Attach Files.
+3. Invite the bot to your server with the OAuth2 URL generator, using the `bot` and `applications.commands` scopes and the Send Messages, Send Messages in Threads and Attach Files permissions. `/scrape` and the "Get CSV" buttons of `/overwatch list` refuse where the bot lacks the ones it needs to post a CSV: Send Messages (Send Messages in Threads in a thread) and Attach Files.
 4. For instant command sync during development, enable Developer Mode in Discord, right-click the server, copy its ID, and set `DISCORD_GUILD_ID` to it in `.env`. Without it, commands sync globally, which can take a while to appear.
 5. The bot answers anyone who can see its commands. To keep it to one server, set `DISCORD_GUILD_ID` (commands then exist only there) and turn off Public Bot on the Bot page so no one else can invite it.
 
@@ -62,7 +62,7 @@ make run
 
 - `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once; it posts nothing, its finish line is in the log. A target equal to one already watched (same list URL and search words, same filter values in any order) is refused.
 - Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change.
-- `/overwatch list` shows the watched targets, 5 a page, with their filters, last scan time and product count, visible only to you. "Scan N" queues another scan of that target; "Remove N" asks first, then hides the target, keeping its rows in the database; "CSV N" posts that target's ads in the channel, each with its latest snapshot, typed as in `/scrape`. The message stops working after 15 minutes without use.
+- `/overwatch list` shows the watched targets, 5 a page, with their filters, last scan time and product count, visible only to you. Each target has its own buttons: "Get CSV" posts its ads in the channel, each with its latest snapshot, typed as in `/scrape`; "Scan now" queues another scan of it; "Stop watching" asks first, then takes it off the list, keeping its rows in the database. The message stops working after 15 minutes without use.
 
 ## Migrations
 

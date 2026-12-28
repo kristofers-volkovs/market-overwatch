@@ -63,17 +63,17 @@ Picture: `test_scrape_to_csv/02-a-detail-a-search-and-a-foreign-URL-are-refused-
 This stores a target in your own database, so do not stop before its last step.
 
 1. Send `/overwatch add url:https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/`. Pick **Stāv.**, **lietota**, then **Cena** with Maximum `50`: a low price keeps the scan short. Press **Add**. If the bot answers `That target is already watched.`, look at it in `/overwatch list`: it is either yours or left from an earlier pass that was not finished. Left over: go on with it at point 2. Yours: add one with another price instead.
-2. Wait for the scan. `/overwatch list` shows the target with `last scan never` until it is done; send it again after a minute or two. A new target is the last one, so with more than five it is on the last page.
-3. Press **CSV** with the target's number. The list stays as it is and a CSV arrives in the channel. If no ad matched, the list says `products 0` and the bot answers `Target N has no products yet.` instead; that is right too.
-4. Press **Remove** with its number, then **Back**: the list is there again.
-5. Press **Remove** with its number again. Check that the message names the filters `Stāv.: lietota, Cena: max 50`, then press **Remove**. The target is gone from the list. What the scan stored stays in the database, hidden.
+2. Wait for the scan. `/overwatch list` shows the target with **Last scan:** `not finished yet` until it is done; send it again after a minute or two. A new target is the last one, so with more than five it is on the last page.
+3. Press **Get CSV** below the target. The list stays as it is and a CSV arrives in the channel. If no ad matched, the list says **Saved ads:** 0 and the bot answers that it has no saved ads yet instead; that is right too.
+4. Press **Stop watching** below it, then **Keep it**: the list is there again.
+5. Press **Stop watching** again. Check that the question names the filters `Stāv.: lietota, Cena: max 50`, then press the red **Stop watching**. The target is gone from the list. What the scan stored stays in the database, hidden.
 
-Pictures in `test_overwatch_target/`: `02-add-a-filtered-target-confirmation-one-deep-scan-no-message.png`, `04-overwatch-list-shows-the-target-with-its-scan-and-products.png`, `05-CSV-1-posts-the-target-s-products-scraped-at-per-snapshot.png`, `09-Remove-1-asks-before-it-removes.png`, `10-Remove-1-after-Back-the-list-empties-the-rows-stay.png`. Look at:
+Pictures in `test_overwatch_target/`: `04-overwatch-list-shows-the-target-with-its-scan-and-products.png`, `09-Stop-watching-asks-first.png`, `10-confirmed-after-Keep-it-the-list-empties-the-rows-stay.png`, and `test_overwatch_list_of_many/02-the-list-shows-five-targets-each-with-its-buttons.png`. Look at:
 
-- The line starting `1. `: Discord probably draws it as a numbered list and may set it and the line below it in differently. The page shows it as typed, the second line set in by three spaces.
+- The list is one box with a coloured left edge, a line between the targets, and each target's three buttons side by side below its text.
+- The target's name is a larger, blue link to ss.lv, with the category in small grey text below it. No preview of the link appears.
 - The last scan is a full date with the time, in your time zone.
-- The buttons stand in four rows: CSV, Scan, Remove, and Prev beside Next.
-- The Remove button of the question is red.
+- The box of the question has a red edge, and its **Stop watching** button is red.
 
 ## 5. An optional select (open question)
 

@@ -239,6 +239,7 @@ class MessageStore:
         edited: dict[str, Any] = {
             "content": message.content,
             "components": message.components,
+            "flags": message.flags | (payload.get("flags") or 0),
         } | {
             field: payload[field]
             for field in ("content", "components")
