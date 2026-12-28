@@ -18,6 +18,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from scenarios.harness.discord.server import FakeDiscordServer
 from scenarios.harness.discord.state import Interaction, Message, MessageOrigin
 from scenarios.harness.errors import ScenarioHarnessError
+from scenarios.harness.video import SILENT_NARRATOR, Narrator
 
 # Guards: the bot and the page answer within milliseconds.
 REPLY_TIMEOUT_SECONDS = 10.0
@@ -56,11 +57,13 @@ class PageSession:
         browser_page: Page,
         server: FakeDiscordServer,
         command_errors: Sequence[Exception],
+        narrator: Narrator = SILENT_NARRATOR,
     ) -> None:
         self.browser_page = browser_page
         self.look_alike_page = server.look_alike_page
         self.__server = server
         self.__command_errors = command_errors
+        self.__narrator = narrator
         # How many of each list an error has named, or an earlier action left behind.
         self.__problems_told = 0
         self.__unexpected_problems_told = 0
@@ -93,6 +96,7 @@ class PageSession:
         self.__raise_new_problem(action)
         self.__problems_told = len(self.__server.problems)
         self.__command_errors_told = len(self.__command_errors)
+        await self.__narrator.show_action(action)
         number_before = await self.__last_interaction_number()
         try:
             await perform()
@@ -127,7 +131,13 @@ class PageSession:
             )
         await self.wait_until_drawn()
         self.__raise_new_problem(action)
+        await self.show_newest_message()
         return interaction
+
+    async def show_newest_message(self) -> None:
+        """Scroll to it as the client does, and let who watches read it."""
+        await self.browser_page.evaluate(SCROLL_TO_NEWEST_MESSAGE)
+        await self.__narrator.leave_time_to_read()
 
     async def wait_for[Found](
         self,
@@ -355,11 +365,15 @@ class DiscordOwner:
         page: Page,
         server: FakeDiscordServer,
         command_errors: Sequence[Exception],
+        narrator: Narrator = SILENT_NARRATOR,
     ) -> None:
         self.__page = page
         self.__address = server.page_url
         self.__session = PageSession(
-            browser_page=page, server=server, command_errors=command_errors
+            browser_page=page,
+            server=server,
+            command_errors=command_errors,
+            narrator=narrator,
         )
         self.__returned_ids: set[int] = set()  # of channel messages and follow-ups
 
@@ -490,6 +504,7 @@ class DiscordOwner:
         )
         self.__returned_ids.add(found.id)
         await self.__session.wait_until_drawn()
+        await self.__session.show_newest_message()
         return ShownMessage(session=self.__session, message_id=found.id)
 
     def __menu(self, name: str) -> Locator:
