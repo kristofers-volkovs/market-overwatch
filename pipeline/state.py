@@ -14,7 +14,10 @@ class ReviewRound(BaseModel):
     number: int
     since: str
     commit: str
-    reviewer_models: list[str]
+    # The models that gave at least one review.
+    reviewer_models: list[str] = []
+    # As `ReviewSession.title` names them; that model was not available.
+    missing_reviews: list[str] = []
 
 
 class PipelineState(BaseModel):

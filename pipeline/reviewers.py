@@ -9,7 +9,6 @@ from typing import Protocol
 from pydantic import ValidationError
 
 from pipeline.commands import CommandResult, run_command
-from pipeline.errors import ActionNeededError
 from pipeline.findings import Review
 
 CLAUDE_MODEL = "claude-opus-5-6"
@@ -93,8 +92,8 @@ REVIEWERS = (
 
 def review_with(
     reviewer: Reviewer, *, prompt: str, directory: Path, files_stem: Path
-) -> Review:
-    """The reviewer's findings; no usable answer is an error, never a clean review."""
+) -> Review | None:
+    """The reviewer's findings; None, never a clean review, when it is not available."""
     log_path = files_stem.with_suffix(".log")
     answer_path = files_stem.with_suffix(".answer")
     for _ in range(ATTEMPTS):
@@ -109,7 +108,4 @@ def review_with(
             return Review.model_validate_json(answer_path.read_text(encoding="utf-8"))
         except ValidationError:
             continue
-    raise ActionNeededError(
-        f"{reviewer.name} gave no usable review in {ATTEMPTS} attempts, see {log_path}."
-        " A missing review is not a passed one: find out why and run this again."
-    )
+    return None

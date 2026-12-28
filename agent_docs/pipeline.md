@@ -27,6 +27,8 @@ Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of
 
 A test that fails on the base with the same message does not stop the pipeline; the pull request lists it. Results belong to one commit: after any commit steps 1 to 3 run again and a new round reviews what changed. In round 1 each reviewer has a session for bugs and one for code quality; a later round has one session each, for the fixes only. After round 3 there is no further review: the pull request is a draft and says that its last fixes are unreviewed.
 
+A reviewer that gives no usable review in two attempts, for example because its usage limit is reached, is skipped for that round: the pipeline prints `SKIPPED:` and goes on with the other one. The pull request names the missing review; tell the owner too. The next round asks both again, about what changed since. Only when neither reviewer did a part of the round does the pipeline stop: a change nobody reviewed gets no pull request. Run `make ship` again later; reviews that were given are kept.
+
 ## Deciding on findings
 
 `findings.md` in the round's directory has them all. Check each against the code: a reviewer can be wrong. Then fill in `decisions.json`:

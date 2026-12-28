@@ -27,6 +27,10 @@ class FakePrograms:
         self.names: list[str] = []
         self.failed_on_base = SCENARIO
 
+    def fail(self, *, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
+        del prompt, directory, answer_path
+        return CommandResult(exit_code=1, output="", errors="usage limit")
+
     def review(
         self, *, prompt: str, directory: Path, answer_path: Path
     ) -> CommandResult:
@@ -100,7 +104,10 @@ def run(
     return run_pipeline(
         repository=repository,
         directory=directory,
-        reviewers=[Reviewer(name="fake", model="fake-model", ask=programs.review)],
+        reviewers=[
+            Reviewer(name="fake", model="fake-model", ask=programs.review),
+            Reviewer(name="absent", model="absent-model", ask=programs.fail),
+        ],
     )
 
 
@@ -122,6 +129,7 @@ class TestRunPipeline:
 
         body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
         assert "By `fake-model`," in body
+        assert "round 1, bugs by `absent-model`; round 1, quality by" in body
 
         programs.names.clear()
         run(programs=programs, repository=repository, directory=directory)
