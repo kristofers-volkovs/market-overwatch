@@ -61,7 +61,12 @@ class ReviewStep:
             if len(rounds) == MAXIMUM_ROUNDS:
                 return
         since = rounds[-1].commit if rounds else self.__state.review_since
-        next_round = ReviewRound(number=len(rounds) + 1, since=since, commit=commit)
+        next_round = ReviewRound(
+            number=len(rounds) + 1,
+            since=since,
+            commit=commit,
+            reviewer_models=[reviewer.model for reviewer in self.__reviewers],
+        )
         findings = self.__review(next_round, earlier_rounds=results)
         # Only now: a round whose reviewer failed starts over.
         self.__state.rounds.append(next_round)

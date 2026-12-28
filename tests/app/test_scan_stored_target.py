@@ -274,14 +274,6 @@ class TestScanStoredTarget:
         await scan(service=target_scan_service, target=second_target)
 
         assert len(await snapshots(session=session)) == 1
-        first_scan, second_scan = await scans(session=session)
-        assert [
-            (read["scan_id"], read["snapshot_id"])
-            for read in await reads(session=session)
-        ] == [
-            (first_scan["id"], first_snapshot_id),
-            (second_scan["id"], first_snapshot_id),
-        ]
 
         serve_pages(
             pages=[
@@ -298,8 +290,19 @@ class TestScanStoredTarget:
         stored_snapshots = await snapshots(session=session)
         assert len(stored_snapshots) == 2
         assert stored_snapshots[1]["price"] == Decimal("90")
-        assert (await reads(session=session))[-1]["snapshot_id"] == stored_snapshots[1][
-            "id"
+        stored_scans = await scans(session=session)
+        assert [stored_scan["target_id"] for stored_scan in stored_scans] == [
+            first_target.id,
+            second_target.id,
+            second_target.id,
+        ]
+        assert [
+            (read["scan_id"], read["snapshot_id"])
+            for read in await reads(session=session)
+        ] == [
+            (stored_scans[0]["id"], first_snapshot_id),
+            (stored_scans[1]["id"], first_snapshot_id),
+            (stored_scans[2]["id"], stored_snapshots[1]["id"]),
         ]
 
     async def test_changed_product_whose_detail_fails(

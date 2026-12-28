@@ -84,7 +84,8 @@ def start(
         base=arguments.base,
         review_since=review_since,
         review_paths=arguments.review_path,
-        video_scenario=arguments.video,
+        # As pytest names it.
+        video_scenario=arguments.video and arguments.video.removeprefix("./"),
         no_video_reason=arguments.no_video,
         fixes_bug=arguments.fixes_bug,
     ).save(directory=directory)

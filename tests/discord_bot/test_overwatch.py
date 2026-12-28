@@ -311,6 +311,36 @@ class TestAddWithPrompt:
         assert confirm_reply(interaction=component_interaction) == URL_ADDED_TEXT
         assert prompt.is_finished()
 
+    async def test_an_input_opened_before_add_changes_nothing_any_more(
+        self,
+        new_interaction: NewInteraction,
+        cog: OverwatchCog,
+        overwatch_service_mock: AsyncMock,
+        interaction: MagicMock,
+        component_interaction: MagicMock,
+    ) -> None:
+        with_fields(service_mock=overwatch_service_mock)
+        await invoke_add(cog=cog, interaction=interaction)
+        prompt = shown_prompt(interaction=interaction)
+        modal_interaction = new_interaction()
+
+        async def submit_modal(**_: object) -> OverwatchTargetAdded:
+            await prompt.range_submitted(
+                interaction=modal_interaction, field=PRICE, minimum="", maximum="300"
+            )
+            return URL_ADDED
+
+        overwatch_service_mock.add_target.side_effect = submit_modal
+        await dispatch_press(
+            view=prompt, label="Add", interaction=component_interaction
+        )
+
+        assert prompt.chosen == ()
+        modal_interaction.response.edit_message.assert_not_awaited()
+        modal_interaction.response.send_message.assert_awaited_once_with(
+            "Already added.", ephemeral=True
+        )
+
     @pytest.mark.parametrize(
         ("error", "reply"),
         [

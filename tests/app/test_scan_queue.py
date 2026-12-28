@@ -172,19 +172,24 @@ class TestScanQueue:
         self, scan_queue: ScanQueue
     ) -> None:
         started = asyncio.Event()
+        refusals: list[RuntimeError] = []
 
         async def submit_when_cancelled() -> None:
             started.set()
             try:
                 await asyncio.Event().wait()
             finally:
-                with pytest.raises(RuntimeError, match="closed"):
+                # An assertion here would be lost: nobody awaits the job's outcome.
+                try:
                     scan_queue.submit(job=recording_job(name="late", events=[]))
+                except RuntimeError as refusal:
+                    refusals.append(refusal)
 
         scan_queue.submit(job=submit_when_cancelled)
         await asyncio.wait_for(started.wait(), timeout=TIMEOUT_SECONDS)
         await asyncio.wait_for(scan_queue.close(), timeout=TIMEOUT_SECONDS)
 
+        assert [str(refusal) for refusal in refusals] == ["the scan queue is closed"]
         with pytest.raises(RuntimeError, match="closed"):
             scan_queue.submit(job=recording_job(name="later", events=[]))
         assert queue_tasks() == []

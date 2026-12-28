@@ -104,33 +104,41 @@ class TestPreExistingSection:
 class FakeGitHub:
     """Answers `gh pr ...` for one branch, whose pull request may be open."""
 
-    def __init__(self, *, is_open: bool, takes_files: bool) -> None:
+    def __init__(
+        self, *, is_open: bool, takes_files: bool = True, answers_list: bool = True
+    ) -> None:
         self.is_open = is_open
         self.takes_files = takes_files
+        self.answers_list = answers_list
         self.commands: list[list[str]] = []
+
+    def push(self, *, commit: str, branch: str) -> None:
+        self.commands.append(["push", commit, branch])
 
     def run(self, arguments: list[str], *, directory: Path) -> CommandResult:
         del directory
         command = arguments[2:]
+        if command[0] == "list":
+            return CommandResult(
+                exit_code=int(not self.answers_list),
+                output=str(int(self.is_open)),
+                errors="no connection",
+            )
         self.commands.append(command)
+        if command[0] == "create":
+            # As `gh`: the pull request is opened even when an upload fails.
+            assert not self.is_open
+            self.is_open = True
         has_files = any(argument.startswith("--attach") for argument in command)
-        match command[0]:
-            case "view":
-                succeeded, output = self.is_open, "OPEN"
-            case "create":
-                # As `gh`: the pull request is opened even when an upload fails.
-                assert not self.is_open
-                self.is_open = True
-                succeeded, output = self.takes_files or not has_files, URL
-            case _:
-                succeeded, output = self.takes_files or not has_files, URL
         return CommandResult(
-            exit_code=int(not succeeded), output=output, errors="refused"
+            exit_code=int(has_files and not self.takes_files),
+            output=URL,
+            errors="refused",
         )
 
     @property
     def actions(self) -> list[str]:
-        return [command[0] for command in self.commands if command[0] != "view"]
+        return [command[0] for command in self.commands]
 
 
 class TestPublish:
@@ -144,11 +152,15 @@ class TestPublish:
     ) -> str:
         """Publish with one video; the body that was sent last."""
         monkeypatch.setattr(pull_request, "run_command", github.run)
-        monkeypatch.setattr(repository, "push", lambda: None)
+        monkeypatch.setattr(repository, "push", github.push)
         directory = repository.directory.parent
         url = PullRequestPublisher(
-            repository=repository, base_branch="main", directory=directory
+            repository=repository,
+            branch="feature",
+            base_branch="main",
+            directory=directory,
         ).publish(
+            commit="abc123",
             title="Watch targets",
             body="text",
             videos=[repository.directory / "output" / "after.webm"],
@@ -160,11 +172,11 @@ class TestPublish:
     def test_opens_it_with_the_video(
         self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        github = FakeGitHub(is_open=False, takes_files=True)
+        github = FakeGitHub(is_open=False)
         body = self.publish(
             github=github, repository=repository, monkeypatch=monkeypatch
         )
-        assert github.actions == ["create", "ready"]
+        assert github.actions == ["push", "create", "ready"]
         assert f"\n\n![]({repository.directory}/output/after.webm)" in body
 
     def test_a_refused_upload_is_not_opened_twice(
@@ -174,27 +186,41 @@ class TestPublish:
         body = self.publish(
             github=github, repository=repository, monkeypatch=monkeypatch
         )
-        assert github.actions == ["create", "edit", "ready"]
+        assert github.actions == ["push", "create", "edit", "ready"]
         assert "- `output/after.webm`" in body
         assert str(repository.directory) not in body
 
     def test_unreviewed_fixes_open_a_draft(
         self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        github = FakeGitHub(is_open=False, takes_files=True)
+        github = FakeGitHub(is_open=False)
         self.publish(
             github=github, repository=repository, monkeypatch=monkeypatch, draft=True
         )
-        assert github.actions == ["create"]
+        assert github.actions == ["push", "create"]
         assert "--draft" in github.commands[-1]
 
     def test_an_open_one_gets_base_and_draft(
         self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        github = FakeGitHub(is_open=True, takes_files=True)
+        github = FakeGitHub(is_open=True)
         self.publish(
             github=github, repository=repository, monkeypatch=monkeypatch, draft=True
         )
-        assert github.actions == ["ready", "edit"]
-        assert ["ready", "--undo"] in github.commands
+        assert github.actions == ["ready", "push", "edit"]
+        assert github.commands[0] == ["ready", "feature", "--undo"]
+        assert github.commands[1] == ["push", "abc123", "feature"]
         assert "--base=main" in github.commands[-1]
+
+    def test_an_unknown_state_stops_before_the_push(
+        self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        github = FakeGitHub(is_open=True, answers_list=False)
+        with pytest.raises(ActionNeededError, match="no connection"):
+            self.publish(
+                github=github,
+                repository=repository,
+                monkeypatch=monkeypatch,
+                draft=True,
+            )
+        assert github.actions == []

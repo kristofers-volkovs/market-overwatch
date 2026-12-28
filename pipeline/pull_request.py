@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from pipeline.commands import CommandResult, run_command
+from pipeline.commands import run_command
 from pipeline.errors import ActionNeededError
 from pipeline.findings import Area, NumberedFinding, RoundResult, Verdict
 from pipeline.git_repository import GitRepository
@@ -167,76 +167,92 @@ class PullRequestPublisher:
     """Opens the branch's pull request, or updates the open one."""
 
     def __init__(
-        self, *, repository: GitRepository, base_branch: str, directory: Path
+        self,
+        *,
+        repository: GitRepository,
+        branch: str,
+        base_branch: str,
+        directory: Path,
     ) -> None:
         self.__repository = repository
+        self.__branch = branch
         self.__base_branch = base_branch
         self.__body_path = directory / "pull_request_body.md"
 
     def publish(
-        self, *, title: str, body: str, videos: Sequence[Path], draft: bool
+        self, *, commit: str, title: str, body: str, videos: Sequence[Path], draft: bool
     ) -> str:
-        """Push the branch and send the pull request; its URL."""
+        """Push the commit and send the pull request; its URL."""
         if draft and self.__is_open():
-            self.__set_draft(draft)
-        self.__repository.push()
-        result = self.__send(
-            title=title,
-            body=f"{body}\n\n{video_section(videos)}",
-            attached=videos,
-            draft=draft,
-        )
-        if not result.succeeded and videos:
-            # Some access tokens may not upload files.
-            print(f"the video was not attached: {result.errors.strip()}")
-            names = [video.relative_to(self.__repository.directory) for video in videos]
-            result = self.__send(
+            # Before the push, so unreviewed commits are never in one that is ready.
+            self.__run_gh("ready", self.__branch, "--undo")
+        self.__repository.push(commit=commit, branch=self.__branch)
+        try:
+            url = self.__send(
                 title=title,
-                body=f"{body}\n\n{local_video_section(names)}",
-                attached=[],
+                body=f"{body}\n\n{video_section(videos)}",
+                videos=videos,
                 draft=draft,
             )
-        if not result.succeeded:
-            raise ActionNeededError(f"no pull request: {result.errors.strip()}")
-        url = PULL_REQUEST_URL.search(result.output)
-        if url is None:
-            raise ActionNeededError(f"gh named no pull request: {result.output}")
+        except ActionNeededError as refusal:
+            if not videos:
+                raise
+            # Some access tokens may not upload files.
+            print(f"the video was not attached: {refusal}")
+            names = [video.relative_to(self.__repository.directory) for video in videos]
+            url = self.__send(
+                title=title,
+                body=f"{body}\n\n{local_video_section(names)}",
+                videos=[],
+                draft=draft,
+            )
         if not draft:
-            self.__set_draft(draft)
-        return url.group()
+            self.__run_gh("ready", self.__branch)
+        return url
 
     def __send(
-        self, *, title: str, body: str, attached: Sequence[Path], draft: bool
-    ) -> CommandResult:
+        self, *, title: str, body: str, videos: Sequence[Path], draft: bool
+    ) -> str:
         self.__body_path.write_text(body, encoding="utf-8")
         # Asked each time: a failed upload may have opened it all the same.
-        action = ["edit"] if self.__is_open() else ["create"]
-        if draft and action == ["create"]:
-            action.append("--draft")
-        return self.__run_gh(
+        if self.__is_open():
+            action = ["edit", self.__branch]
+        elif draft:
+            action = ["create", f"--head={self.__branch}", "--draft"]
+        else:
+            action = ["create", f"--head={self.__branch}"]
+        output = self.__run_gh(
             *action,
             f"--base={self.__base_branch}",
             f"--title={title}",
             f"--body-file={self.__body_path}",
-            *(f"--attach={video}" for video in attached),
+            *(f"--attach={video}" for video in videos),
         )
+        url = PULL_REQUEST_URL.search(output)
+        if url is None:
+            raise ActionNeededError(f"gh named no pull request: {output}")
+        return url.group()
 
     def __is_open(self) -> bool:
-        state = self.__run_gh("view", "--json=state", "--jq=.state")
-        return state.succeeded and state.output.strip() == "OPEN"
+        """`list`, not `view`: that fails alike without one and without a connection."""
+        count = self.__run_gh(
+            "list",
+            f"--head={self.__branch}",
+            "--state=open",
+            "--json=number",
+            "--jq=length",
+        )
+        return int(count) > 0
 
-    def __set_draft(self, draft: bool) -> None:
-        result = self.__run_gh("ready", *(["--undo"] if draft else []))
-        if not result.succeeded:
-            wanted = "a draft" if draft else "ready"
-            raise ActionNeededError(
-                f"the pull request could not be made {wanted}: {result.errors.strip()}"
-            )
-
-    def __run_gh(self, *arguments: str) -> CommandResult:
-        return run_command(
+    def __run_gh(self, *arguments: str) -> str:
+        result = run_command(
             ["gh", "pr", *arguments], directory=self.__repository.directory
         )
+        if not result.succeeded:
+            raise ActionNeededError(
+                f"`gh pr {arguments[0]}` failed: {result.errors.strip()}"
+            )
+        return result.output
 
 
 def video_section(videos: Sequence[Path]) -> str:

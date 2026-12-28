@@ -35,7 +35,7 @@ A test that fails on the base with the same message does not stop the pipeline; 
 | --- | --- | --- |
 | `fixed` | right, and this change introduced it | optional |
 | `rejected` | wrong, or the fix would make the code worse | why; it goes in the pull request |
-| `duplicate` | another finding says the same, of this round or an earlier one | the other finding's id |
+| `duplicate` | another finding says the same, of this round or an earlier one | that finding's id; it is not a duplicate itself |
 | `pre-existing` | right, but there before this change | needed if the reviewer said `introduced` |
 
 Do not fix a pre-existing issue; the pull request lists it. Ask the owner instead when it blocks the change. A security finding that is not fixed, pre-existing or rejected, is only counted there, as the repository is public: `make ship` prints it at the end, and you tell the owner.

@@ -36,6 +36,7 @@ def run_pipeline(
     state = PipelineState.load(directory=directory)
     require_committed(repository)
     commit = repository.head_commit()
+    branch = repository.branch()
 
     pass_checks(repository=repository, state=state, directory=directory, commit=commit)
     review_step = ReviewStep(
@@ -56,14 +57,20 @@ def run_pipeline(
         rounds=review_step.results(),
         has_unreviewed_commits=state.rounds[-1].commit != commit,
         tests_failing_on_base=state.tests_failing_on_base,
-        reviewer_models=[reviewer.model for reviewer in reviewers],
+        reviewer_models=list(
+            dict.fromkeys(
+                model for each in state.rounds for model in each.reviewer_models
+            )
+        ),
     )
     repository.require_unchanged(commit=commit)
     url = PullRequestPublisher(
         repository=repository,
+        branch=branch,
         base_branch=state.base.removeprefix(REMOTE_PREFIX),
         directory=directory,
     ).publish(
+        commit=commit,
         title=description.title,
         body=pull_request_body(
             description=description,

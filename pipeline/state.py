@@ -14,6 +14,7 @@ class ReviewRound(BaseModel):
     number: int
     since: str
     commit: str
+    reviewer_models: list[str]
 
 
 class PipelineState(BaseModel):

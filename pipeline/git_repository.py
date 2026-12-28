@@ -3,6 +3,7 @@
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pipeline.commands import run_command
 from pipeline.errors import ActionNeededError
@@ -56,17 +57,19 @@ class GitRepository:
                 " count. Commit, and leave the files alone while it runs."
             )
 
-    def push(self) -> None:
-        self.__git("push", "--set-upstream", "origin", "HEAD")
+    def push(self, *, commit: str, branch: str) -> None:
+        self.__git("push", "origin", f"{commit}:refs/heads/{branch}")
 
     @contextmanager
-    def worktree(self, *, commit: str, directory: Path) -> Generator[GitRepository]:
+    def worktree(self, *, commit: str) -> Generator[GitRepository]:
         """A second checkout of the repository, removed at the end."""
-        self.__git("worktree", "add", "--detach", str(directory), commit)
-        try:
-            yield GitRepository(directory=directory)
-        finally:
-            self.__git("worktree", "remove", "--force", str(directory))
+        with TemporaryDirectory(prefix="pipeline-") as parent:
+            directory = Path(parent) / "checkout"
+            self.__git("worktree", "add", "--detach", str(directory), commit)
+            try:
+                yield GitRepository(directory=directory)
+            finally:
+                self.__git("worktree", "remove", "--force", str(directory))
 
     def take_files_from(self, *, commit: str, paths: Sequence[str]) -> None:
         self.__git("checkout", commit, "--", *paths)
@@ -86,11 +89,11 @@ class GitRepository:
 
 @contextmanager
 def checkout_with_settings(
-    *, repository: GitRepository, commit: str, directory: Path
+    *, repository: GitRepository, commit: str
 ) -> Generator[GitRepository]:
     """A second checkout that finds the database: it has this one's `.env`."""
-    with repository.worktree(commit=commit, directory=directory) as checkout:
+    with repository.worktree(commit=commit) as checkout:
         settings_file = repository.directory / ".env"
         if settings_file.exists():
-            (directory / ".env").symlink_to(settings_file)
+            (checkout.directory / ".env").symlink_to(settings_file)
         yield checkout

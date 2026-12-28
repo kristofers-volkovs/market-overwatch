@@ -27,7 +27,11 @@ class ScriptedReviewer:
     def ask(self, *, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
         del directory
         self.prompts.append(prompt)
-        answer = self.answer or Review(findings=self.findings).model_dump_json()
+        answer = (
+            Review(findings=self.findings).model_dump_json()
+            if self.answer is None
+            else self.answer
+        )
         answer_path.write_text(answer, encoding="utf-8")
         if self.changes_file is not None:
             self.changes_file.write_text("changed", encoding="utf-8")
@@ -59,13 +63,21 @@ class ReviewedBranch:
     def advance(self) -> None:
         self.step.advance(commit=self.repository.head_commit())
 
+    @property
+    def decisions_path(self) -> Path:
+        return self.directory / f"round-{len(self.state.rounds)}" / "decisions.json"
+
+    def decide(self, decisions: dict[str, dict[str, str]]) -> None:
+        self.decisions_path.write_text(json.dumps(decisions), encoding="utf-8")
+
     def decide_all(self, verdict: Verdict, *, reason: str = "because") -> None:
-        path = self.directory / f"round-{len(self.state.rounds)}" / "decisions.json"
-        decided = {
-            finding_id: {"verdict": verdict, "reason": reason}
-            for finding_id in json.loads(path.read_text(encoding="utf-8"))
-        }
-        path.write_text(json.dumps(decided), encoding="utf-8")
+        finding_ids = json.loads(self.decisions_path.read_text(encoding="utf-8"))
+        self.decide(
+            {
+                finding_id: {"verdict": verdict, "reason": reason}
+                for finding_id in finding_ids
+            }
+        )
 
 
 @pytest.fixture
@@ -122,6 +134,29 @@ class TestAdvance:
         assert "+value = 3" in change
         assert "value is two [fixed] now three" in branch.reviewer.prompts[-1]
 
+    def test_a_duplicate_names_no_earlier_duplicate(
+        self, branch: ReviewedBranch
+    ) -> None:
+        branch.reviewer.findings = [make_finding()]
+        with pytest.raises(ActionNeededError):
+            branch.advance()
+        # Both sessions, bugs and quality, reported it.
+        branch.decide(
+            {
+                "1-01": {"verdict": "fixed", "reason": ""},
+                "1-02": {"verdict": "duplicate", "reason": "1-01"},
+            }
+        )
+        branch.repository.commit_file("code.py", text="value = 3\n")
+        with pytest.raises(ActionNeededError):
+            branch.advance()
+
+        branch.decide({"2-01": {"verdict": "duplicate", "reason": "1-02"}})
+        with pytest.raises(ActionNeededError, match="not a duplicate itself"):
+            branch.advance()
+        branch.decide({"2-01": {"verdict": "duplicate", "reason": "1-01"}})
+        branch.advance()
+
     def test_the_last_round_leaves_its_fixes_unreviewed(
         self, branch: ReviewedBranch
     ) -> None:
@@ -135,10 +170,11 @@ class TestAdvance:
         assert len(branch.state.rounds) == MAXIMUM_ROUNDS
         assert len(branch.reviewer.prompts) == 2 + (MAXIMUM_ROUNDS - 1)
 
+    @pytest.mark.parametrize("answer", ["looks good to me", ""])
     def test_an_unusable_answer_is_no_clean_review(
-        self, branch: ReviewedBranch
+        self, branch: ReviewedBranch, answer: str
     ) -> None:
-        branch.reviewer.answer = "looks good to me"
+        branch.reviewer.answer = answer
         with pytest.raises(ActionNeededError, match="gave no usable review"):
             branch.advance()
         assert branch.state.rounds == []

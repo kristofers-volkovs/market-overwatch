@@ -41,6 +41,7 @@ def run_command(
             input=standard_input,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=timeout_seconds,
             check=False,
         )

@@ -189,7 +189,9 @@ class FilterPrompt(discord.ui.View):
     async def show_filters(
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
-        await interaction.response.edit_message(content=self.render(), view=self)
+        """Redraw the message; also what Back in a picker does."""
+        if await self.interaction_check(interaction):
+            await interaction.response.edit_message(content=self.render(), view=self)
 
     async def clear(self, *, interaction: discord.Interaction[discord.Client]) -> None:
         self.__chosen.clear()
@@ -217,6 +219,9 @@ class FilterPrompt(discord.ui.View):
         build: Callable[[], FilterValue],
     ) -> None:
         """Store the built filter and redraw; a FilterInputError is an ephemeral reply instead."""
+        # A modal or picker opened before confirming answers here, not through this view.
+        if not await self.interaction_check(interaction):
+            return
         try:
             filter_value = build()
         except FilterInputError as error:
