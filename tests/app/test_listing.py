@@ -1,18 +1,31 @@
-import logging
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
-from src.app import SKIP_DUPLICATE
+from src.app import SKIP_DUPLICATE, ScanRecorder, ScanStatus
+from src.app.active_scan import ActiveScan
 from src.app.listing import ListingResult, read_listing
 from src.scrapers import ScraperError
-from tests.app.conftest import ServePages, make_page, make_row
+from tests.app.conftest import ServePages, make_page, make_request, make_row
 from tests.conftest import TARGET
+
+
+@pytest.fixture
+def recorder(mocker: MockerFixture) -> AsyncMock:
+    mock: AsyncMock = mocker.AsyncMock(spec=ScanRecorder)
+    return mock
+
+
+def make_scan(*, page_limit: int = 5) -> ActiveScan:
+    return ActiveScan(
+        scan_id=1, request=make_request(page_limit=page_limit), monotonic=lambda: 0.0
+    )
 
 
 class TestReadListing:
     async def test_reads_every_page_up_to_the_limit(
-        self, scraper_mock: MagicMock, serve_pages: ServePages
+        self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock
     ) -> None:
         serve_pages(
             pages=[
@@ -20,8 +33,9 @@ class TestReadListing:
                 make_page(page_number=2, source_ids=["c"]),
             ]
         )
+        scan = make_scan()
 
-        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
+        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
 
         assert listing == ListingResult(
             rows=(
@@ -29,15 +43,41 @@ class TestReadListing:
                 make_row(source_id="b"),
                 make_row(source_id="c"),
             ),
-            pages_read=2,
-            rows_seen=3,
-            skipped_rows={},
-            error=None,
+            status=ScanStatus.FINISHED,
         )
+        assert scan.counts.pages_read == 2
+        assert scan.counts.rows_seen == 3
+        assert scan.counts.skipped_rows == {}
         scraper_mock.list_pages.assert_called_once_with(target=TARGET, max_pages=5)
 
+    async def test_progress_is_recorded_after_every_page(
+        self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock
+    ) -> None:
+        serve_pages(
+            pages=[
+                make_page(page_number=number, source_ids=[f"a{number}"]).model_copy(
+                    update={"total_pages": 7}
+                )
+                for number in (1, 2, 3)
+            ]
+        )
+        recorded: list[tuple[int, int, str]] = []
+
+        async def record(scan: ActiveScan) -> None:
+            counts = scan.counts
+            recorded.append((counts.pages_read, counts.page_count, scan.activity))
+
+        recorder.write_progress.side_effect = record
+
+        await read_listing(
+            scan=make_scan(page_limit=3), scraper=scraper_mock, recorder=recorder
+        )
+
+        assert recorded[:2] == [(1, 3, "listing page 2/3"), (2, 3, "listing page 3/3")]
+        assert recorded[2][:2] == (3, 3)
+
     async def test_skipped_rows_are_summed_per_reason(
-        self, scraper_mock: MagicMock, serve_pages: ServePages
+        self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock
     ) -> None:
         serve_pages(
             pages=[
@@ -51,15 +91,16 @@ class TestReadListing:
                 ),
             ]
         )
+        scan = make_scan()
 
-        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=2)
+        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
 
-        assert listing.skipped_rows == {"no_price": 3, "not_an_ad": 1}
-        assert listing.rows_seen == 2 + 4
+        assert scan.counts.skipped_rows == {"no_price": 3, "not_an_ad": 1}
+        assert scan.counts.rows_seen == 2 + 4
         assert len(listing.rows) == 2
 
     async def test_a_row_repeated_on_a_later_page_is_counted_as_duplicate(
-        self, scraper_mock: MagicMock, serve_pages: ServePages
+        self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock
     ) -> None:
         # A new ad pushed "b" from page 1 onto page 2 during the read.
         serve_pages(
@@ -68,54 +109,40 @@ class TestReadListing:
                 make_page(page_number=2, source_ids=["b", "c"]),
             ]
         )
+        scan = make_scan()
 
-        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=2)
+        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
 
         assert [row.source_id for row in listing.rows] == ["a", "b", "c"]
-        assert listing.skipped_rows == {SKIP_DUPLICATE: 1}
-        assert listing.rows_seen == 4
+        assert scan.counts.skipped_rows == {SKIP_DUPLICATE: 1}
+        assert scan.counts.rows_seen == 4
 
-    @pytest.mark.parametrize(
-        ("error", "recorded"),
-        [
-            (ScraperError("HTTP 503"), "ScraperError: HTTP 503"),
-            (RuntimeError("parser\n  broke"), "RuntimeError: parser broke"),
-        ],
-    )
+    @pytest.mark.parametrize("error", [ScraperError("HTTP 503"), RuntimeError("broke")])
     async def test_an_error_after_page_one_keeps_its_rows(
         self,
         scraper_mock: MagicMock,
         serve_pages: ServePages,
-        caplog: pytest.LogCaptureFixture,
+        recorder: AsyncMock,
         error: Exception,
-        recorded: str,
     ) -> None:
         serve_pages(
             pages=[make_page(page_number=1, source_ids=["a", "b"])], error=error
         )
+        scan = make_scan()
 
-        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
+        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
 
-        assert listing.pages_read == 1
+        assert listing.status is ScanStatus.PARTIAL
         assert [row.source_id for row in listing.rows] == ["a", "b"]
-        assert listing.error == recorded
-        assert any(
-            record.levelno == logging.ERROR
-            and record.getMessage().startswith(f"{type(error).__name__}: ")
-            for record in caplog.records
-        )
+        recorder.save_error.assert_awaited_once_with(scan=scan, error=error)
 
     async def test_an_error_on_page_one_reads_nothing(
-        self, scraper_mock: MagicMock, serve_pages: ServePages
+        self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock
     ) -> None:
         serve_pages(pages=[], error=ScraperError("HTTP 404"))
+        scan = make_scan()
 
-        listing = await read_listing(scraper=scraper_mock, target=TARGET, page_limit=5)
+        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
 
-        assert listing == ListingResult(
-            rows=(),
-            pages_read=0,
-            rows_seen=0,
-            skipped_rows={},
-            error="ScraperError: HTTP 404",
-        )
+        assert listing == ListingResult(rows=(), status=ScanStatus.FAILED)
+        assert scan.counts.pages_read == 0

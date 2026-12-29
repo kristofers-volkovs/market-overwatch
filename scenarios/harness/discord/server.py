@@ -132,7 +132,9 @@ class FakeDiscordServer:
         )
         webhook = f"{API_PREFIX}/webhooks/{APPLICATION_ID}/{{token}}"
         router.add_post(webhook, self.__follow_up)
-        router.add_patch(f"{webhook}/messages/@original", self.__edit_original)
+        original = f"{webhook}/messages/@original"
+        router.add_patch(original, self.__edit_original)
+        router.add_delete(original, self.__delete_original)
         self.__page.add_routes(router)
         router.add_route("*", "/{path:.*}", self.__unknown_route)
 
@@ -498,6 +500,16 @@ class FakeDiscordServer:
         return await self.__answer_with_message(
             request=request, payload=payload, message=message
         )
+
+    async def __delete_original(self, request: web.Request) -> web.Response:
+        """Documented: interactions/receiving-and-responding (Delete Original
+        Interaction Response); after a deferred update that is the message acted on."""
+        message = self.__original_response(request)
+        self.__messages.delete(message)
+        response = web.Response(status=204)
+        await send_now(request=request, response=response)
+        self.__page.remove_message(message.id)
+        return response
 
     def __original_response(self, request: web.Request) -> Message:
         """The `@original` message of the interaction whose token the route names."""

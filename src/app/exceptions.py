@@ -29,3 +29,7 @@ class TargetNotFoundError(BaseAppError):
 
 class ScanAlreadyQueuedError(BaseAppError):
     """The target has a scan waiting or running."""
+
+
+class ErrorNotFoundError(BaseAppError):
+    """No error is saved under that id."""

@@ -10,6 +10,7 @@ from contextlib import (
 )
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.async_api import Browser
@@ -36,7 +37,7 @@ from scenarios.harness.steps import (
     write_recorded_messages,
 )
 from scenarios.harness.video import SILENT_NARRATOR, VideoNarrator, record_video
-from src.app import SCAN_QUEUE_TASK_NAME
+from src.app import SCAN_WORKER_TASK_NAME_PREFIX
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
@@ -56,15 +57,22 @@ class BootedApp:
     command_errors: list[Exception]  # causes of errors from the command tree
 
     async def wait_for_scans_to_end(self) -> None:
-        """Wait until the scan queue is done, past its last channel message."""
-        unfinished = await wait_for_tasks(
-            name_prefixes=(SCAN_QUEUE_TASK_NAME,),
-            timeout_seconds=SCANS_END_TIMEOUT_SECONDS,
-        )
-        if unfinished:
+        """Wait until no scan runs or waits, past the last channel message of any."""
+        try:
+            async with asyncio.timeout(SCANS_END_TIMEOUT_SECONDS):
+                while True:
+                    if workers := tasks_named((SCAN_WORKER_TASK_NAME_PREFIX,)):
+                        await asyncio.wait(workers)
+                        continue
+                    # A worker that has just ended starts the next scan in the loop's
+                    # next round.
+                    await asyncio.sleep(0)
+                    if not tasks_named((SCAN_WORKER_TASK_NAME_PREFIX,)):
+                        return
+        except TimeoutError:
             raise ScenarioHarnessError(
                 f"the scans did not end within {SCANS_END_TIMEOUT_SECONDS} seconds"
-            )
+            ) from None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -132,15 +140,19 @@ async def wait_for_handlers(
         )
 
 
-async def wait_for_tasks(
-    *, name_prefixes: tuple[str, ...], timeout_seconds: float
-) -> list[str]:
-    """Wait for the tasks named so; the names of those that did not end."""
-    tasks = [
+def tasks_named(name_prefixes: tuple[str, ...]) -> list[asyncio.Task[Any]]:
+    return [
         task
         for task in asyncio.all_tasks()
         if task.get_name().startswith(name_prefixes)
     ]
+
+
+async def wait_for_tasks(
+    *, name_prefixes: tuple[str, ...], timeout_seconds: float
+) -> list[str]:
+    """Wait for the tasks named so; the names of those that did not end."""
+    tasks = tasks_named(name_prefixes)
     if not tasks:
         return []
     _, still_running = await asyncio.wait(tasks, timeout=timeout_seconds)

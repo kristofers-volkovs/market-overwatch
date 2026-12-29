@@ -70,13 +70,13 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
     3. A pasted URL in another shape (period, buy, page 2) opens the filter
        prompt of the category's sell list; with ss.lv paused, Start starts a
        scrape of it, 1 page.
-    4. A second /scrape, a search, waits while the first runs: its reply says
-       it is queued behind 1 scan.
+    4. A second /scrape, a search, starts beside the first: its reply says that
+       it may take longer.
     5. ss.lv resumes; the summary and CSV arrive as a channel message. One
        detail page fails with 404: it is reported and its row left out. The
-       CSV has the common columns, then the video card columns. Then the
-       queued search's summary and CSV arrive.
-    6. Before the search, ss.lv saw the list page twice (the filter form, then
+       CSV has the common columns, then the video card columns. The search's
+       summary and CSV arrive too.
+    6. Beside the search, ss.lv saw the list page twice (the filter form, then
        the list), then each row's detail page in list order; no cookie sent,
        the settings' User-Agent on every request.
     7. Each row carries the detail page's description as written, line breaks
@@ -138,18 +138,21 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         await click_to_redraw(message=prompt, label=START_LABEL)
         assert prompt.content == f"Scrape started: <{LIST_URL}>{STARTED_TAIL}"
 
-    async with app.step("4. a second /scrape waits while the first runs"):
+    async with app.step("4. a second /scrape starts beside the first"):
         # A search reads no filter form, so no handler is held by the pause.
-        queued = await run_scrape(app=app, search="rtx 3060")
-        assert queued.content == (
-            f"Scrape queued behind 1 scan(s): <{SITE_WIDE_SEARCH_URL}>,"
-            " search rtx 3060, 1 page(s)."
-            " The CSV will be posted in this channel when its turn comes."
+        beside = await run_scrape(app=app, search="rtx 3060")
+        assert beside.content == (
+            f"Scrape started: <{SITE_WIDE_SEARCH_URL}>, search rtx 3060, 1 page(s),"
+            " about 1 min, longer while 1 other scan(s) run."
+            " The CSV will be posted in this channel."
         )
 
     async with app.step("5. the summary and CSV arrive as a channel message"):
         app.sslv.resume()
-        message = await app.owner.next_channel_message()
+        # Whichever scrape ends first posts first.
+        messages = [await app.owner.next_channel_message() for _ in range(2)]
+        messages.sort(key=lambda posted: "| search " in posted.content)
+        message, search_message = messages
         first_line, *error_lines = message.content.splitlines()
         assert summary_line(opening="Scrape finished:", errors=1).fullmatch(
             first_line
@@ -177,7 +180,6 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         ]
         assert [row["url"] for row in rows] == [ad.url for ad in FETCHED_ADS]
         assert rows[0]["title"] == FIXTURE_ADS[0].title
-        search_message = await app.owner.next_channel_message()
         assert search_message.content.startswith(
             f"Scrape finished: {SITE_WIDE_SEARCH_URL} | search rtx 3060 | pages 1 | "
         ), search_message.content
@@ -191,9 +193,14 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
             ("GET", LIST_URL),
             ("GET", LIST_URL),
             *(("GET", ad.url) for ad in FIXTURE_ADS),
-            ("GET", SITE_WIDE_SEARCH_URL),
         ]
-        assert app.sslv.requested()[: len(expected)] == expected
+        search_ads, _ = fixture_list_rows(html=SEARCH_HTML)
+        search_urls = {SITE_WIDE_SEARCH_URL, *(ad.url for ad in search_ads)}
+        # The two scrapes took turns, and some ads are in both.
+        requested = app.sslv.requested()
+        assert [url for url in requested if url[1] in {LIST_URL}] == expected[:2]
+        details = [url for url in expected if url[1] not in search_urls]
+        assert [url for url in requested if url[1] not in search_urls] == details
         for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT

@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from src.app import MAX_PAGES, ScrapeService, ScrapeStarted
+from src.app import MAX_PAGES, ErrorService, ScrapeService, ScrapeStarted
 from src.discord_bot.filter_view import submit_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
@@ -33,15 +33,24 @@ def format_scrape_started(*, started: ScrapeStarted) -> str:
             " The CSV will be posted in this channel when its turn comes."
         )
     minutes = max(1, round(started.estimated_seconds / 60))
+    # They take turns at the one request ss.lv gets every few seconds.
+    beside = (
+        f", longer while {started.other_scans_running} other scan(s) run"
+        if started.other_scans_running
+        else ""
+    )
     return (
         f"Scrape started: {target_description}, {started.pages} page(s),"
-        f" about {minutes} min. The CSV will be posted in this channel."
+        f" about {minutes} min{beside}. The CSV will be posted in this channel."
     )
 
 
 class ScrapeCog(commands.Cog):
-    def __init__(self, *, scrape_service: ScrapeService) -> None:
+    def __init__(
+        self, *, scrape_service: ScrapeService, error_service: ErrorService
+    ) -> None:
         self.__scrape_service = scrape_service
+        self.__error_service = error_service
 
     @app_commands.command(
         name="scrape",
@@ -67,10 +76,11 @@ class ScrapeCog(commands.Cog):
             form = await self.__scrape_service.read_filter_form(url=url, search=search)
         except Exception as exc:
             await interaction.edit_original_response(
-                content=target_error_reply(
+                content=await target_error_reply(
                     error=exc,
                     url=url,
                     filter_error_reply=FILTERS_NOT_READ_MESSAGE,
+                    error_service=self.__error_service,
                 )
             )
             return
@@ -86,10 +96,11 @@ class ScrapeCog(commands.Cog):
                     filters=filters,
                 )
             except Exception as exc:
-                return target_error_reply(
+                return await target_error_reply(
                     error=exc,
                     url=url,
                     filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE,
+                    error_service=self.__error_service,
                 )
             return format_scrape_started(started=started)
 
@@ -99,5 +110,6 @@ class ScrapeCog(commands.Cog):
             confirm_label=START_LABEL,
             submit_filters=start_scrape_with_filters,
             already_confirmed_reply=ALREADY_STARTED_MESSAGE,
+            error_service=self.__error_service,
             pages=pages,
         )

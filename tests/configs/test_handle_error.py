@@ -1,9 +1,10 @@
 import logging
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
-from src.configs import error_context, handle_error
+from src.configs import error_context, handle_error, render_error
 from src.db import StorageError
 
 TEST_FILE_NAME = Path(__file__).name
@@ -116,3 +117,31 @@ class TestHandleError:
             "StorageError: never raised"
         ]
         assert trace_record(caplog).levelno == logging.DEBUG
+
+    def test_the_id_an_error_is_saved_under_opens_the_first_line(
+        self, caplog: pytest.LogCaptureFixture, storage_error: StorageError
+    ) -> None:
+        handle_error(storage_error, error_id=UUID(int=7))
+
+        first, second, *_ = error_records(caplog)
+        assert first.getMessage() == (
+            "[00000000-0000-0000-0000-000000000007] StorageError: database unreachable"
+        )
+        assert second.getMessage() == "  while starting app"
+
+
+class TestRenderError:
+    def test_has_the_logged_chain_and_every_traceback(
+        self, storage_error: StorageError
+    ) -> None:
+        chain, _, trace = render_error(storage_error).partition("\n\n")
+
+        assert chain.splitlines() == [
+            "StorageError: database unreachable",
+            "  while starting app",
+            "  while waiting for PostgreSQL | attempts=2",
+            "  caused by [1] OSError: connection refused",
+            "    while connecting | host=db",
+        ]
+        assert trace.count("Traceback (most recent call last)") == 2
+        assert 'File "tests/configs/test_handle_error.py", line' in trace

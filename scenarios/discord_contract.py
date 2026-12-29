@@ -28,6 +28,8 @@ from scenarios.harness.discord.rules import (
     ACTION_ROW,
     BUTTON,
     EPHEMERAL,
+    FILE,
+    IS_COMPONENTS_V2,
     LOADING,
     MAX_BUTTON_LABEL_LENGTH,
     MAX_CONTENT_LENGTH,
@@ -40,7 +42,9 @@ from scenarios.harness.discord.rules import (
     STRING_SELECT,
     SUPPRESS_NOTIFICATIONS,
     DiscordRefusal,
+    attached_filename,
     check_message,
+    with_nested,
 )
 from scenarios.harness.discord.state import (
     RecordedMessage,
@@ -181,7 +185,19 @@ REFUSED_MESSAGES: dict[str, Payload] = {
 ACCEPTED_MESSAGES: dict[str, Payload] = {
     "content with spaces around it": {"content": "  x\n  y  "},
     "content with line breaks around it": {"content": "\n\nx\n\ny\n"},
+    "a layout that shows a file": {
+        "content": "",
+        "components": [
+            {
+                "type": FILE,
+                "file": {"url": "attachment://trace.txt"},
+                "spoiler": False,
+            }
+        ],
+        "flags": IS_COMPONENTS_V2,
+    },
 }
+FILE_CONTENT = b"Sent by make discord-contract"
 
 
 class RealChannel:
@@ -285,7 +301,9 @@ class RealChannel:
             wait_seconds = RETRY_SECONDS
             is_rate_limited = False
             try:
-                response = await self.__client.request(method, path, json=body)
+                response = await self.__client.request(
+                    method, path, **request_body(body)
+                )
             except httpx.RequestError as error:
                 problem = type(error).__name__
             else:
@@ -323,6 +341,26 @@ class RealChannel:
 
     def __finish_by(self) -> float:
         return self.__clock() + MAX_SECONDS_TO_FINISH
+
+
+def request_body(payload: Payload | None) -> dict[str, Any]:
+    """The payload as httpx takes it, with a file for each its components name."""
+    if payload is None:
+        return {}
+    filenames = [
+        attached_filename(component)
+        for component in with_nested(payload.get("components") or [])
+        if component["type"] == FILE
+    ]
+    if not filenames:
+        return {"json": payload}
+    return {
+        "data": {"payload_json": json.dumps(payload)},
+        "files": {
+            f"files[{number}]": (filename, FILE_CONTENT)
+            for number, filename in enumerate(filenames)
+        },
+    }
 
 
 def seconds_to_wait(limited: httpx.Response) -> float:
@@ -392,7 +430,7 @@ def refusal_differences(
     if response.is_success:
         return [f"{rule}: Discord accepts it"]
     try:
-        check_message(payload=payload, has_files=False)
+        check_message(payload=payload)
     except DiscordRefusal as refusal:
         fake_answer = (refusal.status, refusal.body)
     else:
@@ -457,8 +495,30 @@ def compared_fields(answer: Mapping[str, Any]) -> Payload:
     return {
         "content": answer["content"],
         "flags": answer["flags"],
-        "components": without_field(components=answer["components"], field="id"),
+        "components": [
+            with_filenames(component)
+            for component in without_field(components=answer["components"], field="id")
+        ],
     }
+
+
+def with_filenames(component: Payload) -> Payload:
+    """The component with each file by its name alone.
+
+    Observed 2026-12-29: Discord gives the file an address of its own, and tells its
+    size and more.
+    """
+    if component["type"] == FILE:
+        address: str = component["file"]["url"].partition("?")[0]
+        return {
+            "type": FILE,
+            "filename": address.rpartition("/")[2],
+            "spoiler": component["spoiler"],
+        }
+    if "components" not in component:
+        return component
+    nested = [with_filenames(each) for each in component["components"]]
+    return component | {"components": nested}
 
 
 def without_field(*, components: Sequence[Payload], field: str) -> list[Payload]:
@@ -511,7 +571,7 @@ def named_messages(
             answer={
                 "content": stored_content(payload["content"]),
                 "components": stored_components(payload.get("components") or []),
-                "flags": 0,
+                "flags": payload.get("flags", 0),
             },
         )
         for name, payload in ACCEPTED_MESSAGES.items()

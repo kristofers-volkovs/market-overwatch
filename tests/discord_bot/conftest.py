@@ -9,7 +9,7 @@ import pytest
 from discord.ui.view import BaseView
 from pytest_mock import MockerFixture
 
-from src.app import FilterForm, OverwatchService
+from src.app import ErrorService, FilterForm, OverwatchService
 from src.discord_bot.filter_view import FilterPrompt
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 
@@ -74,6 +74,12 @@ def overwatch_service_mock(mocker: MockerFixture) -> AsyncMock:
 
 
 @pytest.fixture
+def error_service_mock(mocker: MockerFixture) -> AsyncMock:
+    mock: AsyncMock = mocker.AsyncMock(spec=ErrorService)
+    return mock
+
+
+@pytest.fixture
 def component_interaction(new_interaction: NewInteraction) -> MagicMock:
     """A second interaction: a press on the filter prompt."""
     return new_interaction()
@@ -103,6 +109,35 @@ def confirm_reply(*, interaction: MagicMock) -> str:
     keyword_arguments = interaction.response.edit_message.await_args.kwargs
     assert keyword_arguments["view"] is None
     content: str = keyword_arguments["content"]
+    return content
+
+
+def replaced_by(*, interaction: MagicMock) -> discord.ui.LayoutView:
+    """The view the press put in place of the one that was pressed."""
+    interaction.response.edit_message.assert_awaited_once()
+    view = interaction.response.edit_message.await_args.kwargs["view"]
+    assert isinstance(view, discord.ui.LayoutView)
+    return view
+
+
+def texts(view: discord.ui.LayoutView) -> list[str]:
+    return [
+        item.content
+        for item in view.walk_children()
+        if isinstance(item, discord.ui.TextDisplay)
+    ]
+
+
+def ephemeral_reply(*, interaction: MagicMock) -> str:
+    """The one ephemeral text, sent as the answer or as a follow-up after it."""
+    calls = [
+        *interaction.response.send_message.await_args_list,
+        *interaction.followup.send.await_args_list,
+    ]
+    assert len(calls) == 1
+    positional_arguments, keyword_arguments = calls[0]
+    assert keyword_arguments["ephemeral"] is True
+    content: str = positional_arguments[0]
     return content
 
 

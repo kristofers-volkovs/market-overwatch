@@ -9,11 +9,20 @@ from pytest_mock import MockerFixture
 from src.app import FilterForm
 from src.discord_bot.filter_view import (
     FILTER_PROMPT_TIMEOUT_SECONDS,
+    ChoicePicker,
     FilterPrompt,
+    RangeChoicePicker,
+    RangeModal,
+    TextModal,
 )
-from src.products import FilterField, FilterKind, FilterValue
+from src.products import FilterChoice, FilterField, FilterKind, FilterValue
 from src.scrapers.sslv.filter_form import parse_filter_form
-from tests.discord_bot.conftest import button_labeled, button_labels
+from tests.discord_bot.conftest import (
+    NewInteraction,
+    button_labeled,
+    button_labels,
+    ephemeral_reply,
+)
 from tests.scrapers.sslv.conftest import read_fixture
 
 if TYPE_CHECKING:
@@ -56,7 +65,9 @@ def submit_filters(mocker: MockerFixture) -> AsyncMock:
 
 
 @pytest.fixture
-async def prompt(form: FilterForm, submit_filters: AsyncMock) -> FilterPrompt:
+async def prompt(
+    form: FilterForm, submit_filters: AsyncMock, error_service_mock: AsyncMock
+) -> FilterPrompt:
     """Built inside the event loop, as discord.py needs for stop() to finish the view."""
     return FilterPrompt(
         form=form,
@@ -64,6 +75,7 @@ async def prompt(form: FilterForm, submit_filters: AsyncMock) -> FilterPrompt:
         confirm_label=CONFIRM_LABEL,
         already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
         submit_filters=submit_filters,
+        error_service=error_service_mock,
     )
 
 
@@ -122,7 +134,10 @@ def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:
 
 class TestLayout:
     def test_heading_names_the_pages_when_given(
-        self, form: FilterForm, submit_filters: AsyncMock
+        self,
+        form: FilterForm,
+        submit_filters: AsyncMock,
+        error_service_mock: AsyncMock,
     ) -> None:
         prompt = FilterPrompt(
             form=form,
@@ -130,6 +145,7 @@ class TestLayout:
             confirm_label=CONFIRM_LABEL,
             already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
             submit_filters=submit_filters,
+            error_service=error_service_mock,
         )
 
         assert prompt.render() == (
@@ -137,13 +153,17 @@ class TestLayout:
         )
 
     def test_heading_without_pages_names_only_the_target(
-        self, form: FilterForm, submit_filters: AsyncMock
+        self,
+        form: FilterForm,
+        submit_filters: AsyncMock,
+        error_service_mock: AsyncMock,
     ) -> None:
         prompt = FilterPrompt(
             form=form,
             confirm_label=CONFIRM_LABEL,
             already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
             submit_filters=submit_filters,
+            error_service=error_service_mock,
         )
 
         assert prompt.render() == f"Filters for <{TARGET_URL}>\nNo filters yet."
@@ -173,7 +193,10 @@ class TestLayout:
         )
 
     def test_add_filter_select_offers_the_first_25_fields_and_logs_a_warning(
-        self, submit_filters: AsyncMock, caplog: pytest.LogCaptureFixture
+        self,
+        submit_filters: AsyncMock,
+        error_service_mock: AsyncMock,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         fields = tuple(
             FilterField(
@@ -190,6 +213,7 @@ class TestLayout:
                 confirm_label=CONFIRM_LABEL,
                 already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
                 submit_filters=submit_filters,
+                error_service=error_service_mock,
             )
 
         [add_filter] = selects(view=prompt)
@@ -208,7 +232,7 @@ class TestLayout:
         assert button_labels(view=prompt) == ["Clear", CONFIRM_LABEL, "Cancel"]
 
     def test_long_labels_are_cut_to_discord_limits(
-        self, submit_filters: AsyncMock
+        self, submit_filters: AsyncMock, error_service_mock: AsyncMock
     ) -> None:
         field = FilterField(key="long", label="L" * 200, kind=FilterKind.TEXT)
         form = FilterForm(target_url=TARGET_URL, fields=(field,))
@@ -219,6 +243,7 @@ class TestLayout:
             confirm_label="C" * 100,
             already_confirmed_reply=ALREADY_CONFIRMED_REPLY,
             submit_filters=submit_filters,
+            error_service=error_service_mock,
         )
 
         [add_filter] = selects(view=prompt)
@@ -629,3 +654,43 @@ class TestButtons:
         )
         assert prompt.is_finished()
         submit_filters.assert_not_awaited()
+
+
+class TestOnError:
+    @pytest.mark.parametrize("already_answered", [False, True])
+    async def test_an_error_from_anywhere_in_the_prompt_is_saved_and_answered(
+        self,
+        prompt: FilterPrompt,
+        new_interaction: NewInteraction,
+        error_service_mock: AsyncMock,
+        already_answered: bool,
+    ) -> None:
+        price = FilterField(key="price", label="Cena", kind=FilterKind.RANGE_TEXT)
+        condition = FilterField(
+            key="condition",
+            label="Stāv.",
+            kind=FilterKind.CHOICE,
+            choices=(FilterChoice(value="used", label="lietota"),),
+        )
+        views: list[discord.ui.View | discord.ui.Modal] = [
+            prompt,
+            RangeModal(prompt=prompt, field=price),
+            TextModal(prompt=prompt, field=price),
+            ChoicePicker(prompt=prompt, field=condition),
+            RangeChoicePicker(prompt=prompt, field=condition),
+        ]
+        for view in views:
+            interaction = new_interaction()
+            interaction.response.is_done.return_value = already_answered
+            error = RuntimeError("secret")
+
+            if isinstance(view, discord.ui.Modal):
+                await view.on_error(interaction, error)
+            else:
+                await view.on_error(interaction, error, view.children[0])
+
+            assert (
+                ephemeral_reply(interaction=interaction)
+                == "Something went wrong. See the log."
+            )
+            error_service_mock.save.assert_awaited_with(error=error)

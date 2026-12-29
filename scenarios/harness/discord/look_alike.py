@@ -124,6 +124,9 @@ class LookAlikePage:
     def messages(self) -> list[Message]:
         return list(self.__messages.values())
 
+    def has_message(self, message_id: int) -> bool:
+        return message_id in self.__messages
+
     def message(self, message_id: int) -> Message:
         return self.__messages[message_id]
 
@@ -144,6 +147,11 @@ class LookAlikePage:
         self.__messages[message.id] = message
         if closes_modal:
             self.__modal = None
+        self.announce_change()
+
+    def remove_message(self, message_id: int) -> None:
+        del self.__messages[message_id]
+        self.__failed_interaction_ids.pop(message_id, None)
         self.announce_change()
 
     def open_modal(self, *, interaction: Interaction, data: dict[str, Any]) -> None:

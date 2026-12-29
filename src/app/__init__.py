@@ -2,18 +2,26 @@
 
 from src.app.dto import (
     CsvFile,
+    DescribedTarget,
+    ErrorDetails,
+    ErrorPage,
+    ErrorSummary,
     FilterForm,
     OverwatchTargetAdded,
     OverwatchTargetPage,
     OverwatchTargetSummary,
+    ScanPage,
+    ScanStats,
+    ScanSummary,
     ScrapeStarted,
     ScrapeStats,
     StatusReport,
     TargetCsv,
-    TargetScanStats,
 )
+from src.app.error_service import ErrorService
 from src.app.exceptions import (
     DuplicateTargetError,
+    ErrorNotFoundError,
     FilterFormError,
     FilterInputError,
     InvalidScrapeTargetError,
@@ -30,19 +38,33 @@ from src.app.filter_input import (
 )
 from src.app.listing import MAX_PAGES, SKIP_DUPLICATE
 from src.app.overwatch_service import OverwatchService
-from src.app.scan_queue import SCAN_QUEUE_TASK_NAME, ScanQueue
+from src.app.scan_pool import (
+    MAX_RUNNING_SCANS,
+    SCAN_WORKER_TASK_NAME_PREFIX,
+    ScanPool,
+)
+from src.app.scan_recorder import ScanRecorder
+from src.app.scan_report_service import ScanReportService
 from src.app.scrape_service import ScrapeService
 from src.app.scraper_registry import ScraperRegistry
 from src.app.status_service import StatusService
 from src.app.target_resolver import TargetResolver
 from src.app.target_scan_service import TargetScanService
+from src.db import ScanKind, ScanStatus
 
 __all__ = [
     "MAX_PAGES",
-    "SCAN_QUEUE_TASK_NAME",
+    "MAX_RUNNING_SCANS",
+    "SCAN_WORKER_TASK_NAME_PREFIX",
     "SKIP_DUPLICATE",
     "CsvFile",
+    "DescribedTarget",
     "DuplicateTargetError",
+    "ErrorDetails",
+    "ErrorNotFoundError",
+    "ErrorPage",
+    "ErrorService",
+    "ErrorSummary",
     "FilterForm",
     "FilterFormError",
     "FilterInputError",
@@ -52,7 +74,14 @@ __all__ = [
     "OverwatchTargetPage",
     "OverwatchTargetSummary",
     "ScanAlreadyQueuedError",
-    "ScanQueue",
+    "ScanKind",
+    "ScanPage",
+    "ScanPool",
+    "ScanRecorder",
+    "ScanReportService",
+    "ScanStats",
+    "ScanStatus",
+    "ScanSummary",
     "ScrapeService",
     "ScrapeStarted",
     "ScrapeStats",
@@ -63,7 +92,6 @@ __all__ = [
     "TargetNotFoundError",
     "TargetResolver",
     "TargetScanService",
-    "TargetScanStats",
     "UnknownSourceError",
     "build_choice_value",
     "build_matched_choice_value",

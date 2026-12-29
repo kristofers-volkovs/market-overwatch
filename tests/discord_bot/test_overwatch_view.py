@@ -1,4 +1,4 @@
-import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -25,6 +25,9 @@ from tests.discord_bot.conftest import (
     button_labeled,
     button_labels,
     buttons,
+    ephemeral_reply,
+    replaced_by,
+    texts,
 )
 
 URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
@@ -85,11 +88,30 @@ PAGE_BUTTONS = ["◀ Previous", "Next ▶"]
 CSV = CsvFile(filename="sslv-video-overwatch.csv", content=b"title\nRTX 3060\n")
 
 
+type ShowList = Callable[[OverwatchTargetPage], OverwatchListView]
+
+
 @pytest.fixture
-async def view(overwatch_service_mock: AsyncMock) -> OverwatchListView:
-    """Page one of two; built inside the event loop, as discord.py needs."""
+async def show(
+    overwatch_service_mock: AsyncMock, error_service_mock: AsyncMock
+) -> ShowList:
+    """Builds the list; inside the event loop, as discord.py needs."""
+
+    def build(page: OverwatchTargetPage) -> OverwatchListView:
+        return OverwatchListView(
+            overwatch_service=overwatch_service_mock,
+            error_service=error_service_mock,
+            page=page,
+        )
+
+    return build
+
+
+@pytest.fixture
+async def view(overwatch_service_mock: AsyncMock, show: ShowList) -> OverwatchListView:
+    """Page one of two."""
     overwatch_service_mock.list_targets.return_value = PAGE_ONE
-    return OverwatchListView(overwatch_service=overwatch_service_mock, page=PAGE_ONE)
+    return show(PAGE_ONE)
 
 
 @pytest.fixture
@@ -98,21 +120,13 @@ def press(new_interaction: NewInteraction) -> MagicMock:
     return new_interaction()
 
 
-def texts(view: discord.ui.LayoutView) -> list[str]:
-    return [
-        item.content
-        for item in view.walk_children()
-        if isinstance(item, discord.ui.TextDisplay)
-    ]
-
-
-def target_texts(view: OverwatchListView) -> list[str]:
+def target_texts(view: discord.ui.LayoutView) -> list[str]:
     return [text for text in texts(view) if text.startswith("### ")]
 
 
 async def click(
     *,
-    view: OverwatchListView,
+    view: discord.ui.LayoutView,
     label: str,
     interaction: MagicMock,
     target_position: int = 1,
@@ -120,19 +134,6 @@ async def click(
     """Press the button of that label under the target at that position of the page, from 1."""
     labeled = [button for button in buttons(view=view) if button_label(button) == label]
     await labeled[target_position - 1].callback(interaction)
-
-
-def ephemeral_reply(*, interaction: MagicMock) -> str:
-    """The one ephemeral text, sent as the answer or as a follow-up after it."""
-    calls = [
-        *interaction.response.send_message.await_args_list,
-        *interaction.followup.send.await_args_list,
-    ]
-    assert len(calls) == 1
-    positional_arguments, keyword_arguments = calls[0]
-    assert keyword_arguments["ephemeral"] is True
-    content: str = positional_arguments[0]
-    return content
 
 
 def channel_of(*, interaction: MagicMock) -> AsyncMock:
@@ -185,13 +186,8 @@ class TestLayout:
             f"### `'[all of ss.lv](https://example.org)` in [all of ss.lv]({SEARCH_URL})"
         )
 
-    async def test_a_single_page_has_no_page_buttons(
-        self, overwatch_service_mock: AsyncMock
-    ) -> None:
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock,
-            page=PAGE_ONE.model_copy(update={"page_count": 1}),
-        )
+    async def test_a_single_page_has_no_page_buttons(self, show: ShowList) -> None:
+        view = show(PAGE_ONE.model_copy(update={"page_count": 1}))
 
         assert button_labels(view=view) == TARGET_BUTTONS * 2
         assert not any(text.startswith("Page") for text in texts(view))
@@ -205,7 +201,7 @@ class TestLayout:
         ids=["search", "filters"],
     )
     async def test_five_targets_with_long_texts_fit_a_message(
-        self, overwatch_service_mock: AsyncMock, long_part: dict[str, object]
+        self, show: ShowList, long_part: dict[str, object]
     ) -> None:
         long_target = VIDEO_TARGET.model_copy(
             update={
@@ -216,11 +212,8 @@ class TestLayout:
                 **long_part,
             }
         )
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock,
-            page=OverwatchTargetPage(
-                targets=(long_target,) * 5, page_number=1, page_count=2
-            ),
+        view = show(
+            OverwatchTargetPage(targets=(long_target,) * 5, page_number=1, page_count=2)
         )
 
         assert view.content_length() < LAYOUT_TEXT_LIMIT
@@ -247,14 +240,9 @@ class TestLayout:
         assert len({target_text(target=target) for target in targets}) == 2
         assert len({target_label(target=target) for target in targets}) == 2
 
-    async def test_a_url_over_the_link_limit_is_no_link(
-        self, overwatch_service_mock: AsyncMock
-    ) -> None:
+    async def test_a_url_over_the_link_limit_is_no_link(self, show: ShowList) -> None:
         target = VIDEO_TARGET.model_copy(update={"target_url": URL + "a" * 400})
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock,
-            page=OverwatchTargetPage(targets=(target,), page_number=1, page_count=1),
-        )
+        view = show(OverwatchTargetPage(targets=(target,), page_number=1, page_count=1))
 
         [text] = target_texts(view)
         assert text.startswith("### `3060` in Video card\n")
@@ -267,12 +255,8 @@ class TestPaging:
         assert button_labeled(view=view, label="◀ Previous").disabled is True
         assert button_labeled(view=view, label="Next ▶").disabled is False
 
-    async def test_next_disabled_on_the_last_page(
-        self, overwatch_service_mock: AsyncMock
-    ) -> None:
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock, page=PAGE_TWO
-        )
+    async def test_next_disabled_on_the_last_page(self, show: ShowList) -> None:
+        view = show(PAGE_TWO)
 
         assert button_labeled(view=view, label="◀ Previous").disabled is False
         assert button_labeled(view=view, label="Next ▶").disabled is True
@@ -288,22 +272,43 @@ class TestPaging:
         await click(view=view, label="Next ▶", interaction=press)
 
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=2)
-        press.response.edit_message.assert_awaited_once_with(view=view)
-        assert "Page 2 of 2" in texts(view)
-        assert "`3070` in [Video card]" in target_texts(view)[0]
+        shown = replaced_by(interaction=press)
+        assert "Page 2 of 2" in texts(shown)
+        assert "`3070` in [Video card]" in target_texts(shown)[0]
+        assert view.is_finished()
 
     async def test_previous_button_asks_for_the_previous_page(
-        self, overwatch_service_mock: AsyncMock, press: MagicMock
+        self, overwatch_service_mock: AsyncMock, show: ShowList, press: MagicMock
     ) -> None:
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock, page=PAGE_TWO
-        )
+        view = show(PAGE_TWO)
         overwatch_service_mock.list_targets.return_value = PAGE_ONE
 
         await click(view=view, label="◀ Previous", interaction=press)
 
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
+        shown = replaced_by(interaction=press)
+        assert target_texts(shown) == [VIDEO_TARGET_TEXT, SEARCH_TARGET_TEXT]
+
+    async def test_buttons_go_on_working_after_discord_refused_a_redraw(
+        self,
+        new_interaction: NewInteraction,
+        view: OverwatchListView,
+        overwatch_service_mock: AsyncMock,
+        press: MagicMock,
+    ) -> None:
+        overwatch_service_mock.list_targets.return_value = PAGE_TWO
+        overwatch_service_mock.request_scan.return_value = 0
+        press.response.edit_message.side_effect = ConnectionError("Discord is away")
+        with pytest.raises(ConnectionError):
+            await click(view=view, label="Next ▶", interaction=press)
+        scan_press = new_interaction()
+
+        # The message still shows page one.
+        await click(view=view, label="🔄", interaction=scan_press)
+
+        assert not view.is_finished()
         assert target_texts(view) == [VIDEO_TARGET_TEXT, SEARCH_TARGET_TEXT]
+        overwatch_service_mock.request_scan.assert_awaited_once_with(target_id=11)
 
     async def test_failed_redraw_raises_and_answers_nothing(
         self,
@@ -331,7 +336,8 @@ class TestPaging:
         await click(view=view, label="Next ▶", interaction=press)
         scan_press = new_interaction()
 
-        await click(view=view, label="🔄", interaction=scan_press)
+        shown = replaced_by(interaction=press)
+        await click(view=shown, label="🔄", interaction=scan_press)
 
         overwatch_service_mock.request_scan.assert_awaited_once_with(target_id=21)
         assert VIDEO_TARGET_LABEL.replace("3060", "3070") in ephemeral_reply(
@@ -344,11 +350,11 @@ class TestScan:
         self,
         new_interaction: NewInteraction,
         overwatch_service_mock: AsyncMock,
+        show: ShowList,
     ) -> None:
         districts = ("centre", "teika")
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock,
-            page=OverwatchTargetPage(
+        view = show(
+            OverwatchTargetPage(
                 targets=tuple(
                     SEARCH_TARGET.model_copy(
                         update={
@@ -360,7 +366,7 @@ class TestScan:
                 ),
                 page_number=1,
                 page_count=1,
-            ),
+            )
         )
         overwatch_service_mock.request_scan.return_value = 0
 
@@ -435,12 +441,12 @@ class TestRemove:
     ) -> None:
         await click(view=view, label="🗑️", interaction=press, target_position=2)
 
-        press.response.edit_message.assert_awaited_once_with(view=view)
-        question, target, consequence = texts(view)
+        shown = replaced_by(interaction=press)
+        question, target, consequence = texts(shown)
         assert question == "## Stop watching this target?"
         assert target == SEARCH_TARGET_TEXT
         assert "saved ads stay" in consequence
-        assert button_labels(view=view) == ["Stop watching", "Keep it"]
+        assert button_labels(view=shown) == ["Stop watching", "Keep it"]
         overwatch_service_mock.remove_target.assert_not_awaited()
 
     async def test_keep_it_restores_the_list(
@@ -453,11 +459,12 @@ class TestRemove:
         await click(view=view, label="🗑️", interaction=press, target_position=2)
         keep_press = new_interaction()
 
-        await click(view=view, label="Keep it", interaction=keep_press)
+        question = replaced_by(interaction=press)
+        await click(view=question, label="Keep it", interaction=keep_press)
 
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
-        keep_press.response.edit_message.assert_awaited_once_with(view=view)
-        assert target_texts(view) == [VIDEO_TARGET_TEXT, SEARCH_TARGET_TEXT]
+        shown = replaced_by(interaction=keep_press)
+        assert target_texts(shown) == [VIDEO_TARGET_TEXT, SEARCH_TARGET_TEXT]
         overwatch_service_mock.remove_target.assert_not_awaited()
 
     async def test_remove_removes_the_held_target_and_redraws(
@@ -474,57 +481,56 @@ class TestRemove:
         overwatch_service_mock.list_targets.return_value = remaining
         confirm_press = new_interaction()
 
-        await click(view=view, label="Stop watching", interaction=confirm_press)
+        question = replaced_by(interaction=press)
+        await click(view=question, label="Stop watching", interaction=confirm_press)
 
         overwatch_service_mock.remove_target.assert_awaited_once_with(target_id=12)
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
-        confirm_press.response.edit_message.assert_awaited_once_with(view=view)
-        assert target_texts(view) == [VIDEO_TARGET_TEXT]
+        shown = replaced_by(interaction=confirm_press)
+        assert target_texts(shown) == [VIDEO_TARGET_TEXT]
 
     async def test_removing_the_last_target_shows_the_empty_text(
         self,
         new_interaction: NewInteraction,
         overwatch_service_mock: AsyncMock,
+        show: ShowList,
         press: MagicMock,
     ) -> None:
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock,
-            page=OverwatchTargetPage(
-                targets=(VIDEO_TARGET,), page_number=1, page_count=1
-            ),
+        view = show(
+            OverwatchTargetPage(targets=(VIDEO_TARGET,), page_number=1, page_count=1)
         )
         await click(view=view, label="🗑️", interaction=press)
         overwatch_service_mock.list_targets.return_value = EMPTY_PAGE
         confirm_press = new_interaction()
 
-        await click(view=view, label="Stop watching", interaction=confirm_press)
+        question = replaced_by(interaction=press)
+        await click(view=question, label="Stop watching", interaction=confirm_press)
 
-        confirm_press.response.edit_message.assert_awaited_once()
-        shown = confirm_press.response.edit_message.await_args.kwargs["view"]
-        assert texts(shown) == [EMPTY_TEXT]
-        assert view.is_finished()
+        assert texts(replaced_by(interaction=confirm_press)) == [EMPTY_TEXT]
+        assert question.is_finished()
 
     async def test_remove_on_page_two_shows_the_page_the_service_returns(
         self,
         new_interaction: NewInteraction,
         overwatch_service_mock: AsyncMock,
+        show: ShowList,
         press: MagicMock,
     ) -> None:
-        view = OverwatchListView(
-            overwatch_service=overwatch_service_mock, page=PAGE_TWO
-        )
+        view = show(PAGE_TWO)
         await click(view=view, label="🗑️", interaction=press)
         overwatch_service_mock.list_targets.return_value = OverwatchTargetPage(
             targets=(VIDEO_TARGET,), page_number=1, page_count=1
         )
         confirm_press = new_interaction()
 
-        await click(view=view, label="Stop watching", interaction=confirm_press)
+        question = replaced_by(interaction=press)
+        await click(view=question, label="Stop watching", interaction=confirm_press)
 
         overwatch_service_mock.remove_target.assert_awaited_once_with(target_id=21)
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=2)
-        assert target_texts(view) == [VIDEO_TARGET_TEXT]
-        assert button_labels(view=view) == TARGET_BUTTONS
+        shown = replaced_by(interaction=confirm_press)
+        assert target_texts(shown) == [VIDEO_TARGET_TEXT]
+        assert button_labels(view=shown) == TARGET_BUTTONS
 
     async def test_removed_target_raises_and_redraws_nothing(
         self,
@@ -537,8 +543,9 @@ class TestRemove:
         overwatch_service_mock.remove_target.side_effect = TargetNotFoundError("gone")
         confirm_press = new_interaction()
 
+        question = replaced_by(interaction=press)
         with pytest.raises(TargetNotFoundError):
-            await click(view=view, label="Stop watching", interaction=confirm_press)
+            await click(view=question, label="Stop watching", interaction=confirm_press)
 
         confirm_press.response.edit_message.assert_not_awaited()
         overwatch_service_mock.list_targets.assert_not_awaited()
@@ -558,7 +565,7 @@ class TestCsv:
         await click(view=view, label="CSV", interaction=press)
 
         overwatch_service_mock.list_targets.assert_awaited_once_with(page_number=1)
-        press.response.edit_message.assert_awaited_once_with(view=view)
+        press.response.edit_message.assert_awaited_once()
         overwatch_service_mock.build_csv.assert_awaited_once_with(target_id=11)
         press.client.get_partial_messageable.assert_called_once_with(CHANNEL_ID)
         channel = channel_of(interaction=press)
@@ -686,20 +693,18 @@ class TestOnError:
         assert press.followup.send.await_count == int(already_answered)
 
     @pytest.mark.parametrize("already_answered", [False, True])
-    async def test_unexpected_error_has_no_internals(
+    async def test_unexpected_error_is_saved_and_has_no_internals(
         self,
         view: OverwatchListView,
         press: MagicMock,
         already_answered: bool,
-        caplog: pytest.LogCaptureFixture,
+        error_service_mock: AsyncMock,
     ) -> None:
         press.response.is_done.return_value = already_answered
+        error = RuntimeError("secret")
 
-        with caplog.at_level(logging.ERROR):
-            await view.on_error(press, RuntimeError("secret"), view.children[0])
+        await view.on_error(press, error, view.children[0])
 
         assert ephemeral_reply(interaction=press) == UNEXPECTED_TEXT
         assert press.followup.send.await_count == int(already_answered)
-        assert "RuntimeError: secret" in [
-            record.getMessage() for record in caplog.records
-        ]
+        error_service_mock.save.assert_awaited_once_with(error=error)

@@ -4,13 +4,16 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from src.app import MAX_PAGES, OverwatchService, OverwatchTargetAdded
-from src.configs import handle_error
+from src.app import (
+    MAX_PAGES,
+    ErrorService,
+    OverwatchService,
+    OverwatchTargetAdded,
+)
 from src.discord_bot.filter_view import submit_or_prompt_for_filters
 from src.discord_bot.formatting import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
-    UNEXPECTED_ERROR_MESSAGE,
     describe_target,
     target_error_reply,
 )
@@ -37,8 +40,11 @@ class OverwatchCog(commands.Cog):
         description="Watch ss.lv categories and searches over time.",
     )
 
-    def __init__(self, *, overwatch_service: OverwatchService) -> None:
+    def __init__(
+        self, *, overwatch_service: OverwatchService, error_service: ErrorService
+    ) -> None:
         self.__overwatch_service = overwatch_service
+        self.__error_service = error_service
 
     @overwatch.command(
         name="add",
@@ -57,8 +63,11 @@ class OverwatchCog(commands.Cog):
             )
         except Exception as error:
             await interaction.edit_original_response(
-                content=target_error_reply(
-                    error=error, url=url, filter_error_reply=FILTERS_NOT_READ_MESSAGE
+                content=await target_error_reply(
+                    error=error,
+                    url=url,
+                    filter_error_reply=FILTERS_NOT_READ_MESSAGE,
+                    error_service=self.__error_service,
                 )
             )
             return
@@ -70,8 +79,11 @@ class OverwatchCog(commands.Cog):
                     url=url, search=search, filters=filters
                 )
             except Exception as error:
-                return target_error_reply(
-                    error=error, url=url, filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE
+                return await target_error_reply(
+                    error=error,
+                    url=url,
+                    filter_error_reply=FILTERS_NOT_APPLIED_MESSAGE,
+                    error_service=self.__error_service,
                 )
             return format_target_added(added=added)
 
@@ -81,6 +93,7 @@ class OverwatchCog(commands.Cog):
             confirm_label=ADD_LABEL,
             submit_filters=add_target_with_filters,
             already_confirmed_reply=ALREADY_ADDED_MESSAGE,
+            error_service=self.__error_service,
         )
 
     @overwatch.command(
@@ -90,16 +103,13 @@ class OverwatchCog(commands.Cog):
     async def list_targets(
         self, interaction: discord.Interaction[discord.Client]
     ) -> None:
-        try:
-            page = await self.__overwatch_service.list_targets(page_number=1)
-        except Exception as error:
-            handle_error(error)
-            await interaction.response.send_message(
-                UNEXPECTED_ERROR_MESSAGE, ephemeral=True
-            )
-            return
+        page = await self.__overwatch_service.list_targets(page_number=1)
         if not page.targets:
             await interaction.response.send_message(EMPTY_LIST_MESSAGE, ephemeral=True)
             return
-        view = OverwatchListView(overwatch_service=self.__overwatch_service, page=page)
+        view = OverwatchListView(
+            overwatch_service=self.__overwatch_service,
+            error_service=self.__error_service,
+            page=page,
+        )
         await interaction.response.send_message(view=view, ephemeral=True)

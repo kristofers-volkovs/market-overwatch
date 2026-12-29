@@ -4,8 +4,12 @@ import logging
 import traceback
 from collections.abc import Generator
 from contextlib import contextmanager
+from pathlib import Path
+from uuid import UUID
 
 logger = logging.getLogger(__name__)
+
+PROJECT_DIRECTORY = Path(__file__).resolve().parents[2]
 
 
 class BaseAppError(Exception):
@@ -73,8 +77,9 @@ def log_error_at_raise_site(*, link: BaseException, message: str) -> None:
     logger.handle(record)
 
 
-def handle_error(exc: Exception) -> None:
-    """Log the chain and its context notes at ERROR, then the trace (DEBUG if expected)."""
+def describe_chain(exc: BaseException) -> list[tuple[BaseException, str]]:
+    """Per chain link its description and then its context notes, each line with its link."""
+    lines: list[tuple[BaseException, str]] = []
     for index, link in enumerate(collect_chain(exc)):
         if index == 0:
             heading = describe_exception(link)
@@ -82,9 +87,33 @@ def handle_error(exc: Exception) -> None:
         else:
             heading = f"  caused by [{index}] {describe_exception(link)}"
             note_indent = "    "
-        log_error_at_raise_site(link=link, message=heading)
+        lines.append((link, heading))
         notes: list[str] = getattr(link, "__notes__", [])
-        for note in reversed(notes):
-            log_error_at_raise_site(link=link, message=f"{note_indent}while {note}")
+        lines += [(link, f"{note_indent}while {note}") for note in reversed(notes)]
+    return lines
+
+
+def render_error(exc: BaseException) -> str:
+    """The chain as `handle_error` logs it, then the trace with every traceback.
+
+    Its paths start at the project: shorter, and they do not name the machine's user.
+    """
+    chain = "\n".join(line for _, line in describe_chain(exc))
+    trace = "".join(traceback.format_exception(exc)).replace(
+        f"{PROJECT_DIRECTORY}/", ""
+    )
+    return f"{chain}\n\n{trace}"
+
+
+def handle_error(exc: Exception, *, error_id: UUID | None = None) -> None:
+    """Log the chain and its context notes at ERROR, then the trace (DEBUG if expected).
+
+    `error_id` is the id the error is saved under; it opens the first line.
+    """
+    for index, (link, line) in enumerate(describe_chain(exc)):
+        is_marked = index == 0 and error_id is not None
+        log_error_at_raise_site(
+            link=link, message=f"[{error_id}] {line}" if is_marked else line
+        )
     trace_level = logging.DEBUG if isinstance(exc, BaseAppError) else logging.ERROR
     logger.log(trace_level, "Trace:", exc_info=exc)

@@ -18,7 +18,8 @@ from src.app import (
     ScanAlreadyQueuedError,
     TargetNotFoundError,
 )
-from src.app.overwatch_service import category_name
+from src.app.active_scan import ActiveScan, ScanRequest
+from src.app.scan_label import category_name
 from src.db import (
     OverwatchTarget,
     Read,
@@ -40,8 +41,8 @@ from src.scrapers import ScraperError
 from src.scrapers.protocols import ScanTarget
 from tests.app.conftest import (
     SITE_WIDE_SEARCH_TARGET,
-    queue_tasks,
     read_csv,
+    scan_workers,
     table_rows,
 )
 from tests.conftest import (
@@ -93,19 +94,33 @@ def typing_scraper(scraper_mock: MagicMock) -> None:
     scraper_mock.to_product.side_effect = typed_product
 
 
+@pytest.fixture
+def scan_recorder(scan_recorder_mock: AsyncMock) -> AsyncMock:
+    """What a scan writes beside a test's own queries would mix up its savepoints."""
+    return scan_recorder_mock
+
+
 async def targets(*, session: AsyncSession) -> list[dict[str, Any]]:
     return await table_rows(session=session, table=OverwatchTarget.__table__)
 
 
-def scan_reached(target_scan_service_mock: AsyncMock) -> asyncio.Event:
-    """An event set when a scan reaches the scan service."""
-    reached = asyncio.Event()
+def scan_reached(target_scan_service_mock: AsyncMock) -> asyncio.Future[ScanRequest]:
+    """The request of the first scan that reaches the scan service."""
+    reached: asyncio.Future[ScanRequest] = asyncio.get_running_loop().create_future()
 
-    async def record_scan(**_: object) -> None:
-        reached.set()
+    async def record_scan(scan: ActiveScan, **_: object) -> ScanStatus:
+        reached.set_result(scan.request)
+        return ScanStatus.FINISHED
 
     target_scan_service_mock.scan_stored_target.side_effect = record_scan
     return reached
+
+
+def assert_deep_scan(
+    *, request: ScanRequest, target_id: int, target: ScanTarget
+) -> None:
+    assert (request.target_id, request.target) == (target_id, target)
+    assert (request.kind, request.page_limit) == (ScanKind.DEEP, 20)
 
 
 def csv_rows(csv_file: CsvFile) -> list[dict[str, str]]:
@@ -141,10 +156,12 @@ class TestAddTarget:
         added = await overwatch_service.add_target(
             url=URL, search=None, filters=[PRICE_MAXIMUM]
         )
-        await asyncio.wait_for(reached.wait(), timeout=1)
+        request = await asyncio.wait_for(reached, timeout=1)
 
-        target_scan_service_mock.scan_stored_target.assert_awaited_once_with(
-            target_id=added.target_id, kind=ScanKind.DEEP, page_limit=20
+        assert_deep_scan(
+            request=request,
+            target_id=added.target_id,
+            target=VIDEO_TARGET.model_copy(update={"filters": (PRICE_MAXIMUM,)}),
         )
         assert added.target_url == VIDEO_TARGET.display_url
         assert added.search == ""
@@ -253,7 +270,7 @@ class TestAddTarget:
             )
 
         assert await targets(session=session) == []
-        assert queue_tasks() == []
+        assert scan_workers() == []
 
 
 class TestListTargets:
@@ -418,12 +435,10 @@ class TestRequestScan:
         reached = scan_reached(target_scan_service_mock)
 
         scans_ahead = await overwatch_service.request_scan(target_id=target.id)
-        await asyncio.wait_for(reached.wait(), timeout=1)
+        request = await asyncio.wait_for(reached, timeout=1)
 
         assert scans_ahead == 0
-        target_scan_service_mock.scan_stored_target.assert_awaited_once_with(
-            target_id=target.id, kind=ScanKind.DEEP, page_limit=20
-        )
+        assert_deep_scan(request=request, target_id=target.id, target=VIDEO_TARGET)
 
     async def test_refuses_a_second_scan_while_the_first_runs(
         self,
@@ -435,9 +450,10 @@ class TestRequestScan:
         started = asyncio.Event()
         release = asyncio.Event()
 
-        async def held_scan(**_: object) -> None:
+        async def held_scan(_scan: ActiveScan, **_: object) -> ScanStatus:
             started.set()
             await release.wait()
+            return ScanStatus.FINISHED
 
         target_scan_service_mock.scan_stored_target.side_effect = held_scan
 
@@ -462,7 +478,7 @@ class TestRequestScan:
         with pytest.raises(TargetNotFoundError):
             await overwatch_service.request_scan(target_id=target_id)
 
-        assert queue_tasks() == []
+        assert scan_workers() == []
 
 
 class TestRemoveTarget:

@@ -205,7 +205,7 @@ class MessageStore:
             flags=flags,
             allowed=CHANNEL_MESSAGE_FLAGS if is_channel_message else REPLY_FLAGS,
         )
-        check_message(payload=payload, has_files=bool(files))
+        check_message(payload=payload, filenames=files)
         return self.__store(
             content=payload.get("content") or "",
             components=payload.get("components") or [],
@@ -258,12 +258,15 @@ class MessageStore:
             for field in ("content", "components")
             if field in payload
         }
-        check_message(payload=edited, has_files=bool(edited_files))
+        check_message(payload=edited, filenames=edited_files)
         message.flags = flags
         message.content = stored_content(edited["content"] or "")
         if "components" in payload:
             message.components = stored_components(edited["components"] or [])
         message.files = edited_files
+
+    def delete(self, message: Message) -> None:
+        self.__messages.remove(message)
 
     def __store(
         self,

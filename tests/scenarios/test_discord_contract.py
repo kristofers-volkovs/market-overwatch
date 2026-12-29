@@ -28,10 +28,12 @@ from scenarios.discord_contract import (
 )
 from scenarios.harness.discord.rules import (
     EPHEMERAL,
+    FILE,
     LOADING,
     SUPPRESS_EMBEDS,
     SUPPRESS_NOTIFICATIONS,
     DiscordRefusal,
+    attached_filename,
     check_message,
 )
 from scenarios.harness.discord.state import (
@@ -59,6 +61,16 @@ def contract_settings(
         DISCORD_BOT_TOKEN=SecretStr(TOKEN),
         DISCORD_CONTRACT_CHANNEL_ID=channel_id,
     )
+
+
+def sent_payload(request: httpx.Request) -> dict[str, Any]:
+    """The JSON of a message, which comes as a form when files are with it."""
+    body = request.content
+    if request.headers["content-type"].startswith("multipart/form-data"):
+        body = body.partition(b'name="payload_json"\r\n\r\n')[2].partition(b"\r\n")[0]
+        assert b'filename="trace.txt"' in request.content
+    payload: dict[str, Any] = json.loads(body)
+    return payload
 
 
 class MockDiscordApi:
@@ -117,7 +129,7 @@ class MockDiscordApi:
                 200, json={"id": str(CONTRACT_CHANNEL_ID), "name": "x-spam-1"}
             )
         if request.method == "POST" and request.url.path == MESSAGES_PATH:
-            return self.__post(json.loads(request.content))
+            return self.__post(sent_payload(request))
         message_id = request.url.path.removeprefix(f"{MESSAGES_PATH}/")
         assert request.method == "DELETE"
         if self.in_channel.pop(message_id, None) is None:
@@ -131,7 +143,14 @@ class MockDiscordApi:
             if payload.get("enforce_nonce") and message["nonce"] == payload["nonce"]:
                 return httpx.Response(200, json=message)
         try:
-            check_message(payload=payload, has_files=False)
+            check_message(
+                payload=payload,
+                filenames=[
+                    attached_filename(component)
+                    for component in payload.get("components") or []
+                    if component["type"] == FILE
+                ],
+            )
         except DiscordRefusal as refusal:
             return httpx.Response(refusal.status, json=refusal.body)
         return httpx.Response(200, json=self.store(payload))
@@ -290,11 +309,34 @@ async def test_recorded_message_is_sent_silently_and_deleted(
     assert discord_api.in_channel == {}
 
 
+async def test_a_file_is_compared_by_its_name(discord_api: MockDiscordApi) -> None:
+    def served_as(filename: str) -> Callable[[httpx.Request], Answer]:
+        def answer(request: httpx.Request) -> Answer:
+            if b"files[0]" not in request.content:
+                return None
+            component = {
+                "type": FILE,
+                "file": {"url": f"https://cdn.x/1/2/{filename}?ex=1", "width": None},
+                "spoiler": False,
+                "size": 9,
+            }
+            message = discord_api.store(sent_payload(request))
+            return httpx.Response(200, json=message | {"components": [component]})
+
+        return answer
+
+    discord_api.interfere = served_as("trace.txt")
+    assert await discord_api.differences() == []
+    discord_api.interfere = served_as("other.txt")
+    [difference] = await discord_api.differences()
+    assert "Discord has 'other.txt', the fake 'trace.txt'" in difference
+
+
 async def test_every_message_is_silent_and_mentions_nobody(
     discord_api: MockDiscordApi,
 ) -> None:
     await discord_api.differences(recorded("Pong!"))
-    assert all(post["flags"] == SUPPRESS_NOTIFICATIONS for post in discord_api.posts)
+    assert all(post["flags"] & SUPPRESS_NOTIFICATIONS for post in discord_api.posts)
     assert all(post["allowed_mentions"] == {"parse": []} for post in discord_api.posts)
 
 

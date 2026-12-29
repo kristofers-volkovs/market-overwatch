@@ -169,7 +169,7 @@ REFUSAL_BODIES = {
 @pytest.mark.parametrize("rule", REFUSED_MESSAGES)
 def test_refuses_as_discord_does(rule: str) -> None:
     with pytest.raises(DiscordRefusal) as refused:
-        check_message(payload=REFUSED_MESSAGES[rule], has_files=False)
+        check_message(payload=REFUSED_MESSAGES[rule])
     assert refused.value.status == 400
     assert refused.value.body == REFUSAL_BODIES[rule]
 
@@ -187,7 +187,7 @@ def test_lists_every_field_error() -> None:
         ],
     }
     with pytest.raises(DiscordRefusal) as refused:
-        check_message(payload=payload, has_files=False)
+        check_message(payload=payload)
     assert refused.value.body["errors"] == {
         "content": too_long(2000),
         "components": {
@@ -249,25 +249,25 @@ def test_lists_every_field_error() -> None:
     ],
 )
 def test_accepts_the_limits(payload: dict[str, Any]) -> None:
-    check_message(payload=payload, has_files=False)
+    check_message(payload=payload)
 
 
 def test_file_without_content_is_accepted() -> None:
-    check_message(payload={}, has_files=True)
+    check_message(payload={}, filenames=["ads.csv"])
 
 
 def test_components_without_content_are_accepted() -> None:
-    check_message(payload={"components": [row(button())]}, has_files=False)
+    check_message(payload={"components": [row(button())]})
 
 
 def test_refusal_of_a_nested_body_names_the_field_it_is_in() -> None:
     with pytest.raises(DiscordRefusal) as refused:
-        check_message(payload={"content": "x" * 2001}, has_files=False)
+        check_message(payload={"content": "x" * 2001})
     assert refused.value.under("data").body == invalid_form(
         {"data": {"content": too_long(2000)}}
     )
     with pytest.raises(DiscordRefusal) as empty:
-        check_message(payload={}, has_files=False)
+        check_message(payload={})
     assert empty.value.under("data").body == EMPTY_MESSAGE
 
 
@@ -286,7 +286,6 @@ def test_unknown_component_type_is_a_harness_error(
     with pytest.raises(ScenarioHarnessError, match="component type"):
         check_message(
             payload={"content": "text", "components": components},
-            has_files=False,
         )
 
 
@@ -314,14 +313,14 @@ def test_rule_whose_answer_is_unknown_is_a_harness_error(
     component_row: dict[str, Any], rule: str
 ) -> None:
     with pytest.raises(ScenarioHarnessError, match=rule):
-        check_message(payload=message(component_row), has_files=False)
+        check_message(payload=message(component_row))
 
 
 def test_button_without_custom_id() -> None:
     without_custom_id = button()
     del without_custom_id["custom_id"]
     with pytest.raises(ScenarioHarnessError, match="custom_id"):
-        check_message(payload=message(row(without_custom_id)), has_files=False)
+        check_message(payload=message(row(without_custom_id)))
 
 
 def refused_modal(data: dict[str, Any]) -> dict[str, Any]:
@@ -436,8 +435,34 @@ def test_a_layout_of_texts_separators_and_buttons() -> None:
         payload=layout(
             text_display(), container(text_display(), {"type": 14}, row(button()))
         ),
-        has_files=False,
     )
+
+
+def file_component(url: str = "attachment://trace.txt") -> dict[str, Any]:
+    return {"type": 13, "file": {"url": url}, "spoiler": False}
+
+
+def test_a_layout_that_shows_its_file() -> None:
+    check_message(
+        payload=layout(container(text_display(), file_component())),
+        filenames=["trace.txt"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("payload", "filenames", "match"),
+    [
+        (layout(file_component()), [], "shows the files .*trace.txt.* are attached"),
+        (layout(text_display()), ["trace.txt"], r"shows the files \[\]"),
+        (layout(file_component("https://x.lv/a.txt")), ["a.txt"], "an attachment, not"),
+    ],
+    ids=["not attached", "not shown", "a link"],
+)
+def test_a_layouts_files_are_those_its_components_name(
+    payload: dict[str, Any], filenames: list[str], match: str
+) -> None:
+    with pytest.raises(ScenarioHarnessError, match=match):
+        check_message(payload=payload, filenames=filenames)
 
 
 @pytest.mark.parametrize(
@@ -463,7 +488,7 @@ def test_a_layout_of_texts_separators_and_buttons() -> None:
 )
 def test_a_broken_layout(payload: dict[str, Any], match: str) -> None:
     with pytest.raises(ScenarioHarnessError, match=match):
-        check_message(payload=payload, has_files=False)
+        check_message(payload=payload)
 
 
 @pytest.mark.parametrize(

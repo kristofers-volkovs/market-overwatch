@@ -26,7 +26,7 @@ class TestComplete:
 
         await scan_repository.complete(
             session=session,
-            scan=scan,
+            scan_id=scan.id,
             status=ScanStatus.PARTIAL,
             stats=stats,
             finished_at=finished_at,
@@ -47,7 +47,7 @@ class TestComplete:
         scan = await add_stored_scan(target=await add_stored_target())
         await scan_repository.complete(
             session=session,
-            scan=scan,
+            scan_id=scan.id,
             status=ScanStatus.FINISHED,
             stats={},
             finished_at=FIXED_NOW,
@@ -56,13 +56,38 @@ class TestComplete:
         with pytest.raises(StorageError):
             await scan_repository.complete(
                 session=session,
-                scan=scan,
+                scan_id=scan.id,
                 status=ScanStatus.FAILED,
                 stats={"errors": 1},
                 finished_at=FIXED_NOW + timedelta(minutes=1),
             )
 
+        await session.refresh(scan)
         assert scan.status == ScanStatus.FINISHED
+
+
+class TestInterruptUnended:
+    async def test_leaves_the_ended_scans(
+        self,
+        session: AsyncSession,
+        scan_repository: ScanRepository,
+        add_stored_scan: AddStoredScan,
+    ) -> None:
+        running = await add_stored_scan(target=None)
+        failed = await add_stored_scan(
+            target=None, status=ScanStatus.FAILED, finished_at=FIXED_NOW
+        )
+        now = FIXED_NOW + timedelta(days=1)
+
+        interrupted_count = await scan_repository.interrupt_unended(
+            session=session, finished_at=now
+        )
+
+        await session.refresh(running)
+        await session.refresh(failed)
+        assert interrupted_count == 1
+        assert (running.status, running.finished_at) == (ScanStatus.INTERRUPTED, now)
+        assert (failed.status, failed.finished_at) == (ScanStatus.FAILED, FIXED_NOW)
 
 
 class TestLastFinishedAtByTarget:

@@ -1,7 +1,11 @@
 """Pydantic DTOs returned by services. The only service output other layers see."""
 
+from typing import Self
+from uuid import UUID
+
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from src.db import ScanKind, ScanStatus
 from src.products import FilterField
 
 
@@ -45,23 +49,38 @@ class ScrapeStats(BaseModel):
     filter_lines: tuple[str, ...] = ()
 
 
-class TargetScanStats(BaseModel):
-    """Outcome of one scan of a stored target; stored as the scan row's stats."""
+class ScanStats(BaseModel):
+    """What a scan has done so far; stored as the scan row's stats.
+
+    Rows written before chunk 5 have some fields less, and their error texts here.
+    """
 
     model_config = ConfigDict(frozen=True)
 
-    pages_read: int
+    # What it is doing: `fetching details 12/85`; empty once it has ended.
+    activity: str = ""
+    pages_read: int = 0
+    # Pages it will read, known once page 1 is read.
+    page_count: int = 0
     # Kept rows plus skipped rows.
-    rows_seen: int
-    new_products: int
+    rows_seen: int = 0
+    new_products: int = 0
     # Rows of a product already stored, changed or not.
-    seen_products: int
-    snapshots_written: int
-    details_fetched: int
-    skipped_rows: dict[str, int]
-    # One line per failed list or detail page.
-    errors: tuple[str, ...]
-    elapsed_seconds: float
+    seen_products: int = 0
+    snapshots_written: int = 0
+    details_fetched: int = 0
+    skipped_rows: dict[str, int] = {}
+    # Errors saved under the scan's id.
+    error_count: int = 0
+    elapsed_seconds: float = 0.0
+
+    def plus(self, **added: int) -> Self:
+        """The stats with these counts raised."""
+        return self.model_copy(
+            update={
+                name: getattr(self, name) + number for name, number in added.items()
+            }
+        )
 
 
 class ScrapeStarted(BaseModel):
@@ -77,8 +96,11 @@ class ScrapeStarted(BaseModel):
     search: str = ""
     # One "Label: display" line per applied filter.
     filter_lines: tuple[str, ...] = ()
-    # Scans to run before this one, the running one included.
+    # Scans asked for before this one that have not ended, when it has to wait for some of
+    # them; 0 when it starts at once.
     scans_ahead: int = 0
+    # Scans under way beside it, which share the request spacing with it.
+    other_scans_running: int = 0
 
 
 class FilterForm(BaseModel):
@@ -103,12 +125,11 @@ class OverwatchTargetAdded(BaseModel):
     filter_lines: tuple[str, ...]
 
 
-class OverwatchTargetSummary(BaseModel):
-    """One watched target as the list shows it."""
+class DescribedTarget(BaseModel):
+    """What is scanned, as a message names it."""
 
     model_config = ConfigDict(frozen=True)
 
-    target_id: int
     # `Video card`, or `Homes / riga region` from the path below the top category when it
     # has no product class of its own;
     # empty for a search of the whole site.
@@ -116,8 +137,15 @@ class OverwatchTargetSummary(BaseModel):
     category_path: str
     target_url: str
     search: str
+    # One "Label: display" line per filter.
     filter_lines: tuple[str, ...]
-    # Latest finish of any scan, whatever its status.
+
+
+class OverwatchTargetSummary(DescribedTarget):
+    """One watched target as the list shows it."""
+
+    target_id: int
+    # Latest end of a scan that was not interrupted, whatever its status.
     last_scan_at: AwareDatetime | None
     # Distinct products read by any scan of the target.
     product_count: int
@@ -144,3 +172,56 @@ class TargetCsv(BaseModel):
     product_count: int
     # Products that could not be typed, logged.
     products_left_out: int
+
+
+class ScanSummary(BaseModel):
+    """One scan, waiting, running or ended."""
+
+    model_config = ConfigDict(frozen=True)
+
+    scan_id: int
+    target: DescribedTarget
+    kind: ScanKind
+    status: ScanStatus
+    stats: ScanStats
+    # None until it has ended; for an interrupted scan, when that was noticed.
+    finished_at: AwareDatetime | None
+
+
+class ScanPage(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    scans: tuple[ScanSummary, ...]
+    # From 1; 1 when there are no scans.
+    page_number: int
+    # 0 when there are no scans.
+    page_count: int
+
+
+class ErrorSummary(BaseModel):
+    """A saved error without its trace."""
+
+    model_config = ConfigDict(frozen=True)
+
+    error_id: UUID
+    error_type: str
+    message: str
+
+
+class ErrorPage(BaseModel):
+    """One page of a scan's errors."""
+
+    model_config = ConfigDict(frozen=True)
+
+    scan_id: int
+    errors: tuple[ErrorSummary, ...]
+    # From 1; 1 when there are no errors.
+    page_number: int
+    # 0 when there are no errors.
+    page_count: int
+
+
+class ErrorDetails(ErrorSummary):
+    # The chain with its context, then every traceback.
+    stack_trace: str
+    created_at: AwareDatetime

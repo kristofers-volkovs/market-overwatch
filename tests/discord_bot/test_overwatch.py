@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Awaitable, Callable
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
@@ -53,12 +52,16 @@ UNEXPECTED_TEXT = "Something went wrong. See the log."
 
 
 @pytest.fixture
-def cog(overwatch_service_mock: AsyncMock) -> OverwatchCog:
+def cog(
+    overwatch_service_mock: AsyncMock, error_service_mock: AsyncMock
+) -> OverwatchCog:
     overwatch_service_mock.read_filter_form.return_value = FilterForm(
         target_url=URL, fields=()
     )
     overwatch_service_mock.add_target.return_value = URL_ADDED
-    return OverwatchCog(overwatch_service=overwatch_service_mock)
+    return OverwatchCog(
+        overwatch_service=overwatch_service_mock, error_service=error_service_mock
+    )
 
 
 async def invoke_add(
@@ -187,26 +190,22 @@ class TestAddRefusedBeforeThePrompt:
         )
         overwatch_service_mock.add_target.assert_not_awaited()
 
-    async def test_unreadable_form_gets_scrapes_reply_and_is_logged(
+    async def test_unreadable_form_gets_scrapes_reply_and_is_saved(
         self,
         cog: OverwatchCog,
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
-        caplog: pytest.LogCaptureFixture,
+        error_service_mock: AsyncMock,
     ) -> None:
-        overwatch_service_mock.read_filter_form.side_effect = FilterFormError(
-            "could not read the filter form"
-        )
+        error = FilterFormError("could not read the filter form")
+        overwatch_service_mock.read_filter_form.side_effect = error
 
-        with caplog.at_level(logging.ERROR):
-            await invoke_add(cog=cog, interaction=interaction)
+        await invoke_add(cog=cog, interaction=interaction)
 
         assert original_reply(interaction=interaction) == (
             "Could not read the filters for that category. See the log."
         )
-        assert "FilterFormError: could not read the filter form" in [
-            record.getMessage() for record in caplog.records
-        ]
+        error_service_mock.save.assert_awaited_once_with(error=error)
         overwatch_service_mock.add_target.assert_not_awaited()
 
     async def test_unexpected_error_has_no_internals(
@@ -419,15 +418,3 @@ class TestList:
         keyword_arguments = interaction.response.send_message.await_args.kwargs
         assert isinstance(keyword_arguments["view"], OverwatchListView)
         assert keyword_arguments["ephemeral"] is True
-
-    async def test_unexpected_error_has_no_internals(
-        self,
-        cog: OverwatchCog,
-        overwatch_service_mock: AsyncMock,
-        interaction: MagicMock,
-    ) -> None:
-        overwatch_service_mock.list_targets.side_effect = RuntimeError("secret")
-
-        await invoke_list(cog=cog, interaction=interaction)
-
-        assert sent_reply(interaction=interaction) == UNEXPECTED_TEXT

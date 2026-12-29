@@ -247,7 +247,14 @@ async def test_commands_of_the_bot(app: ScenarioApp) -> None:
     owner = app.owner
     with named_step("1. the menu lists the synced commands, narrowed by the text"):
         menu = await owner.command_menu(typed="/")
-        assert list(menu) == ["/ping", "/scrape", "/overwatch add", "/overwatch list"]
+        assert list(menu) == [
+            "/ping",
+            "/scrape",
+            "/overwatch add",
+            "/overwatch list",
+            "/workers running",
+            "/workers history",
+        ]
         assert menu["/ping"] == "Check the bot, database and migration state."
         narrowed = await owner.command_menu(typed="/over")
         assert list(narrowed) == ["/overwatch add", "/overwatch list"]
@@ -330,18 +337,13 @@ async def test_missed_deadlines(
     ):
         await owner.command("silent")
 
-    with named_step("2. a command that raised: its error too"):
+    with named_step("2. a command that raised: the bot answers, its error is noted"):
         mocker.patch.object(
             StatusService, "get_status", side_effect=RuntimeError("boom")
         )
-        with (
-            server.expecting_problem(match="/ping was not answered"),
-            pytest.raises(
-                ScenarioHarnessError,
-                match=r"(?s)application did not respond.*RuntimeError: boom",
-            ),
-        ):
-            await owner.command("ping")
+        failed = await owner.command("ping")
+        assert failed.content == "Something went wrong. See the log."
+        assert [str(error) for error in app.command_errors] == ["boom"]
 
     with named_step("3. a button"):
         prompt = await owner.command("components")
@@ -863,3 +865,38 @@ async def test_a_button_below_a_text(app: ScenarioApp) -> None:
         ScenarioHarnessError, match=r"the row of 'sixth' has: Off \(disabled\)$"
     ):
         await message.click(label="Off", below="sixth")
+
+
+async def test_a_layout_with_a_file(app: ScenarioApp) -> None:
+    """A file is shown where a component names it, and goes when an edit drops it."""
+
+    class WithoutFile(discord.ui.LayoutView):
+        text: discord.ui.TextDisplay[discord.ui.LayoutView] = discord.ui.TextDisplay(
+            "```\n**as typed**\n```\nno file"
+        )
+
+    async def drop_file(*, interaction: BotInteraction) -> None:
+        await interaction.response.edit_message(view=WithoutFile(), attachments=[])
+
+    async def send_file(interaction: BotInteraction) -> None:
+        file = discord.File(io.BytesIO(b"a trace"), filename="trace.txt")
+        view = discord.ui.LayoutView()
+        view.add_item(
+            discord.ui.Container(
+                discord.ui.TextDisplay("above"),
+                discord.ui.File(file),
+                discord.ui.ActionRow(CallbackButton(label="Drop", on_click=drop_file)),
+            )
+        )
+        await interaction.response.send_message(view=view, file=file, ephemeral=True)
+
+    await sync_cog(bot=app.bot, cog=ActCog(act=send_file))
+    with named_step("1. the file is in the box, below the text"):
+        message = await app.owner.command("act")
+        assert message.files == {"trace.txt": b"a trace"}
+        assert (await message.text()).splitlines()[:2] == ["above", "trace.txt"]
+
+    with named_step("2. the edit takes it away; a code block shows its text as typed"):
+        await message.click(label="Drop")
+        assert message.files == {}
+        assert await message.text() == "**as typed**\nno file"
