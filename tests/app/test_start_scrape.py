@@ -565,14 +565,17 @@ class TestStartScrape:
     async def test_failure_notification_error_does_not_escape(
         self,
         scrape_service: ScrapeService,
-        scraper_mock: MagicMock,
+        mocker: MockerFixture,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         caplog: pytest.LogCaptureFixture,
         session: AsyncSession,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
-        scraper_mock.to_product.side_effect = return_not_a_product
+        mocker.patch(
+            "src.app.scrape_service.build_products_csv",
+            side_effect=RuntimeError("csv broke"),
+        )
         notifier_mock.scrape_failed.side_effect = RuntimeError("discord down")
 
         await scrape_service.start_scrape(
@@ -583,11 +586,10 @@ class TestStartScrape:
         notifier_mock.scrape_failed.assert_awaited_once_with(channel_id=CHANNEL_ID)
         notifier_mock.scrape_finished.assert_not_awaited()
         assert "discord down" in error_log_text(caplog=caplog)
-        status, saved = await scan_and_errors(session=session)
-        assert status == "failed"
-        # Beside the error of the scrape itself.
-        assert len(saved) == 2
-        assert "discord down" in saved
+        assert await scan_and_errors(session=session) == (
+            "failed",
+            ["csv broke", "discord down"],
+        )
 
     async def test_closing_the_pool_cancels_the_running_scrape(
         self,

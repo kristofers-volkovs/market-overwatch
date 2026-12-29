@@ -5,7 +5,7 @@ from pytest_mock import MockerFixture
 
 from src.app import SKIP_DUPLICATE, ScanRecorder, ScanStatus
 from src.app.active_scan import ActiveScan
-from src.app.listing import ListingResult, SeenRow, read_listing
+from src.app.listing import ListingResult, SeenRow, error_line, read_listing
 from src.scrapers import ScraperError
 from tests.app.conftest import ServePages, make_page, make_request, make_row
 from tests.conftest import FIXED_NOW, TARGET
@@ -162,6 +162,13 @@ class TestReadListing:
         assert listing.error == f"{type(error).__name__}: {error}"
         assert [seen.row.source_id for seen in listing.rows] == ["a", "b"]
         recorder.save_error.assert_awaited_once_with(scan=scan, error=error)
+
+    async def test_what_is_posted_of_an_error_names_no_home_directory(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOME", "/home/ann")
+
+        assert error_line(ValueError("no\n /home/ann/x")) == "ValueError: no ~/x"
 
     async def test_an_error_on_page_one_reads_nothing(
         self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock

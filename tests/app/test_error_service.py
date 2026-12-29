@@ -1,5 +1,4 @@
 from datetime import timedelta
-from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -115,9 +114,14 @@ class TestErrorService:
         assert row["message"] == "<exception str() failed>"
 
     async def test_the_message_names_no_home_directory(
-        self, error_service: ErrorService, session: AsyncSession
+        self,
+        error_service: ErrorService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        await error_service.save(error=ValueError(f"no {Path.home()}/x"))
+        monkeypatch.setenv("HOME", "/home/ann")
+
+        await error_service.save(error=ValueError("no /home/ann/x"))
 
         [row] = await table_rows(session=session, table=StoredError.__table__)
         assert row["message"] == "no ~/x"

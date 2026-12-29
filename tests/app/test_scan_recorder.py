@@ -2,13 +2,14 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app import ScanRecorder
 from src.app.active_scan import ActiveScan
-from src.app.dto import ScanCounts
+from src.app.dto import ScanCounts, ScanStats
 from src.db import Scan, ScanKind, ScanRepository, ScanStatus, StoredError
 from src.products import FilterValue
 from tests.app.conftest import FakeClock, make_request, table_rows
@@ -185,3 +186,25 @@ class TestScanRecorder:
             session=session, target_ids=[target.id]
         )
         assert last_finished == {target.id: earlier}
+
+
+def test_stats_take_what_is_live_from_the_scan() -> None:
+    scan = ActiveScan(
+        scan_id=1,
+        request=make_request(),
+        monotonic=lambda: 30.0,
+        activity="fetching details 2/3",
+        error_ids=[UUID(int=1)],
+        started_at=FIXED_NOW,
+        started_at_seconds=10.0,
+    )
+    stale = ScanStats(
+        new_products=2, activity="queued", error_count=5, elapsed_seconds=1.0
+    )
+
+    assert scan.stats_with(stale) == ScanStats(
+        new_products=2,
+        activity="fetching details 2/3",
+        error_count=1,
+        elapsed_seconds=20.0,
+    )

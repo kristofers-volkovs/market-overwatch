@@ -9,7 +9,7 @@ from datetime import datetime
 
 from src.app.active_scan import ActiveScan
 from src.app.scan_recorder import ScanRecorder
-from src.configs import describe_exception
+from src.configs import describe_exception, without_home_directory
 from src.db import ScanStatus
 from src.products import ListingRow
 from src.scrapers.protocols import ListingPage, ScraperProtocol
@@ -38,8 +38,8 @@ class ListingResult:
 
 
 def error_line(error: Exception) -> str:
-    """The error in one line: its description with whitespace collapsed."""
-    return " ".join(describe_exception(error).split())
+    """The error in one line, as it is posted in the channel."""
+    return " ".join(without_home_directory(describe_exception(error)).split())
 
 
 async def read_listing(

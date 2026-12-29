@@ -92,12 +92,13 @@ class TargetScanService:
                 latest_snapshot = await self.__snapshot_repository.get_latest(
                     session=session, product_id=product.id
                 )
+            needs_snapshot = latest_snapshot is None or await self.__needs_snapshot(
+                session=session, seen_row=seen_row, latest_snapshot=latest_snapshot
+            )
         counts = scan.counts
         if product is not None:
             counts = counts.plus(seen_products=1)
-        if latest_snapshot is not None and not await self.__is_news(
-            seen_row=seen_row, latest_snapshot=latest_snapshot
-        ):
+        if latest_snapshot is not None and not needs_snapshot:
             await self.__store_read(
                 snapshot=latest_snapshot, seen_row=seen_row, scan=scan, counts=counts
             )
@@ -132,7 +133,9 @@ class TargetScanService:
             ),
         )
 
-    async def __is_news(self, *, seen_row: SeenRow, latest_snapshot: Snapshot) -> bool:
+    async def __needs_snapshot(
+        self, *, session: AsyncSession, seen_row: SeenRow, latest_snapshot: Snapshot
+    ) -> bool:
         """The row differs from what is stored, and no scan has seen the ad since."""
         if not row_changed(
             row=seen_row.row,
@@ -144,10 +147,9 @@ class TargetScanService:
             ],
         ):
             return False
-        async with self.__session_factory() as session:
-            last_read_at = await self.__read_repository.last_read_at(
-                session=session, product_id=latest_snapshot.product_id
-            )
+        last_read_at = await self.__read_repository.last_read_at(
+            session=session, product_id=latest_snapshot.product_id
+        )
         return last_read_at is None or last_read_at <= seen_row.seen_at
 
     async def __store_read(

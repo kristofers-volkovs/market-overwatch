@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import traceback
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -116,7 +117,10 @@ def without_home_directory(text: str) -> str:
     """The text with `~` for the home directory, which names the machine's user."""
     home_directory = os.path.expanduser("~")  # never raises
     # A user without a home of its own has `/`.
-    return text if home_directory == "/" else text.replace(home_directory, "~")
+    if home_directory == "/":
+        return text
+    # Whole names only: neither `/home/anna` for `/home/ann` nor `src/app` for `/app`.
+    return re.sub(rf"(?<![\w.~-]){re.escape(home_directory)}(?![\w.-])", "~", text)
 
 
 def handle_error(error: Exception, *, error_id: UUID | None = None) -> None:

@@ -32,7 +32,7 @@ SELECT id, 'deep', 'finished', '{}', now() FROM target
 QUEUED_SCRAPE_WITH_AN_ERROR = """
 WITH scan AS (
     INSERT INTO scans (label, kind, status, stats)
-    VALUES ('{}', 'manual', 'interrupted', '{"activity": "queued"}') RETURNING id
+    VALUES ('{}', 'manual', 'interrupted', '{"pages_read": 1, "error_count": 1}') RETURNING id
 )
 INSERT INTO errors (id, scan_id, error_type, message, stack_trace, created_at)
 SELECT gen_random_uuid(), id, 'ValueError', '', '', now() FROM scan
@@ -96,7 +96,8 @@ class TestRunMigrations:
         [(kind, stats, started_at, label)] = await connection.execute(
             text("SELECT kind, stats, started_at, label FROM scans")
         )
-        assert (kind, stats) == ("manual", {"activity": "queued"})
+        # Its errors are gone with their table, so none is counted.
+        assert (kind, stats) == ("manual", {"pages_read": 1})
         assert started_at is not None
         # What was scanned is lost, but the history can show the scan.
         assert ScanLabel.model_validate(label).target_url == "https://www.ss.lv/lv/"

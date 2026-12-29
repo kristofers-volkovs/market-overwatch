@@ -39,12 +39,17 @@ class ScanPool:
     @property
     def scans(self) -> tuple[ActiveScan, ...]:
         """Every scan that has not ended, in the order asked for."""
-        return tuple(self.__scans)
+        # One that has ended a moment ago is still listed, until its worker is replaced.
+        return tuple(
+            scan
+            for scan in self.__scans
+            if scan not in self.__workers or not self.__workers[scan].done()
+        )
 
     def has_target(self, *, target_id: int) -> bool:
         """A scan of the target is waiting or running."""
         return target_id in self.__targets_being_queued or any(
-            scan.request.target_id == target_id for scan in self.__scans
+            scan.request.target_id == target_id for scan in self.scans
         )
 
     async def submit(self, request: ScanRequest) -> SubmittedScan:
@@ -69,6 +74,8 @@ class ScanPool:
 
     async def __store_and_start(self, request: ScanRequest) -> SubmittedScan:
         async with self.__submitting:
+            # Again: it may have been closed while this waited for its turn.
+            self.__require_open()
             scan = await self.__recorder.add(request)
             # Closed meanwhile: the row stays queued, and the next start marks it interrupted.
             self.__require_open()

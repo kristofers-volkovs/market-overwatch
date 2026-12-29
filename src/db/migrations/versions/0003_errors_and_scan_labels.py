@@ -112,3 +112,4 @@ def downgrade() -> None:
     op.drop_column("scans", "label")
     op.drop_index("ix_errors_scan_id_created_at", table_name="errors")
     op.drop_table("errors")
+    op.execute("UPDATE scans SET stats = stats - 'error_count'")

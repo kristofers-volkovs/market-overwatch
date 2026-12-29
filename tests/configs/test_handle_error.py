@@ -142,18 +142,26 @@ class TestRenderError:
         assert "json/decoder.py" in rendered
         assert str(Path.home()) not in rendered
 
-    def test_an_errors_own_text_names_no_home_directory_either(self) -> None:
-        missing = Path.home() / "missing"
-        with (
-            pytest.raises(FileNotFoundError) as raised,
-            error_context("reading", path=missing),
-        ):
-            missing.open()
+    @pytest.mark.parametrize(
+        ("home", "text", "shown"),
+        [
+            ("/home/ann", "no '/home/ann/x'", "no '~/x'"),
+            ("/home/ann", "path=/home/ann", "path=~"),
+            ("/home/ann", "/home/anna/x", "/home/anna/x"),
+            ("/app", "src/app/x.py and /app/x", "src/app/x.py and ~/x"),
+            ("/", "https://www.ss.lv/a.html", "https://www.ss.lv/a.html"),
+        ],
+    )
+    def test_an_errors_own_text_and_notes_name_no_home_directory(
+        self, monkeypatch: pytest.MonkeyPatch, home: str, text: str, shown: str
+    ) -> None:
+        monkeypatch.setenv("HOME", home)
+        error = StorageError(text)
+        error.add_note(f"reading {text}")
 
-        rendered = render_error(raised.value)
+        rendered = render_error(error)
 
-        assert "while reading | path=~/missing" in rendered
-        assert str(Path.home()) not in rendered
+        assert rendered.startswith(f"StorageError: {shown}\n  while reading {shown}\n")
 
     def test_the_project_is_cut_only_from_the_start_of_a_path(
         self, monkeypatch: pytest.MonkeyPatch, storage_error: StorageError

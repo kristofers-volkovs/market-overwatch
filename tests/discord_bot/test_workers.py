@@ -422,18 +422,25 @@ class TestErrors:
     async def test_pages_of_errors_turn(
         self, error_service_mock: AsyncMock, new_interaction: NewInteraction
     ) -> None:
-        first_page = ERROR_PAGE.model_copy(update={"page_number": 1})
+        other_error = ERROR.model_copy(update={"message": "HTTP 503"})
+        first_page = ERROR_PAGE.model_copy(
+            update={"page_number": 1, "errors": (other_error,)}
+        )
         view = ErrorListView(page=first_page, error_service=error_service_mock)
-        error_service_mock.list_for_scan.return_value = ERROR_PAGE
+        error_service_mock.list_for_scan.side_effect = [ERROR_PAGE, first_page]
         next_press, previous_press = new_interaction(), new_interaction()
 
         await press(view=view, label="Next ▶", interaction=next_press)
 
         error_service_mock.list_for_scan.assert_awaited_with(scan_id=7, page_number=2)
         last_page = replaced_by(interaction=next_press)
-        assert "Page 2 of 2" in texts(last_page)
+        assert "HTTP 404" in texts(last_page)[1]
+        assert texts(last_page)[-1] == "Page 2 of 2"
         await press(view=last_page, label="◀ Previous", interaction=previous_press)
         error_service_mock.list_for_scan.assert_awaited_with(scan_id=7, page_number=1)
+        shown_first = replaced_by(interaction=previous_press)
+        assert "HTTP 503" in texts(shown_first)[1]
+        assert texts(shown_first)[-1] == "Page 1 of 2"
 
     async def test_a_long_trace_is_a_file(
         self, error_service_mock: AsyncMock, component_interaction: MagicMock

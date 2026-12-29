@@ -191,16 +191,21 @@ class TestScanPool:
     async def test_a_worker_that_has_just_ended_is_not_counted(
         self, scan_pool: ScanPool, scan_recorder: AsyncMock, held_scans: HeldScans
     ) -> None:
-        for name in ("a", "b", "c"):
-            await scan_pool.submit(make_request(work=held_scans.work(name)))
+        for target_id, name in enumerate(("a", "b", "c"), start=1):
+            await scan_pool.submit(
+                make_request(target_id=target_id, work=held_scans.work(name))
+            )
         await held_scans.wait_for_starts(MAX_RUNNING_SCANS)
         first_worker = scan_workers_by_id()[1]
         add = scan_recorder.add.side_effect
 
         async def add_as_the_first_ends(request: ScanRequest) -> ActiveScan:
             held_scans.release("a")
-            while not first_worker.done():  # noqa: ASYNC110  # to stop in that very round
-                await asyncio.sleep(0)
+            async with asyncio.timeout(TIMEOUT_SECONDS):
+                while not first_worker.done():  # noqa: ASYNC110  # to stop in that round
+                    await asyncio.sleep(0)
+            assert not scan_pool.has_target(target_id=1)
+            assert [each.request.target_id for each in scan_pool.scans] == [2, 3]
             scan: ActiveScan = await add(request)
             return scan
 
@@ -277,6 +282,30 @@ class TestScanPool:
 
         assert scan_recorder.add.await_count == 1
         assert scan_workers() == []
+
+    async def test_a_scan_that_waits_to_be_stored_is_not_stored_after_close(
+        self, scan_pool: ScanPool, scan_recorder: AsyncMock
+    ) -> None:
+        add = scan_recorder.add.side_effect
+        may_be_stored = asyncio.Event()
+
+        async def add_slowly(request: ScanRequest) -> ActiveScan:
+            await may_be_stored.wait()
+            scan: ActiveScan = await add(request)
+            return scan
+
+        scan_recorder.add.side_effect = add_slowly
+        submissions = [
+            asyncio.create_task(scan_pool.submit(make_request())) for _ in range(2)
+        ]
+        await asyncio.sleep(0)
+        await scan_pool.close()
+        may_be_stored.set()
+
+        outcomes = await asyncio.gather(*submissions, return_exceptions=True)
+
+        assert [type(outcome) for outcome in outcomes] == [RuntimeError, RuntimeError]
+        assert scan_recorder.add.await_count == 1
 
     async def test_close_right_after_submit_runs_nothing(
         self, scan_pool: ScanPool, held_scans: HeldScans
