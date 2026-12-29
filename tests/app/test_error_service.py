@@ -1,4 +1,5 @@
 from datetime import timedelta
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -6,9 +7,20 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app import ErrorNotFoundError, ErrorService
+from src.configs import BaseAppError
 from src.db import StoredError
 from tests.app.conftest import table_rows
 from tests.conftest import FIXED_NOW, AddStoredError, AddStoredScan
+
+
+class UnreadableError(Exception):
+    def __str__(self) -> str:
+        raise ValueError("no text")
+
+
+class UnreadableAppError(BaseAppError):
+    def compose_message(self) -> str:
+        raise ValueError("no text")
 
 
 class TestErrorService:
@@ -89,15 +101,23 @@ class TestErrorService:
         with pytest.raises(ErrorNotFoundError):
             await error_service.get(error_id=UUID(int=0))
 
+    @pytest.mark.parametrize("error_class", [UnreadableError, UnreadableAppError])
     async def test_an_error_without_a_readable_text_is_saved_too(
-        self, error_service: ErrorService, session: AsyncSession
+        self,
+        error_service: ErrorService,
+        session: AsyncSession,
+        error_class: type[Exception],
     ) -> None:
-        class UnreadableError(Exception):
-            def __str__(self) -> str:
-                raise ValueError("no text")
-
-        error_id = await error_service.save(error=UnreadableError())
+        error_id = await error_service.save(error=error_class("text"))
 
         [row] = await table_rows(session=session, table=StoredError.__table__)
         assert row["id"] == error_id
         assert row["message"] == "<exception str() failed>"
+
+    async def test_the_message_names_no_home_directory(
+        self, error_service: ErrorService, session: AsyncSession
+    ) -> None:
+        await error_service.save(error=ValueError(f"no {Path.home()}/x"))
+
+        [row] = await table_rows(session=session, table=StoredError.__table__)
+        assert row["message"] == "no ~/x"

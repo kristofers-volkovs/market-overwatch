@@ -19,7 +19,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
-# Every scan so far has a target; the fields are those of `ScanLabel`.
+# The fields are those of `ScanLabel`.
 LABEL_FROM_TARGET = """
 UPDATE scans SET label = jsonb_build_object(
     'source', target.source,
@@ -40,6 +40,20 @@ UPDATE scans SET label = jsonb_build_object(
 )
 FROM overwatch_targets AS target
 WHERE target.id = scans.target_id
+"""
+
+
+# The application made none of these before, but the schema allows them, and a downgrade
+# leaves them: what was scanned is not known any more, only on which site.
+LABEL_WITHOUT_TARGET = """
+UPDATE scans SET label = jsonb_build_object(
+    'source', 'sslv',
+    'category_path', '',
+    'target_url', 'https://www.ss.lv/lv/',
+    'search', '',
+    'filter_lines', '[]'::jsonb
+)
+WHERE label IS NULL
 """
 
 
@@ -70,6 +84,7 @@ def upgrade() -> None:
         sa.Column("label", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     )
     op.execute(LABEL_FROM_TARGET)
+    op.execute(LABEL_WITHOUT_TARGET)
     op.alter_column("scans", "label", nullable=False)
     op.alter_column(
         "scans",
@@ -84,9 +99,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Downgrade schema."""
-    # A scan of no target did not exist before, and its label is lost here.
-    op.execute("DELETE FROM errors")
-    op.execute("DELETE FROM scans WHERE target_id IS NULL")
     op.drop_index("ix_scans_finished_at_id", table_name="scans")
     op.execute(
         "UPDATE scans SET started_at = coalesce(finished_at, now()) WHERE started_at IS NULL"

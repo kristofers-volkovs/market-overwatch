@@ -10,7 +10,12 @@ from src.app.clock import utc_now
 from src.app.dto import ErrorDetails, ErrorPage, ErrorSummary
 from src.app.exceptions import ErrorNotFoundError
 from src.app.paging import page_position
-from src.configs import describe_exception, handle_error, render_error
+from src.configs import (
+    describe_exception,
+    handle_error,
+    render_error,
+    without_home_directory,
+)
 from src.db import StoredError
 from src.db.repositories.protocols import ErrorRepositoryProtocol
 
@@ -54,7 +59,7 @@ class ErrorService:
                         id=error_id,
                         scan_id=scan_id,
                         error_type=error_type,
-                        message=storable_text(message),
+                        message=storable_text(without_home_directory(message)),
                         stack_trace=storable_text(render_error(error)),
                         created_at=self.__now(),
                     ),

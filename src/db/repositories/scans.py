@@ -57,15 +57,13 @@ class ScanRepository(BaseRepository[Scan]):
 
     async def delete_unended(self, *, session: AsyncSession, scan_id: int) -> None:
         """Forget a scan that did nothing; an error it met all the same stays without it."""
+        is_the_scan = (Scan.id == scan_id, Scan.status.in_(UNENDED_STATUSES))
         await session.execute(
             update(StoredError)
-            .where(StoredError.scan_id == scan_id)
+            .where(StoredError.scan_id.in_(select(Scan.id).where(*is_the_scan)))
             .values(scan_id=None)
         )
-        statement = delete(Scan).where(
-            Scan.id == scan_id, Scan.status.in_(UNENDED_STATUSES)
-        )
-        await session.execute(statement)
+        await session.execute(delete(Scan).where(*is_the_scan))
 
     async def interrupt_unended(
         self, *, session: AsyncSession, finished_at: datetime

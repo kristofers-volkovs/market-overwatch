@@ -1,6 +1,7 @@
 """Application error hierarchy, error-context notes and the single error renderer."""
 
 import logging
+import os
 import traceback
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -51,9 +52,9 @@ def collect_chain(exc: BaseException) -> list[BaseException]:
 
 def describe_exception(exc: BaseException) -> str:
     """One-line description: compose_message() for a BaseAppError, else 'Type: text'."""
-    if isinstance(exc, BaseAppError):
-        return exc.compose_message()
     try:
+        if isinstance(exc, BaseAppError):
+            return exc.compose_message()
         text = str(exc)
     except Exception:
         # As the traceback module writes it.
@@ -106,8 +107,16 @@ def render_error(error: BaseException) -> str:
     """
     chain = "\n".join(line for _, line in describe_chain(error))
     trace = "".join(traceback.format_exception(error))
-    trace = trace.replace(f"{PROJECT_DIRECTORY}/", "").replace(str(Path.home()), "~")
-    return f"{chain}\n\n{trace}"
+    # Only where a path starts: in Docker the project is `/app`, as in `src/app/`.
+    trace = trace.replace(f'File "{PROJECT_DIRECTORY}/', 'File "')
+    return without_home_directory(f"{chain}\n\n{trace}")
+
+
+def without_home_directory(text: str) -> str:
+    """The text with `~` for the home directory, which names the machine's user."""
+    home_directory = os.path.expanduser("~")  # never raises
+    # A user without a home of its own has `/`.
+    return text if home_directory == "/" else text.replace(home_directory, "~")
 
 
 def handle_error(error: Exception, *, error_id: UUID | None = None) -> None:

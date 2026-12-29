@@ -664,4 +664,7 @@ class TestOverlappingTargets:
 
         [snapshot] = await snapshots(session=session)
         assert snapshot["price"] == Decimal("90")
-        assert len(await reads(session=session)) == 2
+        quick_read, slow_read = await reads(session=session)
+        assert slow_read["read_at"] < quick_read["read_at"]
+        [product] = await products(session=session)
+        assert product["first_seen_at"] == quick_read["read_at"]

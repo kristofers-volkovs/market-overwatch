@@ -8,6 +8,7 @@ import pytest
 from scenarios.harness.scan_workers import scan_workers, wait_for_scans_to_end
 from src.app import (
     MAX_RUNNING_SCANS,
+    SCAN_WORKER_TASK_NAME_PREFIX,
     ScanAlreadyQueuedError,
     ScanPool,
     ScanStatus,
@@ -46,6 +47,13 @@ class HeldScans:
     async def wait_for_starts(self, number: int) -> None:
         async with asyncio.timeout(TIMEOUT_SECONDS), self.__start_seen:
             await self.__start_seen.wait_for(lambda: len(self.started) >= number)
+
+
+def scan_workers_by_id() -> dict[int, asyncio.Task[object]]:
+    return {
+        int(worker.get_name().removeprefix(SCAN_WORKER_TASK_NAME_PREFIX)): worker
+        for worker in scan_workers()
+    }
 
 
 @pytest.fixture
@@ -150,6 +158,57 @@ class TestScanPool:
         assert isinstance(repeated, ScanAlreadyQueuedError)
         assert [scan.request.target_id for scan in scan_pool.scans] == [1, 2]
         held_scans.release("any")
+        await wait_for_scans_to_end()
+
+    async def test_a_second_scan_is_refused_while_another_is_being_stored(
+        self, scan_pool: ScanPool, scan_recorder: AsyncMock, held_scans: HeldScans
+    ) -> None:
+        await scan_pool.submit(make_request(target_id=1, work=held_scans.work("a")))
+        add = scan_recorder.add.side_effect
+        may_be_stored = asyncio.Event()
+
+        async def add_slowly(request: ScanRequest) -> ActiveScan:
+            await may_be_stored.wait()
+            scan: ActiveScan = await add(request)
+            return scan
+
+        scan_recorder.add.side_effect = add_slowly
+        second = asyncio.create_task(scan_pool.submit(make_request(target_id=2)))
+        await asyncio.sleep(0)
+
+        # At once, not when the second is stored: the first may have ended by then.
+        async with asyncio.timeout(TIMEOUT_SECONDS):
+            for target_id in (1, 2):
+                assert scan_pool.has_target(target_id=target_id)
+                with pytest.raises(ScanAlreadyQueuedError):
+                    await scan_pool.submit(make_request(target_id=target_id))
+
+        may_be_stored.set()
+        await second
+        held_scans.release("a")
+        await wait_for_scans_to_end()
+
+    async def test_a_worker_that_has_just_ended_is_not_counted(
+        self, scan_pool: ScanPool, scan_recorder: AsyncMock, held_scans: HeldScans
+    ) -> None:
+        for name in ("a", "b", "c"):
+            await scan_pool.submit(make_request(work=held_scans.work(name)))
+        await held_scans.wait_for_starts(MAX_RUNNING_SCANS)
+        first_worker = scan_workers_by_id()[1]
+        add = scan_recorder.add.side_effect
+
+        async def add_as_the_first_ends(request: ScanRequest) -> ActiveScan:
+            held_scans.release("a")
+            while not first_worker.done():  # noqa: ASYNC110  # to stop in that very round
+                await asyncio.sleep(0)
+            scan: ActiveScan = await add(request)
+            return scan
+
+        scan_recorder.add.side_effect = add_as_the_first_ends
+        submitted = await scan_pool.submit(make_request(work=held_scans.work("d")))
+
+        assert submitted == SubmittedScan(scans_ahead=0, other_scans_running=2)
+        held_scans.release("b", "c", "d")
         await wait_for_scans_to_end()
 
     async def test_a_scan_that_could_not_be_stored_leaves_its_target_free(

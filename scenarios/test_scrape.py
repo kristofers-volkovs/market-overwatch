@@ -1,5 +1,6 @@
 import re
 from collections import Counter
+from collections.abc import Sequence
 from decimal import Decimal
 
 from scenarios.harness.app import ScenarioApp
@@ -54,6 +55,12 @@ def summary_line(*, opening: str, errors: int) -> re.Pattern[str]:
         )
         + r"\d+ s"
     )
+
+
+def is_in_order(*, part: Sequence[str], whole: Sequence[str]) -> bool:
+    """The whole has every text of the part in the same order, with others between."""
+    remaining = iter(whole)
+    return all(text in remaining for text in part)
 
 
 async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
@@ -193,16 +200,12 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         list_scrape = [LIST_URL, LIST_URL, *(ad.url for ad in FIXTURE_ADS)]
         search_ads, _ = fixture_list_rows(html=SEARCH_HTML)
         search_scrape = [SITE_WIDE_SEARCH_URL, *(ad.url for ad in search_ads)]
-        requested_urls = [url for _, url in app.sslv.requested()]
+        methods, requested_urls = zip(*app.sslv.requested(), strict=True)
+        assert set(methods) == {"GET"}
+        # The two took turns, and each kept its order. Some ads are in both.
         assert Counter(requested_urls) == Counter(list_scrape + search_scrape)
-        # The two took turns; each kept its order. Some ads are in both.
-        for scrape_urls, other_urls in (
-            (list_scrape, search_scrape),
-            (search_scrape, list_scrape),
-        ):
-            assert [url for url in requested_urls if url not in other_urls] == [
-                url for url in scrape_urls if url not in other_urls
-            ]
+        assert is_in_order(part=list_scrape, whole=requested_urls)
+        assert is_in_order(part=search_scrape, whole=requested_urls)
         for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT

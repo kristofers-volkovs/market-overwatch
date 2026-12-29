@@ -51,9 +51,11 @@ class ActiveScan:
             if self.started_at is None
             else self.monotonic() - self.started_at_seconds
         )
-        return ScanStats(
-            **counts.model_dump(),
-            activity=self.activity,
-            error_count=len(self.error_ids),
-            elapsed_seconds=elapsed_seconds,
+        return ScanStats.model_validate(
+            counts.model_dump()
+            | {
+                "activity": self.activity,
+                "error_count": len(self.error_ids),
+                "elapsed_seconds": elapsed_seconds,
+            }
         )

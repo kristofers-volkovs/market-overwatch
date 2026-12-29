@@ -122,7 +122,7 @@ How the coordinator is structured, wording. Where the coordinator is closed in `
 The code is described in `agent_docs/architecture.md`. Where it differs from the text above, or settles what was left open (all calls):
 
 - The coordinator is `ScanPool` (`app/scan_pool.py`), given a `ScanRequest`. "Scans ahead" is 0 when a scan starts at once, else how many were asked for before it. `/scrape` beside running scans says that it may take longer.
-- Two targets that list the same ad are scanned side by side now. The ad is stored by one scan at a time, and a list row seen before the ad's last read is not taken for a change, so an old price never replaces a newer one. For that `reads.read_at` is the time the list page was read; it was the time the ad was stored.
+- Two targets that list the same ad are scanned side by side now. The ad is stored by one scan at a time, and a list row seen before the ad's last read is not taken for a change, so an old price never replaces a newer one. For that `reads.read_at` is the time the list page was read; it was the time the ad was stored. The read of such an old row points at the latest snapshot, not at the price it saw, which is stored nowhere.
 - When Add stores a target but cannot queue its first scan, it says so.
 - `scans.label` is JSON (`ScanLabel`: source, category path, URL, search, filter lines), not one text: the lists name a scan as `/overwatch list` names its target, and the product name comes from the class its category has now. The migration fills it for older rows from their targets.
 - `scans.started_at` is empty while a scan waits, and stays so when it never started.

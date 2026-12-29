@@ -1,5 +1,6 @@
 import json
 import logging
+import traceback
 from pathlib import Path
 from uuid import UUID
 
@@ -140,6 +141,32 @@ class TestRenderError:
 
         assert "json/decoder.py" in rendered
         assert str(Path.home()) not in rendered
+
+    def test_an_errors_own_text_names_no_home_directory_either(self) -> None:
+        missing = Path.home() / "missing"
+        with (
+            pytest.raises(FileNotFoundError) as raised,
+            error_context("reading", path=missing),
+        ):
+            missing.open()
+
+        rendered = render_error(raised.value)
+
+        assert "while reading | path=~/missing" in rendered
+        assert str(Path.home()) not in rendered
+
+    def test_the_project_is_cut_only_from_the_start_of_a_path(
+        self, monkeypatch: pytest.MonkeyPatch, storage_error: StorageError
+    ) -> None:
+        """In Docker the project is `/app`, and `src/app/` is in most paths."""
+        monkeypatch.setattr("src.configs.exceptions.PROJECT_DIRECTORY", Path("/app"))
+        monkeypatch.setattr(
+            traceback,
+            "format_exception",
+            lambda _error: ['  File "/app/src/app/scan_pool.py", line 1\n'],
+        )
+
+        assert 'File "src/app/scan_pool.py", line 1' in render_error(storage_error)
 
     def test_has_the_logged_chain_and_every_traceback(
         self, storage_error: StorageError

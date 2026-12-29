@@ -391,22 +391,39 @@ class TestErrors:
         # The file of a long trace goes.
         assert back_press.response.edit_message.await_args.kwargs["attachments"] == []
 
-    async def test_each_view_button_opens_its_own_error_and_pages_turn(
-        self, error_service_mock: AsyncMock, new_interaction: NewInteraction
+    @pytest.mark.parametrize("position", [0, 1])
+    async def test_each_view_button_opens_its_own_error(
+        self,
+        error_service_mock: AsyncMock,
+        component_interaction: MagicMock,
+        position: int,
     ) -> None:
-        second = ERROR.model_copy(update={"error_id": UUID(int=2)})
-        first_page = ErrorPage(
-            scan_id=7, errors=(ERROR, second), page_number=1, page_count=2
+        errors = (ERROR, ERROR.model_copy(update={"error_id": UUID(int=2)}))
+        view = ErrorListView(
+            page=ErrorPage(scan_id=7, errors=errors, page_number=1, page_count=1),
+            error_service=error_service_mock,
         )
-        error_service_mock.get.return_value = error_details(stack_trace="Traceback")
-        view = ErrorListView(page=first_page, error_service=error_service_mock)
-        _, view_second = [
+
+        async def get(*, error_id: UUID) -> ErrorDetails:
+            return error_details(stack_trace="Traceback").model_copy(
+                update={"error_id": error_id}
+            )
+
+        error_service_mock.get.side_effect = get
+        view_buttons = [
             button for button in buttons(view=view) if button.label == "View"
         ]
 
-        await view_second.callback(new_interaction())
+        await view_buttons[position].callback(component_interaction)
 
-        error_service_mock.get.assert_awaited_once_with(error_id=UUID(int=2))
+        details = replaced_by(interaction=component_interaction)
+        assert f"`{errors[position].error_id}`" in texts(details)[0]
+
+    async def test_pages_of_errors_turn(
+        self, error_service_mock: AsyncMock, new_interaction: NewInteraction
+    ) -> None:
+        first_page = ERROR_PAGE.model_copy(update={"page_number": 1})
+        view = ErrorListView(page=first_page, error_service=error_service_mock)
         error_service_mock.list_for_scan.return_value = ERROR_PAGE
         next_press, previous_press = new_interaction(), new_interaction()
 

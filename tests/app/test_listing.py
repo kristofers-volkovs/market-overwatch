@@ -158,7 +158,8 @@ class TestReadListing:
             scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
         )
 
-        assert (listing.status, listing.error) == (ScanStatus.PARTIAL, error)
+        assert listing.status is ScanStatus.PARTIAL
+        assert listing.error == f"{type(error).__name__}: {error}"
         assert [seen.row.source_id for seen in listing.rows] == ["a", "b"]
         recorder.save_error.assert_awaited_once_with(scan=scan, error=error)
 
@@ -173,5 +174,7 @@ class TestReadListing:
             scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
         )
 
-        assert listing == ListingResult(rows=(), status=ScanStatus.FAILED, error=error)
+        assert listing == ListingResult(
+            rows=(), status=ScanStatus.FAILED, error="ScraperError: HTTP 404"
+        )
         assert scan.counts.pages_read == 0

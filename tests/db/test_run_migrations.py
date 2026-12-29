@@ -4,6 +4,7 @@ from alembic.migration import MigrationContext
 from sqlalchemy import Connection, String, column, select, table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from src.app.scan_label import ScanLabel
 from src.db import run_migrations
 from src.db.migrate import build_alembic_config
 from src.db.models import Base
@@ -26,6 +27,15 @@ WITH target AS (
 )
 INSERT INTO scans (target_id, kind, status, stats, started_at)
 SELECT id, 'deep', 'finished', '{}', now() FROM target
+"""
+
+QUEUED_SCRAPE_WITH_AN_ERROR = """
+WITH scan AS (
+    INSERT INTO scans (label, kind, status, stats)
+    VALUES ('{}', 'manual', 'interrupted', '{"activity": "queued"}') RETURNING id
+)
+INSERT INTO errors (id, scan_id, error_type, message, stack_trace, created_at)
+SELECT gen_random_uuid(), id, 'ValueError', '', '', now() FROM scan
 """
 
 
@@ -58,15 +68,6 @@ class TestRunMigrations:
             command.downgrade(config, "0002")
             synchronous_connection.execute(text(TARGET_AND_SCAN_AT_0002))
             command.upgrade(config, "0003")
-            # The older schema has no place for a scan of no target.
-            synchronous_connection.execute(
-                text(
-                    "INSERT INTO scans (label, kind, status, stats) "
-                    "VALUES ('{}', 'manual', 'interrupted', '{}')"
-                )
-            )
-            command.downgrade(config, "0002")
-            command.upgrade(config, "0003")
 
         await connection.run_sync(migrate)
 
@@ -80,3 +81,22 @@ class TestRunMigrations:
                 "filter_lines": ["Cena: max 300", "Stāv.: lietota"],
             }
         ]
+
+    async def test_a_scan_of_no_target_survives_a_downgrade_and_an_upgrade(
+        self, connection: AsyncConnection
+    ) -> None:
+        def migrate(synchronous_connection: Connection) -> None:
+            config = build_alembic_config(synchronous_connection)
+            synchronous_connection.execute(text(QUEUED_SCRAPE_WITH_AN_ERROR))
+            command.downgrade(config, "0002")
+            command.upgrade(config, "0003")
+
+        await connection.run_sync(migrate)
+
+        [(kind, stats, started_at, label)] = await connection.execute(
+            text("SELECT kind, stats, started_at, label FROM scans")
+        )
+        assert (kind, stats) == ("manual", {"activity": "queued"})
+        assert started_at is not None
+        # What was scanned is lost, but the history can show the scan.
+        assert ScanLabel.model_validate(label).target_url == "https://www.ss.lv/lv/"

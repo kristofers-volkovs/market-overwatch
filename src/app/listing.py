@@ -9,6 +9,7 @@ from datetime import datetime
 
 from src.app.active_scan import ActiveScan
 from src.app.scan_recorder import ScanRecorder
+from src.configs import describe_exception
 from src.db import ScanStatus
 from src.products import ListingRow
 from src.scrapers.protocols import ListingPage, ScraperProtocol
@@ -32,8 +33,13 @@ class ListingResult:
     rows: tuple[SeenRow, ...]
     # Failed when no list page was read, partial when a later one failed.
     status: ScanStatus
-    # What ended the read early.
-    error: Exception | None
+    # The `error_line` of what ended the read early.
+    error: str | None
+
+
+def error_line(error: Exception) -> str:
+    """The error in one line: its description with whitespace collapsed."""
+    return " ".join(describe_exception(error).split())
 
 
 async def read_listing(
@@ -49,7 +55,7 @@ async def read_listing(
     """
     rows: dict[str, SeenRow] = {}
     status = ScanStatus.FINISHED
-    listing_error: Exception | None = None
+    listing_error: str | None = None
     try:
         async with aclosing(
             scraper.list_pages(
@@ -67,7 +73,7 @@ async def read_listing(
                 )
                 await recorder.write_progress(scan)
     except Exception as error:
-        listing_error = error
+        listing_error = error_line(error)
         await recorder.save_error(scan=scan, error=error)
         status = ScanStatus.PARTIAL if scan.counts.pages_read else ScanStatus.FAILED
     return ListingResult(rows=tuple(rows.values()), status=status, error=listing_error)

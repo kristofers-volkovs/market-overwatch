@@ -7,6 +7,7 @@ from src.configs.exceptions import (
     error_context,
     handle_error,
     render_error,
+    without_home_directory,
 )
 from src.configs.log import configure_logging
 from src.configs.settings import Settings
@@ -20,4 +21,5 @@ __all__ = [
     "error_context",
     "handle_error",
     "render_error",
+    "without_home_directory",
 ]

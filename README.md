@@ -60,8 +60,8 @@ make run
 
 ## Using `/overwatch`
 
-- `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once; it posts nothing, its result is in `/workers history`. A target equal to one already watched (same list URL and search words, same filter values in any order) is refused.
-- Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change.
+- `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once (if only that fails, the reply says so: press 🔄 in `/overwatch list`); it posts nothing, its result is in `/workers history`. A target equal to one already watched (same list URL and search words, same filter values in any order) is refused.
+- Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change, and neither is a row seen before another scan saw the same ad again.
 - `/overwatch list` shows the watched targets, 5 a page, with their filters, last scan time and product count, visible only to you. Each target has its own buttons: "CSV" posts its ads in the channel, each with its latest snapshot, typed as in `/scrape`; 🔄 queues another scan of it; 🗑️ asks first, then takes it off the list, keeping its rows in the database. The message stops working after 15 minutes without use.
 
 ## Using `/workers`

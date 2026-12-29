@@ -71,11 +71,11 @@ async def fetch_failing_on_b(
 
 
 async def scan_and_errors(*, session: AsyncSession) -> tuple[str, list[str]]:
-    """The status of the only scan and the messages of its errors."""
+    """The status of the only scan and the messages of its errors, sorted."""
     [scan] = await table_rows(session=session, table=Scan.__table__)
     errors = await table_rows(session=session, table=StoredError.__table__)
     assert {error["scan_id"] for error in errors} == {scan["id"]}
-    return scan["status"], [error["message"] for error in errors]
+    return scan["status"], sorted(error["message"] for error in errors)
 
 
 def csv_source_ids(csv_file: CsvFile) -> list[str]:
@@ -517,6 +517,7 @@ class TestStartScrape:
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         caplog: pytest.LogCaptureFixture,
+        session: AsyncSession,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=[])])
         notifier_mock.scrape_finished.side_effect = RuntimeError("channel gone")
@@ -524,13 +525,13 @@ class TestStartScrape:
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        # Raises here if the notifier's error escaped the task.
         await wait_for_scans_to_end()
 
         notifier_mock.scrape_finished.assert_awaited_once()
         assert notifier_mock.scrape_finished.await_args.kwargs["csv_file"] is None
         notifier_mock.scrape_failed.assert_not_awaited()
         assert "channel gone" in error_log_text(caplog=caplog)
+        assert await scan_and_errors(session=session) == ("finished", ["channel gone"])
 
     async def test_failed_retry_is_logged_and_does_not_escape(
         self,
@@ -538,6 +539,7 @@ class TestStartScrape:
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         caplog: pytest.LogCaptureFixture,
+        session: AsyncSession,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
         notifier_mock.scrape_finished.side_effect = [
@@ -548,7 +550,6 @@ class TestStartScrape:
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        # Raises here if the notifier's error escaped the task.
         await wait_for_scans_to_end()
 
         assert notifier_mock.scrape_finished.await_count == 2
@@ -556,6 +557,10 @@ class TestStartScrape:
         error_text = error_log_text(caplog=caplog)
         assert "upload rejected" in error_text
         assert "channel gone" in error_text
+        assert await scan_and_errors(session=session) == (
+            "finished",
+            ["channel gone", "upload rejected"],
+        )
 
     async def test_failure_notification_error_does_not_escape(
         self,
@@ -564,6 +569,7 @@ class TestStartScrape:
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         caplog: pytest.LogCaptureFixture,
+        session: AsyncSession,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
         scraper_mock.to_product.side_effect = return_not_a_product
@@ -572,12 +578,16 @@ class TestStartScrape:
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        # Raises here if the notifier's error escaped the task.
         await wait_for_scans_to_end()
 
         notifier_mock.scrape_failed.assert_awaited_once_with(channel_id=CHANNEL_ID)
         notifier_mock.scrape_finished.assert_not_awaited()
         assert "discord down" in error_log_text(caplog=caplog)
+        status, saved = await scan_and_errors(session=session)
+        assert status == "failed"
+        # Beside the error of the scrape itself.
+        assert len(saved) == 2
+        assert "discord down" in saved
 
     async def test_closing_the_pool_cancels_the_running_scrape(
         self,

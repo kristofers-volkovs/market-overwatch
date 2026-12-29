@@ -6,6 +6,7 @@ from src.configs import Settings, render_error
 from src.db import build_engine
 
 
+@pytest.mark.usefixtures("engine")  # makes the database
 async def test_values_stay_out_of_the_errors(settings: Settings) -> None:
     """Their text is saved and shown, and a value may be a seller's words."""
     engine = build_engine(settings=settings)

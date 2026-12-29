@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import ScanRepository, ScanStatus, StorageError
-from tests.conftest import FIXED_NOW, AddStoredScan, AddStoredTarget
+from tests.conftest import FIXED_NOW, AddStoredError, AddStoredScan, AddStoredTarget
 
 
 @pytest.fixture
@@ -67,6 +67,25 @@ class TestComplete:
 
         await session.refresh(scan)
         assert scan.status == ScanStatus.FINISHED
+
+
+class TestDeleteUnended:
+    async def test_an_ended_scan_and_its_errors_stay(
+        self,
+        session: AsyncSession,
+        scan_repository: ScanRepository,
+        add_stored_scan: AddStoredScan,
+        add_stored_error: AddStoredError,
+    ) -> None:
+        ended = await add_stored_scan(
+            target=None, status=ScanStatus.FINISHED, finished_at=FIXED_NOW
+        )
+        error = await add_stored_error(scan=ended)
+
+        await scan_repository.delete_unended(session=session, scan_id=ended.id)
+
+        await session.refresh(error)
+        assert error.scan_id == ended.id
 
 
 class TestInterruptUnended:

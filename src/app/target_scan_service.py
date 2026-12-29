@@ -88,32 +88,15 @@ class TargetScanService:
                 session=session, source=row.source, source_id=row.source_id
             )
             latest_snapshot = None
-            is_outdated = False
             if product is not None:
                 latest_snapshot = await self.__snapshot_repository.get_latest(
                     session=session, product_id=product.id
                 )
-                last_read_at = await self.__read_repository.last_read_at(
-                    session=session, product_id=product.id
-                )
-                # Another scan has seen it later in a list and stored that already.
-                is_outdated = (
-                    last_read_at is not None and last_read_at > seen_row.seen_at
-                )
         counts = scan.counts
         if product is not None:
             counts = counts.plus(seen_products=1)
-        if latest_snapshot is not None and (
-            is_outdated
-            or not row_changed(
-                row=row,
-                snapshot_price=latest_snapshot.price,
-                snapshot_currency=latest_snapshot.currency,
-                snapshot_row_fields=[
-                    RawField.model_validate(row_field)
-                    for row_field in latest_snapshot.row_fields
-                ],
-            )
+        if latest_snapshot is not None and not await self.__is_news(
+            seen_row=seen_row, latest_snapshot=latest_snapshot
         ):
             await self.__store_read(
                 snapshot=latest_snapshot, seen_row=seen_row, scan=scan, counts=counts
@@ -148,6 +131,24 @@ class TargetScanService:
                 new_products=1 if product is None else 0,
             ),
         )
+
+    async def __is_news(self, *, seen_row: SeenRow, latest_snapshot: Snapshot) -> bool:
+        """The row differs from what is stored, and no scan has seen the ad since."""
+        if not row_changed(
+            row=seen_row.row,
+            snapshot_price=latest_snapshot.price,
+            snapshot_currency=latest_snapshot.currency,
+            snapshot_row_fields=[
+                RawField.model_validate(row_field)
+                for row_field in latest_snapshot.row_fields
+            ],
+        ):
+            return False
+        async with self.__session_factory() as session:
+            last_read_at = await self.__read_repository.last_read_at(
+                session=session, product_id=latest_snapshot.product_id
+            )
+        return last_read_at is None or last_read_at <= seen_row.seen_at
 
     async def __store_read(
         self,
@@ -205,7 +206,7 @@ class TargetScanService:
                         source_id=scraped.source_id,
                         url=scraped.url,
                         category_path=scraped.category_path,
-                        first_seen_at=written_at,
+                        first_seen_at=seen_row.seen_at,
                     ),
                 )
                 product_id = product.id

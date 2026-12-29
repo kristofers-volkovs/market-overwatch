@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from dataclasses import dataclass
-from functools import partial
 
 from src.app.active_scan import ActiveScan, ScanRequest
 from src.app.exceptions import ScanAlreadyQueuedError
@@ -33,6 +32,8 @@ class ScanPool:
         self.__workers: dict[ActiveScan, asyncio.Task[None]] = {}
         # Storing a scan takes a moment; one at a time keeps them in the order asked for.
         self.__submitting = asyncio.Lock()
+        # Their scan is not in the list yet.
+        self.__targets_being_queued: set[int] = set()
         self.__closed = False
 
     @property
@@ -42,24 +43,36 @@ class ScanPool:
 
     def has_target(self, *, target_id: int) -> bool:
         """A scan of the target is waiting or running."""
-        return any(scan.request.target_id == target_id for scan in self.__scans)
+        return target_id in self.__targets_being_queued or any(
+            scan.request.target_id == target_id for scan in self.__scans
+        )
 
     async def submit(self, request: ScanRequest) -> SubmittedScan:
         """Queue the scan and start it when a worker is free.
 
         ScanAlreadyQueuedError when a scan of its target is waiting or running.
         """
+        self.__require_open()
+        target_id = request.target_id
+        if target_id is None:
+            return await self.__store_and_start(request)
+        if self.has_target(target_id=target_id):
+            logger.info("Scan refused: target %d has one already", target_id)
+            raise ScanAlreadyQueuedError(
+                f"target {target_id} already has a scan waiting or running"
+            )
+        self.__targets_being_queued.add(target_id)
+        try:
+            return await self.__store_and_start(request)
+        finally:
+            self.__targets_being_queued.remove(target_id)
+
+    async def __store_and_start(self, request: ScanRequest) -> SubmittedScan:
         async with self.__submitting:
-            self.__require_open()
-            target_id = request.target_id
-            if target_id is not None and self.has_target(target_id=target_id):
-                logger.info("Scan refused: target %d has one already", target_id)
-                raise ScanAlreadyQueuedError(
-                    f"target {target_id} already has a scan waiting or running"
-                )
             scan = await self.__recorder.add(request)
             # Closed meanwhile: the row stays queued, and the next start marks it interrupted.
             self.__require_open()
+            self.__replace_ended_workers()
             scans_before = len(self.__scans)
             running_before = len(self.__workers)
             self.__scans.append(scan)
@@ -78,6 +91,7 @@ class ScanPool:
         if workers:
             # wait() does not re-raise a worker's cancellation but still lets ours through.
             await asyncio.wait(workers)
+        self.__workers.clear()
         self.__scans.clear()
 
     def __require_open(self) -> None:
@@ -95,13 +109,17 @@ class ScanPool:
                 self.__run(scan), name=f"{SCAN_WORKER_TASK_NAME_PREFIX}{scan.scan_id}"
             )
             self.__workers[scan] = worker
-            worker.add_done_callback(partial(self.__worker_ended, scan))
+            worker.add_done_callback(self.__replace_ended_workers)
 
-    def __worker_ended(self, scan: ActiveScan, _worker: asyncio.Task[None], /) -> None:
-        del self.__workers[scan]
+    def __replace_ended_workers(self, _ended: asyncio.Task[None] | None = None) -> None:
+        """At the end of every worker; earlier when a count must not include one that
+        has ended a moment ago."""
         if self.__closed:
             return
-        self.__scans.remove(scan)
+        for scan, worker in list(self.__workers.items()):
+            if worker.done():
+                del self.__workers[scan]
+                self.__scans.remove(scan)
         self.__start_waiting_scans()
 
     async def __run(self, scan: ActiveScan) -> None:

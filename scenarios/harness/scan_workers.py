@@ -16,7 +16,7 @@ def scan_workers() -> list[asyncio.Task[object]]:
 
 
 async def wait_for_scans_to_end() -> None:
-    """Until none runs or waits; raises what a worker raised, or TimeoutError."""
+    """Until none runs or waits; raises what a worker raises meanwhile, or TimeoutError."""
     async with asyncio.timeout(SCANS_END_TIMEOUT_SECONDS):
         while True:
             if workers := scan_workers():
