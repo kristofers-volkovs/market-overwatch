@@ -108,7 +108,6 @@ class ScanListView(BoxView):
         self, *, listing: ScanListing, page: ScanPage, error_service: ErrorService
     ) -> None:
         self.__listing = listing
-        self.__error_service = error_service
         items: list[BoxItem] = [discord.ui.TextDisplay(listing.heading)]
         for scan in page.scans:
             items += [
@@ -147,7 +146,7 @@ class ScanListView(BoxView):
         page = await self.__listing.load_page(page_number=page_number)
         view = (
             ScanListView(
-                listing=self.__listing, page=page, error_service=self.__error_service
+                listing=self.__listing, page=page, error_service=self._error_service
             )
             if page.scans
             else text_only_view(self.__listing.empty_message)
@@ -158,8 +157,8 @@ class ScanListView(BoxView):
         self, *, interaction: discord.Interaction[discord.Client], scan_id: int
     ) -> None:
         """In a message of its own, so that this one stays above it."""
-        page = await self.__error_service.list_for_scan(scan_id=scan_id, page_number=1)
+        page = await self._error_service.list_for_scan(scan_id=scan_id, page_number=1)
         await interaction.response.send_message(
-            view=ErrorListView(page=page, error_service=self.__error_service),
+            view=ErrorListView(page=page, error_service=self._error_service),
             ephemeral=True,
         )

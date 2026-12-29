@@ -88,3 +88,16 @@ class TestErrorService:
         assert details.created_at == FIXED_NOW
         with pytest.raises(ErrorNotFoundError):
             await error_service.get(error_id=UUID(int=0))
+
+    async def test_an_error_without_a_readable_text_is_saved_too(
+        self, error_service: ErrorService, session: AsyncSession
+    ) -> None:
+        class UnreadableError(Exception):
+            def __str__(self) -> str:
+                raise ValueError("no text")
+
+        error_id = await error_service.save(error=UnreadableError())
+
+        [row] = await table_rows(session=session, table=StoredError.__table__)
+        assert row["id"] == error_id
+        assert row["message"] == "<exception str() failed>"

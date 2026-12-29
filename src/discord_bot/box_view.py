@@ -35,7 +35,7 @@ class BoxView(discord.ui.LayoutView):
         colour: discord.Colour = LIST_COLOUR,
     ) -> None:
         super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
-        self.__error_service = error_service
+        self._error_service = error_service
         self.add_item(discord.ui.Container(*items, accent_colour=colour))
 
     async def on_error(
@@ -46,7 +46,7 @@ class BoxView(discord.ui.LayoutView):
         /,
     ) -> None:
         await answer_unexpected_error(
-            interaction=interaction, error=error, error_service=self.__error_service
+            interaction=interaction, error=error, error_service=self._error_service
         )
 
     async def replace_with(

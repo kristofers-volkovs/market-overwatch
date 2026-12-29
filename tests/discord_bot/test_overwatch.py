@@ -41,7 +41,11 @@ type ListCallback = Callable[
 
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 URL_ADDED = OverwatchTargetAdded(
-    target_id=7, target_url=URL, search="", filter_lines=()
+    target_id=7,
+    target_url=URL,
+    search="",
+    filter_lines=(),
+    scan_queued=True,
 )
 URL_ADDED_TEXT = (
     f"Target added: <{URL}>. A deep scan of up to 20 pages is queued;"
@@ -115,6 +119,7 @@ class TestAddAtOnce:
             target_url=SEARCH_URL,
             search="rtx 3060",
             filter_lines=(),
+            scan_queued=True,
         )
 
         await invoke_add(cog=cog, interaction=interaction, url=None, search="rtx 3060")
@@ -128,6 +133,23 @@ class TestAddAtOnce:
         assert original_reply(interaction=interaction) == (
             f"Target added: <{SEARCH_URL}>, search rtx 3060. A deep scan of up to"
             " 20 pages is queued; its data will be under /overwatch list."
+        )
+
+    async def test_a_first_scan_that_was_not_queued_is_told(
+        self,
+        cog: OverwatchCog,
+        overwatch_service_mock: AsyncMock,
+        interaction: MagicMock,
+    ) -> None:
+        overwatch_service_mock.add_target.return_value = URL_ADDED.model_copy(
+            update={"scan_queued": False}
+        )
+
+        await invoke_add(cog=cog, interaction=interaction)
+
+        assert original_reply(interaction=interaction) == (
+            f"Target added: <{URL}>. Its first scan could not be queued, see the log."
+            " Press 🔄 below it in /overwatch list."
         )
 
     async def test_form_without_fields_is_added_at_once(
@@ -254,6 +276,7 @@ class TestAddWithPrompt:
             target_url=URL,
             search="",
             filter_lines=("Cena: max 300", "Stāv.: lietota"),
+            scan_queued=True,
         )
         await invoke_add(cog=cog, interaction=interaction)
         prompt = shown_prompt(interaction=interaction)

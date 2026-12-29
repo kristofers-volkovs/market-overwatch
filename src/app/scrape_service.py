@@ -8,16 +8,16 @@ from src.app.active_scan import ActiveScan, ScanRequest
 from src.app.clock import utc_now
 from src.app.csv_export import build_products_csv
 from src.app.dto import CsvFile, FilterForm, ScrapeStarted, ScrapeStats
-from src.app.listing import MAX_PAGES, read_listing
+from src.app.listing import MAX_PAGES, SeenRow, read_listing
 from src.app.protocols import ScrapeNotifierProtocol
 from src.app.scan_pool import ScanPool
 from src.app.scan_recorder import ScanRecorder
 from src.app.scraper_registry import ScraperRegistry
 from src.app.target_resolver import TargetResolver
 from src.app.target_text import filter_lines
-from src.configs import error_context
+from src.configs import describe_exception, error_context
 from src.db import ScanKind, ScanStatus
-from src.products import FilterValue, ListingRow, Product
+from src.products import FilterValue, Product
 from src.scrapers.protocols import ScraperProtocol
 
 # One list page plus up to 30 product pages.
@@ -64,8 +64,7 @@ class ScrapeService:
         """Validate the target and queue the scrape; the notifier gets the result."""
         target = self.__target_resolver.resolve(url=url, search=search, filters=filters)
         page_limit = min(pages, MAX_PAGES)
-        other_scans_running = self.__scan_pool.running_count
-        scans_ahead = await self.__scan_pool.submit(
+        submitted = await self.__scan_pool.submit(
             ScanRequest(
                 target=target,
                 target_id=None,
@@ -82,8 +81,8 @@ class ScrapeService:
             * self.__request_delay_seconds,
             search=target.search,
             filter_lines=filter_lines(target=target),
-            scans_ahead=scans_ahead,
-            other_scans_running=other_scans_running,
+            scans_ahead=submitted.scans_ahead,
+            other_scans_running=submitted.other_scans_running,
         )
 
     async def __scrape_and_notify(
@@ -91,13 +90,19 @@ class ScrapeService:
     ) -> ScanStatus:
         try:
             listing = await read_listing(
-                scan=scan, scraper=self.__scraper, recorder=self.__recorder
+                scan=scan,
+                scraper=self.__scraper,
+                recorder=self.__recorder,
+                now=self.__now,
             )
-            products = await self.__fetch_products(scan=scan, rows=listing.rows)
+            products, errors = await self.__fetch_products(scan=scan, rows=listing.rows)
+            if listing.error is not None:
+                errors.insert(0, listing.error)
             scan.activity = "finishing"
             stats = scrape_stats(
                 scan=scan,
                 products_fetched=len(products),
+                errors=errors,
                 is_partial=listing.status is not ScanStatus.FINISHED,
             )
             target = scan.request.target
@@ -161,11 +166,13 @@ class ScrapeService:
             await self.__recorder.save_error(scan=scan, error=error)
 
     async def __fetch_products(
-        self, *, scan: ActiveScan, rows: Sequence[ListingRow]
-    ) -> list[Product]:
-        """Every ad fetched and typed; one that fails is an error of the scan."""
+        self, *, scan: ActiveScan, rows: Sequence[SeenRow]
+    ) -> tuple[list[Product], list[Exception]]:
+        """Every ad fetched and typed, and what failed, which is saved already."""
         products: list[Product] = []
-        for number, row in enumerate(rows, start=1):
+        errors: list[Exception] = []
+        for number, seen_row in enumerate(rows, start=1):
+            row = seen_row.row
             scan.activity = f"fetching details {number}/{len(rows)}"
             try:
                 with error_context("fetching an ad", url=row.url):
@@ -176,14 +183,25 @@ class ScrapeService:
                 with error_context("typing an ad", url=row.url):
                     products.append(self.__scraper_registry.to_product(scraped=scraped))
             except Exception as error:
+                errors.append(error)
                 await self.__recorder.save_error(scan=scan, error=error)
             await self.__recorder.write_progress(scan)
-        return products
+        return products, errors
+
+
+def error_line(error: Exception) -> str:
+    """The error in one line: its description with whitespace collapsed."""
+    return " ".join(describe_exception(error).split())
 
 
 def scrape_stats(
-    *, scan: ActiveScan, products_fetched: int, is_partial: bool
+    *,
+    scan: ActiveScan,
+    products_fetched: int,
+    errors: Sequence[Exception],
+    is_partial: bool,
 ) -> ScrapeStats:
+    """What is posted in the channel: only errors of pages, never of the database."""
     target = scan.request.target
     stats = scan.stats()
     return ScrapeStats(
@@ -192,7 +210,7 @@ def scrape_stats(
         rows_seen=stats.rows_seen,
         products_fetched=products_fetched,
         skipped_rows=stats.skipped_rows,
-        errors=tuple(scan.error_lines),
+        errors=tuple(error_line(error) for error in errors),
         elapsed_seconds=stats.elapsed_seconds,
         partial=is_partial,
         search=target.search,

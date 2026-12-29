@@ -5,8 +5,10 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from scenarios.harness.scan_workers import scan_workers, wait_for_scans_to_end
 from src.app import (
     CsvFile,
     FilterFormError,
@@ -15,7 +17,7 @@ from src.app import (
     ScrapeService,
     ScrapeStats,
 )
-from src.db import Scan, StoredError, StoredProduct
+from src.db import Scan, ScanRepository, StoredError, StoredProduct
 from src.products import FilterValue, ListingRow, Product, ScrapedProduct
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ListingPage
@@ -28,9 +30,7 @@ from tests.app.conftest import (
     make_page,
     product_from_row,
     read_csv,
-    scan_workers,
     table_rows,
-    wait_for_scans_to_end,
 )
 from tests.conftest import TARGET
 
@@ -60,6 +60,22 @@ def block_fetches(scraper_mock: MagicMock) -> tuple[asyncio.Event, asyncio.Event
 
     scraper_mock.fetch_product.side_effect = blocked_fetch
     return fetch_started, release
+
+
+async def fetch_failing_on_b(
+    *, row: ListingRow, scraped_at: datetime
+) -> ScrapedProduct:
+    if row.source_id == "b":
+        raise ScraperError("HTTP 404")
+    return await product_from_row(row=row, scraped_at=scraped_at)
+
+
+async def scan_and_errors(*, session: AsyncSession) -> tuple[str, list[str]]:
+    """The status of the only scan and the messages of its errors."""
+    [scan] = await table_rows(session=session, table=Scan.__table__)
+    errors = await table_rows(session=session, table=StoredError.__table__)
+    assert {error["scan_id"] for error in errors} == {scan["id"]}
+    return scan["status"], [error["message"] for error in errors]
 
 
 def csv_source_ids(csv_file: CsvFile) -> list[str]:
@@ -211,12 +227,7 @@ class TestStartScrape:
             ]
         )
 
-        async def fail_on_b(*, row: ListingRow, scraped_at: datetime) -> ScrapedProduct:
-            if row.source_id == "b":
-                raise ScraperError("HTTP 404")
-            return await product_from_row(row=row, scraped_at=scraped_at)
-
-        scraper_mock.fetch_product.side_effect = fail_on_b
+        scraper_mock.fetch_product.side_effect = fetch_failing_on_b
 
         await scrape_service.start_scrape(
             url=URL, search=None, pages=2, channel_id=CHANNEL_ID
@@ -402,12 +413,7 @@ class TestStartScrape:
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a", "b"])])
 
-        async def fail_on_b(*, row: ListingRow, scraped_at: datetime) -> ScrapedProduct:
-            if row.source_id == "b":
-                raise ScraperError("HTTP 404")
-            return await product_from_row(row=row, scraped_at=scraped_at)
-
-        scraper_mock.fetch_product.side_effect = fail_on_b
+        scraper_mock.fetch_product.side_effect = fetch_failing_on_b
 
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
@@ -467,6 +473,7 @@ class TestStartScrape:
         scrape_service: ScrapeService,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
+        session: AsyncSession,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a", "b"])])
@@ -499,6 +506,10 @@ class TestStartScrape:
         assert "upload rejected" in error_text
         assert "products_fetched=2" in error_text
         assert lost_csv_file.filename in error_text
+        assert await scan_and_errors(session=session) == (
+            "finished",
+            ["upload rejected"],
+        )
 
     async def test_failed_post_without_csv_is_not_retried(
         self,
@@ -756,3 +767,28 @@ class TestStartScrape:
         _, csv_file = finished_call(notifier_mock)
         assert csv_file is not None
         assert csv_file.filename == "sslv-search-20261129-123015.csv"
+
+    async def test_an_error_of_the_database_is_not_posted_in_the_channel(
+        self,
+        scrape_service: ScrapeService,
+        notifier_mock: AsyncMock,
+        serve_pages: ServePages,
+        session: AsyncSession,
+        mocker: MockerFixture,
+    ) -> None:
+        serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
+        mocker.patch.object(
+            ScanRepository, "write_progress", side_effect=OSError("table scans")
+        )
+
+        await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
+        )
+        await wait_for_scans_to_end()
+
+        stats, csv_file = finished_call(notifier_mock)
+        assert stats.errors == ()
+        assert csv_file is not None
+        status, saved = await scan_and_errors(session=session)
+        assert status == "finished"
+        assert set(saved) == {"table scans"}

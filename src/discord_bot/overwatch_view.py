@@ -23,7 +23,7 @@ from src.discord_bot.box_view import (
     text_only_view,
 )
 from src.discord_bot.callback_button import CallbackButton
-from src.discord_bot.error_reply import answer
+from src.discord_bot.error_reply import send_ephemeral_reply
 from src.discord_bot.formatting import csv_attachment, describe_target, timestamp_text
 from src.discord_bot.permissions import missing_posting_permissions_reply
 from src.discord_bot.target_text import (
@@ -100,7 +100,9 @@ class TargetView(BoxView):
         /,
     ) -> None:
         if isinstance(error, TargetNotFoundError):
-            await answer(interaction=interaction, text=TARGET_REMOVED_MESSAGE)
+            await send_ephemeral_reply(
+                interaction=interaction, text=TARGET_REMOVED_MESSAGE
+            )
         else:
             await super().on_error(interaction, error, item)
 
@@ -116,7 +118,6 @@ class OverwatchListView(TargetView):
         page: OverwatchTargetPage,
     ) -> None:
         self.__overwatch_service = overwatch_service
-        self.__error_service = error_service
         self.__page_number = page.page_number
         items: list[BoxItem] = [discord.ui.TextDisplay(LIST_HEADING)]
         for target in page.targets:
@@ -161,7 +162,7 @@ class OverwatchListView(TargetView):
             interaction=interaction,
             view=await list_view(
                 overwatch_service=self.__overwatch_service,
-                error_service=self.__error_service,
+                error_service=self._error_service,
                 page_number=page_number,
             ),
         )
@@ -194,7 +195,7 @@ class OverwatchListView(TargetView):
             interaction=interaction,
             view=RemovalQuestionView(
                 overwatch_service=self.__overwatch_service,
-                error_service=self.__error_service,
+                error_service=self._error_service,
                 target=target,
                 page_number=self.__page_number,
             ),
@@ -246,7 +247,6 @@ class RemovalQuestionView(TargetView):
         page_number: int,
     ) -> None:
         self.__overwatch_service = overwatch_service
-        self.__error_service = error_service
         self.__target_id = target.target_id
         self.__page_number = page_number
         super().__init__(
@@ -283,7 +283,7 @@ class RemovalQuestionView(TargetView):
             interaction=interaction,
             view=await list_view(
                 overwatch_service=self.__overwatch_service,
-                error_service=self.__error_service,
+                error_service=self._error_service,
                 page_number=self.__page_number,
             ),
         )

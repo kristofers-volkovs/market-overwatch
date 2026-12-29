@@ -5,10 +5,10 @@ from pytest_mock import MockerFixture
 
 from src.app import SKIP_DUPLICATE, ScanRecorder, ScanStatus
 from src.app.active_scan import ActiveScan
-from src.app.listing import ListingResult, read_listing
+from src.app.listing import ListingResult, SeenRow, read_listing
 from src.scrapers import ScraperError
 from tests.app.conftest import ServePages, make_page, make_request, make_row
-from tests.conftest import TARGET
+from tests.conftest import FIXED_NOW, TARGET
 
 
 @pytest.fixture
@@ -35,15 +35,17 @@ class TestReadListing:
         )
         scan = make_scan()
 
-        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
+        listing = await read_listing(
+            scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
+        )
 
         assert listing == ListingResult(
-            rows=(
-                make_row(source_id="a"),
-                make_row(source_id="b"),
-                make_row(source_id="c"),
+            rows=tuple(
+                SeenRow(row=make_row(source_id=source_id), seen_at=FIXED_NOW)
+                for source_id in ("a", "b", "c")
             ),
             status=ScanStatus.FINISHED,
+            error=None,
         )
         assert scan.counts.pages_read == 2
         assert scan.counts.rows_seen == 3
@@ -70,7 +72,10 @@ class TestReadListing:
         recorder.write_progress.side_effect = record
 
         await read_listing(
-            scan=make_scan(page_limit=3), scraper=scraper_mock, recorder=recorder
+            scan=make_scan(page_limit=3),
+            scraper=scraper_mock,
+            recorder=recorder,
+            now=lambda: FIXED_NOW,
         )
 
         assert recorded[:2] == [(1, 3, "listing page 2/3"), (2, 3, "listing page 3/3")]
@@ -93,7 +98,9 @@ class TestReadListing:
         )
         scan = make_scan()
 
-        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
+        listing = await read_listing(
+            scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
+        )
 
         assert scan.counts.skipped_rows == {"no_price": 3, "not_an_ad": 1}
         assert scan.counts.rows_seen == 2 + 4
@@ -111,11 +118,28 @@ class TestReadListing:
         )
         scan = make_scan()
 
-        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
+        listing = await read_listing(
+            scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
+        )
 
-        assert [row.source_id for row in listing.rows] == ["a", "b", "c"]
+        assert [seen.row.source_id for seen in listing.rows] == ["a", "b", "c"]
         assert scan.counts.skipped_rows == {SKIP_DUPLICATE: 1}
         assert scan.counts.rows_seen == 4
+
+    async def test_of_a_row_twice_on_one_page_the_first_counts(
+        self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock
+    ) -> None:
+        first = make_row(source_id="a")
+        repeated = first.model_copy(update={"title": "Another title"})
+        serve_pages(pages=[make_page(page_number=1, rows=[first, repeated])])
+        scan = make_scan()
+
+        listing = await read_listing(
+            scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
+        )
+
+        assert [seen.row for seen in listing.rows] == [first]
+        assert scan.counts.skipped_rows == {SKIP_DUPLICATE: 1}
 
     @pytest.mark.parametrize("error", [ScraperError("HTTP 503"), RuntimeError("broke")])
     async def test_an_error_after_page_one_keeps_its_rows(
@@ -130,19 +154,24 @@ class TestReadListing:
         )
         scan = make_scan()
 
-        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
+        listing = await read_listing(
+            scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
+        )
 
-        assert listing.status is ScanStatus.PARTIAL
-        assert [row.source_id for row in listing.rows] == ["a", "b"]
+        assert (listing.status, listing.error) == (ScanStatus.PARTIAL, error)
+        assert [seen.row.source_id for seen in listing.rows] == ["a", "b"]
         recorder.save_error.assert_awaited_once_with(scan=scan, error=error)
 
     async def test_an_error_on_page_one_reads_nothing(
         self, scraper_mock: MagicMock, serve_pages: ServePages, recorder: AsyncMock
     ) -> None:
-        serve_pages(pages=[], error=ScraperError("HTTP 404"))
+        error = ScraperError("HTTP 404")
+        serve_pages(pages=[], error=error)
         scan = make_scan()
 
-        listing = await read_listing(scan=scan, scraper=scraper_mock, recorder=recorder)
+        listing = await read_listing(
+            scan=scan, scraper=scraper_mock, recorder=recorder, now=lambda: FIXED_NOW
+        )
 
-        assert listing == ListingResult(rows=(), status=ScanStatus.FAILED)
+        assert listing == ListingResult(rows=(), status=ScanStatus.FAILED, error=error)
         assert scan.counts.pages_read == 0

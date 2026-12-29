@@ -29,6 +29,7 @@ class TestComplete:
             scan_id=scan.id,
             status=ScanStatus.PARTIAL,
             stats=stats,
+            started_at=FIXED_NOW,
             finished_at=finished_at,
         )
 
@@ -50,6 +51,7 @@ class TestComplete:
             scan_id=scan.id,
             status=ScanStatus.FINISHED,
             stats={},
+            started_at=FIXED_NOW,
             finished_at=FIXED_NOW,
         )
 
@@ -59,6 +61,7 @@ class TestComplete:
                 scan_id=scan.id,
                 status=ScanStatus.FAILED,
                 stats={"errors": 1},
+                started_at=FIXED_NOW,
                 finished_at=FIXED_NOW + timedelta(minutes=1),
             )
 

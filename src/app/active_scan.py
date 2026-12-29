@@ -2,9 +2,10 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import UUID
 
-from src.app.dto import ScanStats
+from src.app.dto import ScanCounts, ScanStats
 from src.db import ScanKind, ScanStatus
 from src.scrapers.protocols import ScanTarget
 
@@ -29,35 +30,30 @@ class ActiveScan:
     request: ScanRequest
     monotonic: Callable[[], float]
     activity: str = "queued"
-    # Without what is kept beside it here; `stats()` has all of it.
-    counts: ScanStats = field(default_factory=ScanStats)
+    counts: ScanCounts = field(default_factory=ScanCounts)
     error_ids: list[UUID] = field(default_factory=list)
-    # One line per error, those that could not be saved included.
-    error_lines: list[str] = field(default_factory=list)
-    # On the monotonic clock; None while it waits.
-    started_at_seconds: float | None = None
+    # None while it waits.
+    started_at: datetime | None = None
+    # The same moment on the monotonic clock.
+    started_at_seconds: float = 0.0
 
-    @property
-    def is_started(self) -> bool:
-        return self.started_at_seconds is not None
-
-    def start(self) -> None:
+    def start(self, *, now: datetime) -> None:
+        self.started_at = now
         self.started_at_seconds = self.monotonic()
 
     def stats(self) -> ScanStats:
         return self.stats_with(self.counts)
 
-    def stats_with(self, counts: ScanStats) -> ScanStats:
+    def stats_with(self, counts: ScanCounts) -> ScanStats:
         """These counts, with the activity, errors and time as they are now."""
         elapsed_seconds = (
             0.0
-            if self.started_at_seconds is None
+            if self.started_at is None
             else self.monotonic() - self.started_at_seconds
         )
-        return counts.model_copy(
-            update={
-                "activity": self.activity,
-                "error_count": len(self.error_ids),
-                "elapsed_seconds": elapsed_seconds,
-            }
+        return ScanStats(
+            **counts.model_dump(),
+            activity=self.activity,
+            error_count=len(self.error_ids),
+            elapsed_seconds=elapsed_seconds,
         )

@@ -1,8 +1,11 @@
 """Reads every list page of a scan before any detail page is fetched."""
 
 import logging
+from collections import Counter
+from collections.abc import Callable
 from contextlib import aclosing
 from dataclasses import dataclass
+from datetime import datetime
 
 from src.app.active_scan import ActiveScan
 from src.app.scan_recorder import ScanRecorder
@@ -18,22 +21,35 @@ SKIP_DUPLICATE = "duplicate"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class SeenRow:
+    row: ListingRow
+    seen_at: datetime
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ListingResult:
-    # Each ad once.
-    rows: tuple[ListingRow, ...]
+    # Each ad once, as it was first seen.
+    rows: tuple[SeenRow, ...]
     # Failed when no list page was read, partial when a later one failed.
     status: ScanStatus
+    # What ended the read early.
+    error: Exception | None
 
 
 async def read_listing(
-    *, scan: ActiveScan, scraper: ScraperProtocol, recorder: ScanRecorder
+    *,
+    scan: ActiveScan,
+    scraper: ScraperProtocol,
+    recorder: ScanRecorder,
+    now: Callable[[], datetime],
 ) -> ListingResult:
     """Read up to the scan's page limit, its progress recorded after every page.
 
     A failure is saved as the scan's error and ends the read, never raised.
     """
-    rows: dict[str, ListingRow] = {}
+    rows: dict[str, SeenRow] = {}
     status = ScanStatus.FINISHED
+    listing_error: Exception | None = None
     try:
         async with aclosing(
             scraper.list_pages(
@@ -41,7 +57,7 @@ async def read_listing(
             )
         ) as pages:
             async for page in pages:
-                count_page(scan=scan, page=page, rows=rows)
+                count_page(scan=scan, page=page, rows=rows, seen_at=now())
                 logger.info(
                     "Scan list page read: scan_id=%d page=%d/%d rows=%d",
                     scan.scan_id,
@@ -51,32 +67,35 @@ async def read_listing(
                 )
                 await recorder.write_progress(scan)
     except Exception as error:
+        listing_error = error
         await recorder.save_error(scan=scan, error=error)
         status = ScanStatus.PARTIAL if scan.counts.pages_read else ScanStatus.FAILED
-    return ListingResult(rows=tuple(rows.values()), status=status)
+    return ListingResult(rows=tuple(rows.values()), status=status, error=listing_error)
 
 
 def count_page(
-    *, scan: ActiveScan, page: ListingPage, rows: dict[str, ListingRow]
+    *,
+    scan: ActiveScan,
+    page: ListingPage,
+    rows: dict[str, SeenRow],
+    seen_at: datetime,
 ) -> None:
     """Add the page's new ads to `rows`, by source id, and the page to the scan's counts."""
-    new_rows = {row.source_id: row for row in page.rows if row.source_id not in rows}
-    rows |= new_rows
-    skipped_rows = dict(scan.counts.skipped_rows)
-    duplicate_count = len(page.rows) - len(new_rows)
-    page_skips = page.skipped_rows | (
-        {SKIP_DUPLICATE: duplicate_count} if duplicate_count else {}
-    )
-    for reason, count in page_skips.items():
-        skipped_rows[reason] = skipped_rows.get(reason, 0) + count
+    skipped_rows = Counter(scan.counts.skipped_rows)
+    skipped_rows.update(page.skipped_rows)
+    for row in page.rows:
+        if row.source_id in rows:
+            skipped_rows[SKIP_DUPLICATE] += 1
+        else:
+            rows[row.source_id] = SeenRow(row=row, seen_at=seen_at)
     pages_read = scan.counts.pages_read + 1
     page_count = min(page.total_pages, scan.request.page_limit)
     scan.counts = scan.counts.model_copy(
         update={
             "pages_read": pages_read,
             "page_count": page_count,
-            "rows_seen": len(rows) + sum(skipped_rows.values()),
-            "skipped_rows": skipped_rows,
+            "rows_seen": len(rows) + skipped_rows.total(),
+            "skipped_rows": dict(skipped_rows),
         }
     )
     if pages_read < page_count:

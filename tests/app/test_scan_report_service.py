@@ -4,15 +4,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from scenarios.harness.scan_workers import wait_for_scans_to_end
 from src.app import DescribedTarget, ScanKind, ScanPool, ScanReportService, ScanStatus
 from src.app.active_scan import ActiveScan
 from src.products import VideoCard
-from tests.app.conftest import (
-    SITE_WIDE_SEARCH_TARGET,
-    FakeClock,
-    make_request,
-    wait_for_scans_to_end,
-)
+from tests.app.conftest import SITE_WIDE_SEARCH_TARGET, FakeClock, make_request
 from tests.conftest import FIXED_NOW, TARGET, AddStoredScan
 
 

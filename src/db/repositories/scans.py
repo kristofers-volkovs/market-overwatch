@@ -8,27 +8,30 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.exceptions import StorageError
-from src.db.models import UNENDED_STATUSES, Scan, ScanStatus
+from src.db.models import UNENDED_STATUSES, Scan, ScanStatus, StoredError
 from src.db.repositories.base import BaseRepository
 
 
 class ScanRepository(BaseRepository[Scan]):
     _model = Scan
 
-    async def mark_running(
-        self, *, session: AsyncSession, scan_id: int, started_at: datetime
+    async def write_progress(
+        self,
+        *,
+        session: AsyncSession,
+        scan_id: int,
+        started_at: datetime,
+        stats: dict[str, Any],
     ) -> None:
+        """The scan is running, and this far."""
         await self.__change_unended(
             session=session,
             scan_id=scan_id,
-            values={"status": ScanStatus.RUNNING, "started_at": started_at},
-        )
-
-    async def write_stats(
-        self, *, session: AsyncSession, scan_id: int, stats: dict[str, Any]
-    ) -> None:
-        await self.__change_unended(
-            session=session, scan_id=scan_id, values={"stats": stats}
+            values={
+                "status": ScanStatus.RUNNING,
+                "started_at": started_at,
+                "stats": stats,
+            },
         )
 
     async def complete(
@@ -38,16 +41,27 @@ class ScanRepository(BaseRepository[Scan]):
         scan_id: int,
         status: ScanStatus,
         stats: dict[str, Any],
+        started_at: datetime,
         finished_at: datetime,
     ) -> None:
         await self.__change_unended(
             session=session,
             scan_id=scan_id,
-            values={"status": status, "stats": stats, "finished_at": finished_at},
+            values={
+                "status": status,
+                "stats": stats,
+                "started_at": started_at,
+                "finished_at": finished_at,
+            },
         )
 
     async def delete_unended(self, *, session: AsyncSession, scan_id: int) -> None:
-        """Forget a scan that did nothing."""
+        """Forget a scan that did nothing; an error it met all the same stays without it."""
+        await session.execute(
+            update(StoredError)
+            .where(StoredError.scan_id == scan_id)
+            .values(scan_id=None)
+        )
         statement = delete(Scan).where(
             Scan.id == scan_id, Scan.status.in_(UNENDED_STATUSES)
         )
@@ -56,11 +70,23 @@ class ScanRepository(BaseRepository[Scan]):
     async def interrupt_unended(
         self, *, session: AsyncSession, finished_at: datetime
     ) -> int:
-        """Mark every scan that never ended interrupted; how many there were."""
+        """Mark every scan that never ended interrupted; how many there were.
+
+        Their errors are counted anew: one may be saved after the last progress was.
+        """
+        error_count = (
+            select(func.count()).where(StoredError.scan_id == Scan.id).scalar_subquery()
+        )
         statement = (
             update(Scan)
             .where(Scan.status.in_(UNENDED_STATUSES))
-            .values(status=ScanStatus.INTERRUPTED, finished_at=finished_at)
+            .values(
+                status=ScanStatus.INTERRUPTED,
+                finished_at=finished_at,
+                stats=Scan.stats.concat(
+                    func.jsonb_build_object("error_count", error_count)
+                ),
+            )
             .returning(Scan.id)
         )
         return len((await session.scalars(statement)).all())

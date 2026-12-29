@@ -43,7 +43,6 @@ def code_block(text: str) -> str:
 
 class ErrorListView(BoxView):
     def __init__(self, *, page: ErrorPage, error_service: ErrorService) -> None:
-        self.__error_service = error_service
         self.__page = page
         items: list[BoxItem] = [discord.ui.TextDisplay(ERRORS_HEADING)]
         for error in page.errors:
@@ -74,18 +73,18 @@ class ErrorListView(BoxView):
     async def __show_page(
         self, *, interaction: discord.Interaction[discord.Client], page_number: int
     ) -> None:
-        page = await self.__error_service.list_for_scan(
+        page = await self._error_service.list_for_scan(
             scan_id=self.__page.scan_id, page_number=page_number
         )
         await self.replace_with(
             interaction=interaction,
-            view=ErrorListView(page=page, error_service=self.__error_service),
+            view=ErrorListView(page=page, error_service=self._error_service),
         )
 
     async def __show_details(
         self, *, interaction: discord.Interaction[discord.Client], error_id: UUID
     ) -> None:
-        details = await self.__error_service.get(error_id=error_id)
+        details = await self._error_service.get(error_id=error_id)
         trace_file = trace_attachment(details=details)
         await self.replace_with(
             interaction=interaction,
@@ -94,7 +93,7 @@ class ErrorListView(BoxView):
                 trace_file=trace_file,
                 scan_id=self.__page.scan_id,
                 page_number=self.__page.page_number,
-                error_service=self.__error_service,
+                error_service=self._error_service,
             ),
             attachments=[] if trace_file is None else [trace_file],
         )
@@ -132,7 +131,6 @@ class ErrorDetailsView(BoxView):
     ) -> None:
         self.__scan_id = scan_id
         self.__page_number = page_number
-        self.__error_service = error_service
         message = shorten(
             text=details.message or "no text", limit=MAX_SHOWN_MESSAGE_LENGTH
         )
@@ -161,12 +159,12 @@ class ErrorDetailsView(BoxView):
     async def __show_list(
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
-        page = await self.__error_service.list_for_scan(
+        page = await self._error_service.list_for_scan(
             scan_id=self.__scan_id, page_number=self.__page_number
         )
         await self.replace_with(
             interaction=interaction,
-            view=ErrorListView(page=page, error_service=self.__error_service),
+            view=ErrorListView(page=page, error_service=self._error_service),
             # The trace goes with the details.
             attachments=[],
         )

@@ -391,6 +391,33 @@ class TestErrors:
         # The file of a long trace goes.
         assert back_press.response.edit_message.await_args.kwargs["attachments"] == []
 
+    async def test_each_view_button_opens_its_own_error_and_pages_turn(
+        self, error_service_mock: AsyncMock, new_interaction: NewInteraction
+    ) -> None:
+        second = ERROR.model_copy(update={"error_id": UUID(int=2)})
+        first_page = ErrorPage(
+            scan_id=7, errors=(ERROR, second), page_number=1, page_count=2
+        )
+        error_service_mock.get.return_value = error_details(stack_trace="Traceback")
+        view = ErrorListView(page=first_page, error_service=error_service_mock)
+        _, view_second = [
+            button for button in buttons(view=view) if button.label == "View"
+        ]
+
+        await view_second.callback(new_interaction())
+
+        error_service_mock.get.assert_awaited_once_with(error_id=UUID(int=2))
+        error_service_mock.list_for_scan.return_value = ERROR_PAGE
+        next_press, previous_press = new_interaction(), new_interaction()
+
+        await press(view=view, label="Next ▶", interaction=next_press)
+
+        error_service_mock.list_for_scan.assert_awaited_with(scan_id=7, page_number=2)
+        last_page = replaced_by(interaction=next_press)
+        assert "Page 2 of 2" in texts(last_page)
+        await press(view=last_page, label="◀ Previous", interaction=previous_press)
+        error_service_mock.list_for_scan.assert_awaited_with(scan_id=7, page_number=1)
+
     async def test_a_long_trace_is_a_file(
         self, error_service_mock: AsyncMock, component_interaction: MagicMock
     ) -> None:

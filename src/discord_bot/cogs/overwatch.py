@@ -10,13 +10,13 @@ from src.app import (
     OverwatchService,
     OverwatchTargetAdded,
 )
-from src.discord_bot.filter_view import submit_or_prompt_for_filters
-from src.discord_bot.formatting import (
+from src.discord_bot.error_reply import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
-    describe_target,
     target_error_reply,
 )
+from src.discord_bot.filter_view import submit_or_prompt_for_filters
+from src.discord_bot.formatting import describe_target
 from src.discord_bot.overwatch_view import EMPTY_LIST_MESSAGE, OverwatchListView
 from src.products import FilterValue
 
@@ -28,6 +28,11 @@ def format_target_added(*, added: OverwatchTargetAdded) -> str:
     target_description = describe_target(
         url=added.target_url, search=added.search, filter_lines=added.filter_lines
     )
+    if not added.scan_queued:
+        return (
+            f"Target added: {target_description}. Its first scan could not be queued,"
+            " see the log. Press 🔄 below it in /overwatch list."
+        )
     return (
         f"Target added: {target_description}. A deep scan of up to {MAX_PAGES} pages"
         " is queued; its data will be under /overwatch list."

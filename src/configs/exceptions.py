@@ -53,7 +53,12 @@ def describe_exception(exc: BaseException) -> str:
     """One-line description: compose_message() for a BaseAppError, else 'Type: text'."""
     if isinstance(exc, BaseAppError):
         return exc.compose_message()
-    return f"{type(exc).__name__}: {exc}"
+    try:
+        text = str(exc)
+    except Exception:
+        # As the traceback module writes it.
+        text = "<exception str() failed>"
+    return f"{type(exc).__name__}: {text}"
 
 
 def log_error_at_raise_site(*, link: BaseException, message: str) -> None:
@@ -77,10 +82,10 @@ def log_error_at_raise_site(*, link: BaseException, message: str) -> None:
     logger.handle(record)
 
 
-def describe_chain(exc: BaseException) -> list[tuple[BaseException, str]]:
+def describe_chain(error: BaseException) -> list[tuple[BaseException, str]]:
     """Per chain link its description and then its context notes, each line with its link."""
     lines: list[tuple[BaseException, str]] = []
-    for index, link in enumerate(collect_chain(exc)):
+    for index, link in enumerate(collect_chain(error)):
         if index == 0:
             heading = describe_exception(link)
             note_indent = "  "
@@ -93,27 +98,27 @@ def describe_chain(exc: BaseException) -> list[tuple[BaseException, str]]:
     return lines
 
 
-def render_error(exc: BaseException) -> str:
+def render_error(error: BaseException) -> str:
     """The chain as `handle_error` logs it, then the trace with every traceback.
 
-    Its paths start at the project: shorter, and they do not name the machine's user.
+    Paths start at the project or at `~`: they are shown in Discord, and the full ones
+    name the machine's user.
     """
-    chain = "\n".join(line for _, line in describe_chain(exc))
-    trace = "".join(traceback.format_exception(exc)).replace(
-        f"{PROJECT_DIRECTORY}/", ""
-    )
+    chain = "\n".join(line for _, line in describe_chain(error))
+    trace = "".join(traceback.format_exception(error))
+    trace = trace.replace(f"{PROJECT_DIRECTORY}/", "").replace(str(Path.home()), "~")
     return f"{chain}\n\n{trace}"
 
 
-def handle_error(exc: Exception, *, error_id: UUID | None = None) -> None:
+def handle_error(error: Exception, *, error_id: UUID | None = None) -> None:
     """Log the chain and its context notes at ERROR, then the trace (DEBUG if expected).
 
     `error_id` is the id the error is saved under; it opens the first line.
     """
-    for index, (link, line) in enumerate(describe_chain(exc)):
+    for index, (link, line) in enumerate(describe_chain(error)):
         is_marked = index == 0 and error_id is not None
         log_error_at_raise_site(
             link=link, message=f"[{error_id}] {line}" if is_marked else line
         )
-    trace_level = logging.DEBUG if isinstance(exc, BaseAppError) else logging.ERROR
-    logger.log(trace_level, "Trace:", exc_info=exc)
+    trace_level = logging.DEBUG if isinstance(error, BaseAppError) else logging.ERROR
+    logger.log(trace_level, "Trace:", exc_info=error)

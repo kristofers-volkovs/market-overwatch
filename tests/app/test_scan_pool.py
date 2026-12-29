@@ -1,9 +1,11 @@
 import asyncio
 from collections import defaultdict
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
 
+from scenarios.harness.scan_workers import scan_workers, wait_for_scans_to_end
 from src.app import (
     MAX_RUNNING_SCANS,
     ScanAlreadyQueuedError,
@@ -11,7 +13,8 @@ from src.app import (
     ScanStatus,
 )
 from src.app.active_scan import ActiveScan, ScanRequest, ScanWork
-from tests.app.conftest import make_request, scan_workers, wait_for_scans_to_end
+from src.app.scan_pool import SubmittedScan
+from tests.app.conftest import make_request
 
 TIMEOUT_SECONDS = 1
 
@@ -55,6 +58,14 @@ def scan_recorder(scan_recorder_mock: AsyncMock) -> AsyncMock:
     return scan_recorder_mock
 
 
+@pytest.fixture
+async def scan_pool(scan_recorder: AsyncMock) -> AsyncIterator[ScanPool]:
+    """Without a database, which only the recorder uses."""
+    pool = ScanPool(recorder=scan_recorder)
+    yield pool
+    await pool.close()
+
+
 class TestScanPool:
     async def test_three_run_at_once_and_the_next_starts_when_one_ends(
         self, scan_pool: ScanPool, held_scans: HeldScans
@@ -66,7 +77,6 @@ class TestScanPool:
         await asyncio.sleep(0)
 
         assert held_scans.started == ["a", "b", "c"]
-        assert scan_pool.running_count == MAX_RUNNING_SCANS
         held_scans.release("b")
         await held_scans.wait_for_starts(MAX_RUNNING_SCANS + 1)
         assert held_scans.started == ["a", "b", "c", "d"]
@@ -80,12 +90,13 @@ class TestScanPool:
     ) -> None:
         names = ["a", "b", "c", "d", "e"]
 
-        scans_ahead = [
+        submitted = [
             await scan_pool.submit(make_request(work=held_scans.work(name)))
             for name in names
         ]
 
-        assert scans_ahead == [0, 0, 0, 3, 4]
+        assert [each.scans_ahead for each in submitted] == [0, 0, 0, 3, 4]
+        assert [each.other_scans_running for each in submitted] == [0, 1, 2, 3, 3]
         held_scans.release(*names)
         await wait_for_scans_to_end()
 
@@ -106,25 +117,39 @@ class TestScanPool:
         await scan_pool.submit(make_request(target_id=1))
         await wait_for_scans_to_end()
 
-    async def test_a_target_is_taken_while_its_scan_is_being_stored(
-        self, scan_pool: ScanPool, scan_recorder: AsyncMock
+    async def test_scans_asked_for_at_once_keep_their_order(
+        self, scan_pool: ScanPool, scan_recorder: AsyncMock, held_scans: HeldScans
     ) -> None:
-        stored = asyncio.Event()
         add = scan_recorder.add.side_effect
+        first_may_be_stored = asyncio.Event()
 
-        async def add_slowly(request: ScanRequest) -> ActiveScan:
-            await stored.wait()
+        async def store_first_slowly(request: ScanRequest) -> ActiveScan:
+            if request.target_id == 1:
+                await first_may_be_stored.wait()
             scan: ActiveScan = await add(request)
             return scan
 
-        scan_recorder.add.side_effect = add_slowly
-        first = asyncio.create_task(scan_pool.submit(make_request(target_id=1)))
+        scan_recorder.add.side_effect = store_first_slowly
+        submissions = [
+            asyncio.create_task(
+                scan_pool.submit(
+                    make_request(target_id=target_id, work=held_scans.work("any"))
+                )
+            )
+            for target_id in (1, 2, 1)
+        ]
         await asyncio.sleep(0)
+        first_may_be_stored.set()
 
-        with pytest.raises(ScanAlreadyQueuedError):
-            await scan_pool.submit(make_request(target_id=1))
-        stored.set()
-        assert await first == 0
+        first, second, repeated = await asyncio.gather(
+            *submissions, return_exceptions=True
+        )
+
+        assert first == SubmittedScan(scans_ahead=0, other_scans_running=0)
+        assert second == SubmittedScan(scans_ahead=0, other_scans_running=1)
+        assert isinstance(repeated, ScanAlreadyQueuedError)
+        assert [scan.request.target_id for scan in scan_pool.scans] == [1, 2]
+        held_scans.release("any")
         await wait_for_scans_to_end()
 
     async def test_a_scan_that_could_not_be_stored_leaves_its_target_free(

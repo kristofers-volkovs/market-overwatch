@@ -58,6 +58,15 @@ class TestRunMigrations:
             command.downgrade(config, "0002")
             synchronous_connection.execute(text(TARGET_AND_SCAN_AT_0002))
             command.upgrade(config, "0003")
+            # The older schema has no place for a scan of no target.
+            synchronous_connection.execute(
+                text(
+                    "INSERT INTO scans (label, kind, status, stats) "
+                    "VALUES ('{}', 'manual', 'interrupted', '{}')"
+                )
+            )
+            command.downgrade(config, "0002")
+            command.upgrade(config, "0003")
 
         await connection.run_sync(migrate)
 

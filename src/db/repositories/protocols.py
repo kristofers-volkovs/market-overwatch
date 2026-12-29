@@ -19,11 +19,11 @@ from src.db.models import (
 )
 
 
-class RepositoryProtocol[ModelType: Base](Protocol):
+class RepositoryProtocol[ModelType: Base, IdType = int](Protocol):
     async def add(self, *, session: AsyncSession, instance: ModelType) -> ModelType: ...
 
     async def get_by_id(
-        self, *, session: AsyncSession, row_id: int | UUID
+        self, *, session: AsyncSession, row_id: IdType
     ) -> ModelType | None: ...
 
 
@@ -61,18 +61,22 @@ class SnapshotRepositoryProtocol(RepositoryProtocol[Snapshot], Protocol):
     ) -> list[tuple[StoredProduct, Snapshot]]: ...
 
 
-class ReadRepositoryProtocol(RepositoryProtocol[Read], Protocol): ...
+class ReadRepositoryProtocol(RepositoryProtocol[Read], Protocol):
+    async def last_read_at(
+        self, *, session: AsyncSession, product_id: int
+    ) -> datetime | None: ...
 
 
 class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):
     """What changes one scan raises StorageError when the scan is gone or has ended."""
 
-    async def mark_running(
-        self, *, session: AsyncSession, scan_id: int, started_at: datetime
-    ) -> None: ...
-
-    async def write_stats(
-        self, *, session: AsyncSession, scan_id: int, stats: dict[str, Any]
+    async def write_progress(
+        self,
+        *,
+        session: AsyncSession,
+        scan_id: int,
+        started_at: datetime,
+        stats: dict[str, Any],
     ) -> None: ...
 
     async def complete(
@@ -82,6 +86,7 @@ class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):
         scan_id: int,
         status: ScanStatus,
         stats: dict[str, Any],
+        started_at: datetime,
         finished_at: datetime,
     ) -> None: ...
 
@@ -102,7 +107,7 @@ class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):
     ) -> dict[int, datetime]: ...
 
 
-class ErrorRepositoryProtocol(RepositoryProtocol[StoredError], Protocol):
+class ErrorRepositoryProtocol(RepositoryProtocol[StoredError, UUID], Protocol):
     async def count_for_scan(self, *, session: AsyncSession, scan_id: int) -> int: ...
 
     async def list_for_scan(

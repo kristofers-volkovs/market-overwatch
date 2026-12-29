@@ -9,20 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.active_scan import ActiveScan, ScanRequest
 from src.app.clock import utc_now
-from src.app.dto import ScanStats
+from src.app.dto import ScanCounts, ScanStats
 from src.app.error_service import ErrorService
 from src.app.scan_label import scan_label
 from src.app.target_text import filters_log_text, search_log_text
-from src.configs import describe_exception
 from src.db import Scan, ScanStatus
 from src.db.repositories.protocols import ScanRepositoryProtocol
 
 logger = logging.getLogger(__name__)
-
-
-def error_line(error: Exception) -> str:
-    """The error in one line: its description with whitespace collapsed."""
-    return " ".join(describe_exception(error).split())
 
 
 class ScanRecorder:
@@ -68,7 +62,7 @@ class ScanRecorder:
 
     async def start(self, scan: ActiveScan) -> None:
         request = scan.request
-        scan.start()
+        scan.start(now=self.__now())
         scan.activity = "opening the list"
         logger.info(
             "Scan started: scan_id=%d target_id=%s kind=%s page_limit=%d target=%s"
@@ -81,14 +75,7 @@ class ScanRecorder:
             search_log_text(target=request.target),
             filters_log_text(target=request.target),
         )
-        try:
-            async with self.__session_factory() as session:
-                await self.__scan_repository.mark_running(
-                    session=session, scan_id=scan.scan_id, started_at=self.__now()
-                )
-                await session.commit()
-        except Exception as error:
-            await self.save_error(scan=scan, error=error)
+        await self.write_progress(scan)
 
     async def write_progress(self, scan: ActiveScan) -> None:
         """Write how far the scan is, in a session of its own."""
@@ -100,17 +87,17 @@ class ScanRecorder:
             await self.save_error(scan=scan, error=error)
 
     async def write_counts(
-        self, *, session: AsyncSession, scan: ActiveScan, counts: ScanStats
+        self, *, session: AsyncSession, scan: ActiveScan, counts: ScanCounts
     ) -> None:
         """Add the scan's progress with these counts to the caller's commit."""
-        await self.__scan_repository.write_stats(
+        await self.__scan_repository.write_progress(
             session=session,
             scan_id=scan.scan_id,
+            started_at=scan.started_at or self.__now(),
             stats=scan.stats_with(counts).model_dump(mode="json"),
         )
 
     async def save_error(self, *, scan: ActiveScan, error: Exception) -> None:
-        scan.error_lines.append(error_line(error))
         error_id = await self.__error_service.save(error=error, scan_id=scan.scan_id)
         if error_id is not None:
             scan.error_ids.append(error_id)
@@ -130,6 +117,7 @@ class ScanRecorder:
                         scan_id=scan.scan_id,
                         status=status,
                         stats=scan.stats().model_dump(mode="json"),
+                        started_at=scan.started_at or self.__now(),
                         finished_at=self.__now(),
                     )
                 await session.commit()

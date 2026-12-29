@@ -313,7 +313,8 @@ class FieldModal(discord.ui.Modal):
             title=shorten(text=field.label, limit=MAX_MODAL_TITLE_LENGTH),
             timeout=prompt.timeout,
         )
-        self.__prompt = prompt
+        self._prompt = prompt
+        self._field = field
 
     async def on_error(
         self,
@@ -322,14 +323,12 @@ class FieldModal(discord.ui.Modal):
         _item: discord.ui.Item[Any] | None = None,
         /,
     ) -> None:
-        await self.__prompt.answer_error(interaction=interaction, error=error)
+        await self._prompt.answer_error(interaction=interaction, error=error)
 
 
 class RangeModal(FieldModal):
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(prompt=prompt, field=field)
-        self.__prompt = prompt
-        self.__field = field
         self.__minimum: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             label="Minimum", required=False
         )
@@ -342,9 +341,9 @@ class RangeModal(FieldModal):
     async def on_submit(
         self, interaction: discord.Interaction[discord.Client], /
     ) -> None:
-        await self.__prompt.range_submitted(
+        await self._prompt.range_submitted(
             interaction=interaction,
-            field=self.__field,
+            field=self._field,
             minimum=self.__minimum.value,
             maximum=self.__maximum.value,
         )
@@ -355,8 +354,6 @@ class TextModal(FieldModal):
 
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(prompt=prompt, field=field)
-        self.__prompt = prompt
-        self.__field = field
         self.__text: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             label=shorten(text=field.label, limit=MAX_INPUT_LABEL_LENGTH)
         )
@@ -365,8 +362,8 @@ class TextModal(FieldModal):
     async def on_submit(
         self, interaction: discord.Interaction[discord.Client], /
     ) -> None:
-        await self.__prompt.text_submitted(
-            interaction=interaction, field=self.__field, text=self.__text.value
+        await self._prompt.text_submitted(
+            interaction=interaction, field=self._field, text=self.__text.value
         )
 
 
@@ -375,7 +372,7 @@ class FieldPicker(discord.ui.View):
 
     def __init__(self, *, prompt: FilterPrompt) -> None:
         super().__init__(timeout=prompt.timeout)
-        self.__prompt = prompt
+        self._prompt = prompt
 
     async def on_error(
         self,
@@ -384,7 +381,7 @@ class FieldPicker(discord.ui.View):
         _item: discord.ui.Item[Any],
         /,
     ) -> None:
-        await self.__prompt.answer_error(interaction=interaction, error=error)
+        await self._prompt.answer_error(interaction=interaction, error=error)
 
 
 class ChoicePicker(FieldPicker):
@@ -416,7 +413,6 @@ class RangeChoicePicker(FieldPicker):
 
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(prompt=prompt)
-        self.__prompt = prompt
         self.__field = field
         if len(field.choices) > MAX_SELECT_OPTIONS:
             logger.warning(
@@ -445,7 +441,7 @@ class RangeChoicePicker(FieldPicker):
     async def __submit_picked_range(
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
-        await self.__prompt.range_submitted(
+        await self._prompt.range_submitted(
             interaction=interaction,
             field=self.__field,
             minimum=self.__minimum.picked,

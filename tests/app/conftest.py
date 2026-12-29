@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from src.app import (
-    SCAN_WORKER_TASK_NAME_PREFIX,
     ErrorService,
     OverwatchService,
     ScanPool,
@@ -56,7 +55,6 @@ from src.scrapers.protocols import ListingPage, ScanTarget, ScraperProtocol
 from tests.conftest import FIXED_NOW, TARGET
 
 REQUEST_DELAY_SECONDS = 2.0
-SCANS_END_TIMEOUT_SECONDS = 5
 SITE_WIDE_SEARCH_TARGET = ScanTarget(
     source="sslv",
     category_path="",
@@ -123,27 +121,6 @@ class FakeClock:
 
     def __call__(self) -> float:
         return self.seconds
-
-
-def scan_workers() -> list[asyncio.Task[object]]:
-    return [
-        task
-        for task in asyncio.all_tasks()
-        if task.get_name().startswith(SCAN_WORKER_TASK_NAME_PREFIX)
-    ]
-
-
-async def wait_for_scans_to_end() -> None:
-    """Until no scan is left, those that wait for a worker included."""
-    async with asyncio.timeout(SCANS_END_TIMEOUT_SECONDS):
-        while True:
-            if workers := scan_workers():
-                await asyncio.wait(workers)
-                continue
-            # A worker that has just ended starts the next scan in the loop's next round.
-            await asyncio.sleep(0)
-            if not scan_workers():
-                return
 
 
 async def scan_nothing(_scan: ActiveScan) -> ScanStatus:

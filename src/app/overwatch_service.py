@@ -4,7 +4,6 @@ import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -148,12 +147,19 @@ class OverwatchService:
             target_id,
             target.display_url,
         )
-        await self.__queue_deep_scan(target=target, target_id=target_id)
+        scan_queued = True
+        try:
+            await self.__queue_deep_scan(target=target, target_id=target_id)
+        except Exception as error:
+            # The target is stored: adding it again would be refused.
+            await self.__error_service.save(error=error)
+            scan_queued = False
         return OverwatchTargetAdded(
             target_id=target_id,
             target_url=target.display_url,
             search=target.search,
             filter_lines=filter_lines(target=target),
+            scan_queued=scan_queued,
         )
 
     async def list_targets(self, *, page_number: int) -> OverwatchTargetPage:
@@ -165,7 +171,8 @@ class OverwatchService:
                 page_size=TARGETS_PER_PAGE,
                 page_number=page_number,
             )
-            page_targets = active_targets[position.offset :][:TARGETS_PER_PAGE]
+            page_end = position.offset + TARGETS_PER_PAGE
+            page_targets = active_targets[position.offset : page_end]
             page_target_ids = [target.id for target in page_targets]
             product_counts = await self.__product_repository.count_by_target(
                 session=session, target_ids=page_target_ids
@@ -194,7 +201,7 @@ class OverwatchService:
         )
 
     async def request_scan(self, *, target_id: int) -> int:
-        """Queue a deep scan of the target now; as `ScanPool.submit`, which this ends in."""
+        """Queue a deep scan of the target now; the `scans_ahead` of `ScanPool.submit`."""
         async with self.__session_factory() as session:
             target = await self.__get_active_target(
                 session=session, target_id=target_id
@@ -265,14 +272,13 @@ class OverwatchService:
         return target
 
     async def __queue_deep_scan(self, *, target: ScanTarget, target_id: int) -> int:
-        return await self.__scan_pool.submit(
+        submitted = await self.__scan_pool.submit(
             ScanRequest(
                 target=target,
                 target_id=target_id,
                 kind=ScanKind.DEEP,
                 page_limit=MAX_PAGES,
-                work=partial(
-                    self.__target_scan_service.scan_stored_target, target_id=target_id
-                ),
+                work=self.__target_scan_service.scan_stored_target,
             )
         )
+        return submitted.scans_ahead

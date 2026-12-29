@@ -106,7 +106,7 @@ async def test_workers(app: ScenarioApp) -> None:
         await click_to_redraw(message=errors, label="Back")
         assert errors.texts == listed
         await errors.click(label="Back")
-        assert await errors.is_deleted()
+        await errors.wait_until_deleted()
         assert len(scan_texts(running)) == 5
 
     async with app.step("6. after the scans, Refresh says that none is running"):

@@ -1,5 +1,7 @@
 """Saved errors."""
 
+from uuid import UUID
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,7 +9,7 @@ from src.db.models import StoredError
 from src.db.repositories.base import BaseRepository
 
 
-class ErrorRepository(BaseRepository[StoredError]):
+class ErrorRepository(BaseRepository[StoredError, UUID]):
     _model = StoredError
 
     async def count_for_scan(self, *, session: AsyncSession, scan_id: int) -> int:

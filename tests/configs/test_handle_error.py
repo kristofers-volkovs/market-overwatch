@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 from uuid import UUID
@@ -131,6 +132,15 @@ class TestHandleError:
 
 
 class TestRenderError:
+    def test_names_no_home_directory(self) -> None:
+        with pytest.raises(json.JSONDecodeError) as raised:
+            json.loads("{")
+
+        rendered = render_error(raised.value)
+
+        assert "json/decoder.py" in rendered
+        assert str(Path.home()) not in rendered
+
     def test_has_the_logged_chain_and_every_traceback(
         self, storage_error: StorageError
     ) -> None:

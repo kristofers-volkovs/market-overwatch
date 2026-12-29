@@ -6,8 +6,10 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from scenarios.harness.scan_workers import scan_workers
 from src.app import (
     CsvFile,
     DuplicateTargetError,
@@ -27,6 +29,7 @@ from src.db import (
     ScanKind,
     ScanStatus,
     Snapshot,
+    StoredError,
     StoredProduct,
 )
 from src.products import (
@@ -39,12 +42,7 @@ from src.products import (
 )
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ScanTarget
-from tests.app.conftest import (
-    SITE_WIDE_SEARCH_TARGET,
-    read_csv,
-    scan_workers,
-    table_rows,
-)
+from tests.app.conftest import SITE_WIDE_SEARCH_TARGET, read_csv, table_rows
 from tests.conftest import (
     FIXED_NOW,
     TARGET,
@@ -166,6 +164,24 @@ class TestAddTarget:
         assert added.target_url == VIDEO_TARGET.display_url
         assert added.search == ""
         assert added.filter_lines == ("Cena: max 300",)
+        assert added.scan_queued
+
+    async def test_a_first_scan_that_cannot_be_queued_is_told_apart(
+        self,
+        overwatch_service: OverwatchService,
+        scan_recorder: AsyncMock,
+        session: AsyncSession,
+    ) -> None:
+        scan_recorder.add.side_effect = OSError("database away")
+
+        added = await overwatch_service.add_target(url=URL, search=None, filters=())
+
+        assert not added.scan_queued
+        assert [row["id"] for row in await targets(session=session)] == [
+            added.target_id
+        ]
+        [error] = await table_rows(session=session, table=StoredError.__table__)
+        assert error["message"] == "database away"
 
     async def test_refuses_an_equal_target(
         self, overwatch_service: OverwatchService, session: AsyncSession
@@ -479,6 +495,22 @@ class TestRequestScan:
             await overwatch_service.request_scan(target_id=target_id)
 
         assert scan_workers() == []
+
+    async def test_refuses_stored_filters_it_cannot_read(
+        self,
+        overwatch_service: OverwatchService,
+        add_stored_target: AddStoredTarget,
+        scan_recorder: AsyncMock,
+        session: AsyncSession,
+    ) -> None:
+        target = await add_stored_target(target=VIDEO_TARGET)
+        target.filters = [{"key": "price"}]
+        await session.flush()
+
+        with pytest.raises(ValidationError):
+            await overwatch_service.request_scan(target_id=target.id)
+
+        scan_recorder.add.assert_not_awaited()
 
 
 class TestRemoveTarget:

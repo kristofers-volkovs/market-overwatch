@@ -84,6 +84,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Downgrade schema."""
+    # A scan of no target did not exist before, and its label is lost here.
+    op.execute("DELETE FROM errors")
+    op.execute("DELETE FROM scans WHERE target_id IS NULL")
     op.drop_index("ix_scans_finished_at_id", table_name="scans")
     op.execute(
         "UPDATE scans SET started_at = coalesce(finished_at, now()) WHERE started_at IS NULL"

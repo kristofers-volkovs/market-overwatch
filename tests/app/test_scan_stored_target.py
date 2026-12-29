@@ -1,29 +1,35 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from datetime import datetime, timedelta
 from decimal import Decimal
-from functools import partial
+from itertools import count
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from scenarios.harness.scan_workers import scan_workers, wait_for_scans_to_end
 from src.app import ScanPool, ScanRecorder, ScanStats, TargetScanService
 from src.app.active_scan import ScanRequest
 from src.app.stored_rows import scan_target_from_stored
 from src.db import (
     OverwatchTarget,
+    OverwatchTargetRepository,
+    ProductRepository,
     Read,
+    ReadRepository,
     Scan,
     ScanStatus,
     Snapshot,
+    SnapshotRepository,
     StorageError,
     StoredError,
     StoredProduct,
 )
 from src.products import ListingRow, RawField, ScrapedProduct
 from src.scrapers import ScraperError
+from src.scrapers.protocols import ListingPage, ScanTarget
 from tests.app.conftest import (
     ServePages,
     make_page,
@@ -31,7 +37,6 @@ from tests.app.conftest import (
     make_row,
     product_from_row,
     table_rows,
-    wait_for_scans_to_end,
 )
 from tests.conftest import FIXED_NOW, TARGET, AddStoredTarget
 
@@ -93,7 +98,7 @@ def scan_request(*, service: TargetScanService, target: OverwatchTarget) -> Scan
         target=scan_target_from_stored(target=target),
         target_id=target.id,
         page_limit=PAGE_LIMIT,
-        work=partial(service.scan_stored_target, target_id=target.id),
+        work=service.scan_stored_target,
     )
 
 
@@ -448,9 +453,7 @@ class TestScanStoredTarget:
         await scan_recorder.end(scan=active_scan, status=ScanStatus.FAILED)
 
         with pytest.raises(StorageError):
-            await target_scan_service.scan_stored_target(
-                active_scan, target_id=target.id
-            )
+            await target_scan_service.scan_stored_target(active_scan)
 
         assert await products(session=session) == []
         assert active_scan.counts.new_products == 0
@@ -553,3 +556,112 @@ class TestScanStoredTarget:
         stats = (await scans(session=session))[0]["stats"]
         assert stats["skipped_rows"] == {"duplicate": 1}
         assert stats["rows_seen"] == 2
+
+
+class TestOverlappingTargets:
+    """Two targets that list the same ad, scanned side by side."""
+
+    @pytest.fixture
+    async def overlapping_targets(
+        self, add_stored_target: AddStoredTarget
+    ) -> list[OverwatchTarget]:
+        search = TARGET.model_copy(update={"search": "rtx"})
+        return [await add_stored_target(), await add_stored_target(target=search)]
+
+    @pytest.mark.parametrize("is_known", [False, True], ids=["new", "changed"])
+    async def test_the_ad_is_stored_once(
+        self,
+        scan: ScanTargetNow,
+        scan_pool: ScanPool,
+        target_scan_service: TargetScanService,
+        overlapping_targets: list[OverwatchTarget],
+        scraper_mock: MagicMock,
+        serve_pages: ServePages,
+        session: AsyncSession,
+        is_known: bool,
+    ) -> None:
+        if is_known:
+            serve_pages(
+                pages=[
+                    make_page(
+                        page_number=1, rows=[row_with(source_id="a1", value="old")]
+                    )
+                ]
+            )
+            await scan(overlapping_targets[0])
+            scraper_mock.fetch_product.reset_mock()
+        serve_pages(pages=[make_page(page_number=1, source_ids=["a1", "a2"])])
+        both_listed = asyncio.Barrier(2)
+        list_pages = scraper_mock.list_pages.side_effect
+
+        async def list_together(**arguments: object) -> AsyncIterator[ListingPage]:
+            async for page in list_pages(**arguments):
+                await both_listed.wait()
+                yield page
+
+        scraper_mock.list_pages.side_effect = list_together
+        for target in overlapping_targets:
+            await scan_pool.submit(
+                scan_request(service=target_scan_service, target=target)
+            )
+        await wait_for_scans_to_end()
+
+        assert {row["status"] for row in await scans(session=session)} == {"finished"}
+        assert len(await products(session=session)) == 2
+        assert len(await snapshots(session=session)) == 2 + is_known
+        assert len(await reads(session=session)) == 4 + is_known
+        assert scraper_mock.fetch_product.await_count == 2
+
+    async def test_a_price_seen_earlier_does_not_replace_a_later_one(
+        self,
+        scan_pool: ScanPool,
+        overlapping_targets: list[OverwatchTarget],
+        session_factory: async_sessionmaker[AsyncSession],
+        scraper_mock: MagicMock,
+        scan_recorder: ScanRecorder,
+        session: AsyncSession,
+    ) -> None:
+        moments = count()
+        service = TargetScanService(
+            session_factory=session_factory,
+            scraper=scraper_mock,
+            target_repository=OverwatchTargetRepository(),
+            product_repository=ProductRepository(),
+            snapshot_repository=SnapshotRepository(),
+            read_repository=ReadRepository(),
+            recorder=scan_recorder,
+            now=lambda: FIXED_NOW + timedelta(seconds=next(moments)),
+        )
+        slow_target, quick_target = overlapping_targets
+        old_price_listed = asyncio.Event()
+        new_price_stored = asyncio.Event()
+
+        async def listing(
+            *, target: ScanTarget, **_: object
+        ) -> AsyncIterator[ListingPage]:
+            if target.search:
+                new_price = row_with(source_id="a1", price=Decimal("90"))
+                yield make_page(page_number=1, rows=[new_price])
+                return
+            old_price = row_with(source_id="a1", price=Decimal("100"))
+            yield make_page(page_number=1, rows=[old_price])
+            old_price_listed.set()
+            await new_price_stored.wait()
+
+        scraper_mock.list_pages.side_effect = listing
+        await scan_pool.submit(scan_request(service=service, target=slow_target))
+        await asyncio.wait_for(old_price_listed.wait(), timeout=1)
+        await scan_pool.submit(scan_request(service=service, target=quick_target))
+        quick_scan = scan_pool.scans[-1]
+        [quick_worker] = [
+            worker
+            for worker in scan_workers()
+            if worker.get_name().endswith(f"-{quick_scan.scan_id}")
+        ]
+        await asyncio.wait_for(quick_worker, timeout=1)
+        new_price_stored.set()
+        await wait_for_scans_to_end()
+
+        [snapshot] = await snapshots(session=session)
+        assert snapshot["price"] == Decimal("90")
+        assert len(await reads(session=session)) == 2

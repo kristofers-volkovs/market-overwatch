@@ -6,14 +6,16 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app import ScanRecorder, ScanStats
+from src.app import ScanRecorder
 from src.app.active_scan import ActiveScan
+from src.app.dto import ScanCounts
 from src.db import Scan, ScanKind, ScanRepository, ScanStatus, StoredError
 from src.products import FilterValue
 from tests.app.conftest import FakeClock, make_request, table_rows
 from tests.conftest import (
     FIXED_NOW,
     TARGET,
+    AddStoredError,
     AddStoredScan,
     AddStoredTarget,
 )
@@ -58,10 +60,11 @@ class TestScanRecorder:
         await scan_recorder.start(scan)
         running = await only_scan(session=session)
         assert (running["status"], running["started_at"]) == ("running", FIXED_NOW)
+        assert running["stats"]["activity"] == "opening the list"
 
         clock.seconds += 42
         scan.activity = "listing page 2/3"
-        scan.counts = ScanStats(pages_read=1, page_count=3)
+        scan.counts = ScanCounts(pages_read=1, page_count=3)
         await scan_recorder.write_progress(scan)
         progress = (await only_scan(session=session))["stats"]
         assert progress["activity"] == "listing page 2/3"
@@ -91,7 +94,6 @@ class TestScanRecorder:
         [error] = await table_rows(session=session, table=StoredError.__table__)
         assert error["scan_id"] == scan.scan_id
         assert scan.error_ids == [error["id"]]
-        assert scan.error_lines == ["ValueError: odd page"]
         assert (await only_scan(session=session))["stats"]["error_count"] == 1
         end_line = next(
             record.getMessage()
@@ -106,9 +108,25 @@ class TestScanRecorder:
         scan = await scan_recorder.add(make_request())
         await scan_recorder.start(scan)
 
+        await scan_recorder.save_error(scan=scan, error=OSError("database away"))
+
         await scan_recorder.end(scan=scan, status=None)
 
         assert await table_rows(session=session, table=Scan.__table__) == []
+        [error] = await table_rows(session=session, table=StoredError.__table__)
+        assert error["scan_id"] is None
+
+    async def test_a_start_that_was_not_written_is_made_up_for_later(
+        self, scan_recorder: ScanRecorder, session: AsyncSession
+    ) -> None:
+        scan = await scan_recorder.add(make_request())
+        # As when the database was away at the start.
+        scan.start(now=FIXED_NOW - timedelta(minutes=1))
+
+        await scan_recorder.end(scan=scan, status=ScanStatus.FINISHED)
+
+        ended = await only_scan(session=session)
+        assert ended["started_at"] == FIXED_NOW - timedelta(minutes=1)
 
     @pytest.mark.parametrize(
         "write",
@@ -139,10 +157,15 @@ class TestScanRecorder:
         session: AsyncSession,
         add_stored_target: AddStoredTarget,
         add_stored_scan: AddStoredScan,
+        add_stored_error: AddStoredError,
     ) -> None:
         target = await add_stored_target()
         earlier = FIXED_NOW - timedelta(hours=1)
-        await add_stored_scan(target=target, stats={"activity": "listing page 2/3"})
+        left_running = await add_stored_scan(
+            target=target, stats={"activity": "listing page 2/3", "error_count": 0}
+        )
+        # Saved just before the stop, so no progress has counted it.
+        await add_stored_error(scan=left_running)
         await add_stored_scan(target=None, status=ScanStatus.QUEUED)
         await add_stored_scan(
             target=target, status=ScanStatus.FINISHED, finished_at=earlier
@@ -156,7 +179,7 @@ class TestScanRecorder:
             ("interrupted", FIXED_NOW),
             ("finished", earlier),
         ]
-        assert rows[0]["stats"] == {"activity": "listing page 2/3"}
+        assert rows[0]["stats"] == {"activity": "listing page 2/3", "error_count": 1}
         # /overwatch list goes on naming the last scan that did end.
         last_finished = await ScanRepository().last_finished_at_by_target(
             session=session, target_ids=[target.id]

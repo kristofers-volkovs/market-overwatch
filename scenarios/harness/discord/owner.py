@@ -235,9 +235,19 @@ class ShownMessage:
         """How the bot answered the action that returned this; None without one."""
         return self.__callback_type
 
-    async def is_deleted(self) -> bool:
+    async def wait_until_deleted(self) -> None:
+        """The bot deletes a message only after it has answered the click."""
+        await self.__session.wait_for(
+            lambda: (
+                None if self.__session.look_alike_page.has_message(self.__id) else 1
+            ),
+            name=f"message {self.__id}",
+            missing="it was not deleted",
+            timeout_seconds=REPLY_TIMEOUT_SECONDS,
+        )
         await self.__session.wait_until_drawn()
-        return await self.__node.count() == 0
+        if await self.__node.count():
+            raise ScenarioHarnessError("the page still shows the deleted message")
 
     @property
     def content(self) -> str:

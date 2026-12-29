@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from functools import partial
 
 from src.app.active_scan import ActiveScan, ScanRequest
@@ -15,6 +16,13 @@ MAX_RUNNING_SCANS = 3
 SCAN_WORKER_TASK_NAME_PREFIX = "scan-worker-"
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SubmittedScan:
+    # Scans asked for before it, when it has to wait for some of them; 0 when it started.
+    scans_ahead: int
+    other_scans_running: int
+
+
 class ScanPool:
     """In memory; each running scan is a worker, a task that ends with it."""
 
@@ -23,8 +31,8 @@ class ScanPool:
         # In the order asked for, from the request until the scan has ended.
         self.__scans: list[ActiveScan] = []
         self.__workers: dict[ActiveScan, asyncio.Task[None]] = {}
-        # Their scan is being stored, so it is not in the list yet.
-        self.__targets_being_queued: set[int] = set()
+        # Storing a scan takes a moment; one at a time keeps them in the order asked for.
+        self.__submitting = asyncio.Lock()
         self.__closed = False
 
     @property
@@ -32,42 +40,34 @@ class ScanPool:
         """Every scan that has not ended, in the order asked for."""
         return tuple(self.__scans)
 
-    @property
-    def running_count(self) -> int:
-        return len(self.__workers)
-
     def has_target(self, *, target_id: int) -> bool:
         """A scan of the target is waiting or running."""
-        return target_id in self.__targets_being_queued or any(
-            scan.request.target_id == target_id for scan in self.__scans
-        )
+        return any(scan.request.target_id == target_id for scan in self.__scans)
 
-    async def submit(self, request: ScanRequest) -> int:
-        """Queue the scan; 0 when it starts at once, else how many were asked for before it.
+    async def submit(self, request: ScanRequest) -> SubmittedScan:
+        """Queue the scan and start it when a worker is free.
 
         ScanAlreadyQueuedError when a scan of its target is waiting or running.
         """
-        self.__require_open()
-        target_id = request.target_id
-        if target_id is None:
-            scan = await self.__recorder.add(request)
-        else:
-            if self.has_target(target_id=target_id):
+        async with self.__submitting:
+            self.__require_open()
+            target_id = request.target_id
+            if target_id is not None and self.has_target(target_id=target_id):
                 logger.info("Scan refused: target %d has one already", target_id)
                 raise ScanAlreadyQueuedError(
                     f"target {target_id} already has a scan waiting or running"
                 )
-            self.__targets_being_queued.add(target_id)
-            try:
-                scan = await self.__recorder.add(request)
-            finally:
-                self.__targets_being_queued.remove(target_id)
-        # Closed meanwhile: the row stays queued, and the next start marks it interrupted.
-        self.__require_open()
-        scans_before = len(self.__scans)
-        self.__scans.append(scan)
-        self.__start_waiting_scans()
-        return 0 if scan in self.__workers else scans_before
+            scan = await self.__recorder.add(request)
+            # Closed meanwhile: the row stays queued, and the next start marks it interrupted.
+            self.__require_open()
+            scans_before = len(self.__scans)
+            running_before = len(self.__workers)
+            self.__scans.append(scan)
+            self.__start_waiting_scans()
+        return SubmittedScan(
+            scans_ahead=0 if scan in self.__workers else scans_before,
+            other_scans_running=running_before,
+        )
 
     async def close(self) -> None:
         """Cancel the running scans, drop the waiting ones and wait for the workers; for good."""

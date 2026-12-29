@@ -5,13 +5,13 @@ from discord import app_commands
 from discord.ext import commands
 
 from src.app import MAX_PAGES, ErrorService, ScrapeService, ScrapeStarted
-from src.discord_bot.filter_view import submit_or_prompt_for_filters
-from src.discord_bot.formatting import (
+from src.discord_bot.error_reply import (
     FILTERS_NOT_APPLIED_MESSAGE,
     FILTERS_NOT_READ_MESSAGE,
-    describe_target,
     target_error_reply,
 )
+from src.discord_bot.filter_view import submit_or_prompt_for_filters
+from src.discord_bot.formatting import describe_target
 from src.discord_bot.permissions import missing_posting_permissions_reply
 from src.products import FilterValue
 
@@ -34,14 +34,14 @@ def format_scrape_started(*, started: ScrapeStarted) -> str:
         )
     minutes = max(1, round(started.estimated_seconds / 60))
     # They take turns at the one request ss.lv gets every few seconds.
-    beside = (
+    other_scans_note = (
         f", longer while {started.other_scans_running} other scan(s) run"
         if started.other_scans_running
         else ""
     )
     return (
         f"Scrape started: {target_description}, {started.pages} page(s),"
-        f" about {minutes} min{beside}. The CSV will be posted in this channel."
+        f" about {minutes} min{other_scans_note}. The CSV will be posted in this channel."
     )
 
 

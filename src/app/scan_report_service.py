@@ -39,7 +39,7 @@ class ScanReportService:
         return ScanPage(
             scans=tuple(
                 self.__summary_of_active(scan)
-                for scan in scans[position.offset :][:SCANS_PER_PAGE]
+                for scan in scans[position.offset : position.offset + SCANS_PER_PAGE]
             ),
             page_number=position.page_number,
             page_count=position.page_count,
@@ -70,7 +70,7 @@ class ScanReportService:
                 scraper_registry=self.__scraper_registry,
             ),
             kind=scan.request.kind,
-            status=ScanStatus.RUNNING if scan.is_started else ScanStatus.QUEUED,
+            status=ScanStatus.RUNNING if scan.started_at else ScanStatus.QUEUED,
             stats=scan.stats(),
             finished_at=None,
         )

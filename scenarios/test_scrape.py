@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from decimal import Decimal
 
 from scenarios.harness.app import ScenarioApp
@@ -140,8 +141,8 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
 
     async with app.step("4. a second /scrape starts beside the first"):
         # A search reads no filter form, so no handler is held by the pause.
-        beside = await run_scrape(app=app, search="rtx 3060")
-        assert beside.content == (
+        search_reply = await run_scrape(app=app, search="rtx 3060")
+        assert search_reply.content == (
             f"Scrape started: <{SITE_WIDE_SEARCH_URL}>, search rtx 3060, 1 page(s),"
             " about 1 min, longer while 1 other scan(s) run."
             " The CSV will be posted in this channel."
@@ -189,18 +190,19 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         await app.wait_for_scans_to_end()
 
     async with app.step("6. ss.lv was used politely"):
-        expected = [
-            ("GET", LIST_URL),
-            ("GET", LIST_URL),
-            *(("GET", ad.url) for ad in FIXTURE_ADS),
-        ]
+        list_scrape = [LIST_URL, LIST_URL, *(ad.url for ad in FIXTURE_ADS)]
         search_ads, _ = fixture_list_rows(html=SEARCH_HTML)
-        search_urls = {SITE_WIDE_SEARCH_URL, *(ad.url for ad in search_ads)}
-        # The two scrapes took turns, and some ads are in both.
-        requested = app.sslv.requested()
-        assert [url for url in requested if url[1] in {LIST_URL}] == expected[:2]
-        details = [url for url in expected if url[1] not in search_urls]
-        assert [url for url in requested if url[1] not in search_urls] == details
+        search_scrape = [SITE_WIDE_SEARCH_URL, *(ad.url for ad in search_ads)]
+        requested_urls = [url for _, url in app.sslv.requested()]
+        assert Counter(requested_urls) == Counter(list_scrape + search_scrape)
+        # The two took turns; each kept its order. Some ads are in both.
+        for scrape_urls, other_urls in (
+            (list_scrape, search_scrape),
+            (search_scrape, list_scrape),
+        ):
+            assert [url for url in requested_urls if url not in other_urls] == [
+                url for url in scrape_urls if url not in other_urls
+            ]
         for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT

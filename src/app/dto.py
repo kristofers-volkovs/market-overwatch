@@ -49,16 +49,11 @@ class ScrapeStats(BaseModel):
     filter_lines: tuple[str, ...] = ()
 
 
-class ScanStats(BaseModel):
-    """What a scan has done so far; stored as the scan row's stats.
-
-    Rows written before chunk 5 have some fields less, and their error texts here.
-    """
+class ScanCounts(BaseModel):
+    """What a scan has read and written so far."""
 
     model_config = ConfigDict(frozen=True)
 
-    # What it is doing: `fetching details 12/85`; empty once it has ended.
-    activity: str = ""
     pages_read: int = 0
     # Pages it will read, known once page 1 is read.
     page_count: int = 0
@@ -70,17 +65,36 @@ class ScanStats(BaseModel):
     snapshots_written: int = 0
     details_fetched: int = 0
     skipped_rows: dict[str, int] = {}
+
+    def plus(
+        self,
+        *,
+        new_products: int = 0,
+        seen_products: int = 0,
+        snapshots_written: int = 0,
+        details_fetched: int = 0,
+    ) -> Self:
+        return self.model_copy(
+            update={
+                "new_products": self.new_products + new_products,
+                "seen_products": self.seen_products + seen_products,
+                "snapshots_written": self.snapshots_written + snapshots_written,
+                "details_fetched": self.details_fetched + details_fetched,
+            }
+        )
+
+
+class ScanStats(ScanCounts):
+    """How far a scan is; stored as the scan row's stats.
+
+    Rows written before chunk 5 have some fields less, and their error texts here.
+    """
+
+    # What it is doing: `fetching details 12/85`; empty once it has ended.
+    activity: str = ""
     # Errors saved under the scan's id.
     error_count: int = 0
     elapsed_seconds: float = 0.0
-
-    def plus(self, **added: int) -> Self:
-        """The stats with these counts raised."""
-        return self.model_copy(
-            update={
-                name: getattr(self, name) + number for name, number in added.items()
-            }
-        )
 
 
 class ScrapeStarted(BaseModel):
@@ -113,7 +127,7 @@ class FilterForm(BaseModel):
 
 
 class OverwatchTargetAdded(BaseModel):
-    """A target stored and its first scan queued."""
+    """A target stored, its first scan queued unless that failed."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -123,6 +137,7 @@ class OverwatchTargetAdded(BaseModel):
     search: str
     # One "Label: display" line per filter.
     filter_lines: tuple[str, ...]
+    scan_queued: bool
 
 
 class DescribedTarget(BaseModel):
