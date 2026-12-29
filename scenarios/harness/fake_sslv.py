@@ -18,6 +18,17 @@ FILTER_SESSION_PREFIX = "scenario-filter-session-"
 FILTER_SID_COOKIE = "sid=scenario-filter; Path=/"
 
 
+class HeldPage:
+    """One URL whose requests get no answer until it is released."""
+
+    def __init__(self) -> None:
+        self.requested = asyncio.Event()
+        self.released = asyncio.Event()
+
+    def release(self) -> None:
+        self.released.set()
+
+
 class FakeSslvSite:
     """In-process ss.lv behind httpx.MockTransport. Unserved URLs answer 404 and are recorded."""
 
@@ -33,6 +44,7 @@ class FakeSslvSite:
         self.__issued_sessions: set[str] = set()
         # Session id -> the list URL whose filter that session holds.
         self.__filtered_list_by_session: dict[str, str] = {}
+        self.__held_pages: dict[str, HeldPage] = {}
         self.__requests_released = asyncio.Event()
         self.__requests_released.set()
 
@@ -52,6 +64,11 @@ class FakeSslvSite:
         """Answer `status_code` for this URL, even when it is also served."""
         self.__failures[url] = status_code
 
+    def hold(self, *, url: str) -> HeldPage:
+        """Stop at this URL; ss.lv is asked one page at a time, so everything waits."""
+        held_page = self.__held_pages[url] = HeldPage()
+        return held_page
+
     def pause(self) -> None:
         """Hold every request from now on until resume()."""
         self.__requests_released.clear()
@@ -68,6 +85,10 @@ class FakeSslvSite:
         self.requests.append(request)
         await self.__requests_released.wait()
         url = str(request.url)
+        held_page = self.__held_pages.get(url)
+        if held_page is not None:
+            held_page.requested.set()
+            await held_page.released.wait()
         failure_status_code = self.__failures.get(url)
         if failure_status_code is not None:
             return html_response(status_code=failure_status_code, html=NOT_FOUND_HTML)

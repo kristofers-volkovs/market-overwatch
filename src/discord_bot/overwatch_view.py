@@ -1,12 +1,12 @@
 """The /overwatch list message: one page of targets, each with its own buttons."""
 
-from collections.abc import Sequence
 from functools import partial
 from typing import Any
 
 import discord
 
 from src.app import (
+    ErrorService,
     OverwatchService,
     OverwatchTargetPage,
     OverwatchTargetSummary,
@@ -14,23 +14,26 @@ from src.app import (
     TargetCsv,
     TargetNotFoundError,
 )
-from src.configs import handle_error
-from src.discord_bot.callback_button import CallbackButton
-from src.discord_bot.formatting import (
-    UNEXPECTED_ERROR_MESSAGE,
-    csv_attachment,
-    describe_target,
-    shorten,
+from src.discord_bot.box_view import (
+    WARNING_COLOUR,
+    BoxItem,
+    BoxView,
+    page_line,
+    paging_buttons,
+    text_only_view,
 )
+from src.discord_bot.callback_button import CallbackButton
+from src.discord_bot.error_reply import send_ephemeral_reply
+from src.discord_bot.formatting import csv_attachment, describe_target, timestamp_text
 from src.discord_bot.permissions import missing_posting_permissions_reply
+from src.discord_bot.target_text import (
+    shortened_category_name,
+    shortened_category_path,
+    shortened_filters,
+    target_lines,
+    with_search,
+)
 
-LIST_VIEW_TIMEOUT_SECONDS = 900.0
-# Five targets stay under the 4000 characters of a message's texts with these caps, as
-# no target has both search words and filters.
-MAX_LINKED_URL_LENGTH = 250
-MAX_LIST_SEARCH_LENGTH = 100
-MAX_LIST_CATEGORY_LENGTH = 80
-MAX_LIST_FILTERS_LENGTH = 200
 EMPTY_LIST_MESSAGE = "No overwatch targets. Add one with /overwatch add."
 TARGET_REMOVED_MESSAGE = "That target was removed."
 LIST_HEADING = "## Watched targets"
@@ -44,33 +47,6 @@ BUTTONS_EXPLAINED = (
     f" · {SCAN_ICON} looks for new and changed ads now"
     f" · {REMOVE_ICON} stops watching the target"
 )
-LIST_COLOUR = discord.Colour.blurple()
-WARNING_COLOUR = discord.Colour.red()
-
-
-def shortened_category_path(*, target: OverwatchTargetSummary) -> str:
-    """Where on ss.lv it is: `electronics / computers / pc`."""
-    path = target.category_path.replace("/", " / ")
-    return shorten(text=path, limit=MAX_LIST_CATEGORY_LENGTH)
-
-
-def shortened_filters(*, target: OverwatchTargetSummary) -> str:
-    return shorten(text=", ".join(target.filter_lines), limit=MAX_LIST_FILTERS_LENGTH)
-
-
-def shortened_category_name(*, target: OverwatchTargetSummary) -> str:
-    return shorten(
-        text=target.category_name or "all of ss.lv", limit=MAX_LIST_CATEGORY_LENGTH
-    )
-
-
-def with_search(*, target: OverwatchTargetSummary, category: str) -> str:
-    """The category, as it is to be shown, after the search words when there are any."""
-    if not target.search:
-        return category
-    search = shorten(text=target.search, limit=MAX_LIST_SEARCH_LENGTH)
-    # As code nothing in the words is drawn as a link or other markup.
-    return f"`{search.replace('`', "'")}` in {category}"
 
 
 def target_label(*, target: OverwatchTargetSummary) -> str:
@@ -84,23 +60,18 @@ def target_label(*, target: OverwatchTargetSummary) -> str:
 
 
 def target_text(*, target: OverwatchTargetSummary) -> str:
-    """The linked name, where on ss.lv it is, its filters, and what is saved of it."""
-    category = shortened_category_name(target=target)
-    if len(target.target_url) <= MAX_LINKED_URL_LENGTH:
-        category = f"[{category}]({target.target_url})"
-    lines = [f"### {with_search(target=target, category=category)}"]
-    if target.category_path:
-        lines.append(f"-# {shortened_category_path(target=target)}")
-    if target.filter_lines:
-        lines.append(f"**Filters:** {shortened_filters(target=target)}")
-    # Discord shows <t:UNIX:f> in the reader's own time zone.
+    """What it is, and what is saved of it."""
     last_scan = (
-        f"<t:{int(target.last_scan_at.timestamp())}:f>"
+        timestamp_text(target.last_scan_at)
         if target.last_scan_at is not None
         else "not finished yet"
     )
-    lines.append(f"**Saved ads:** {target.product_count} · **Last scan:** {last_scan}")
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            *target_lines(target=target),
+            f"**Saved ads:** {target.product_count} · **Last scan:** {last_scan}",
+        ]
+    )
 
 
 def rows_left_out_line(*, count: int) -> str:
@@ -118,56 +89,55 @@ def target_csv_text(*, target: OverwatchTargetSummary, target_csv: TargetCsv) ->
     return text
 
 
-class OverwatchListView(discord.ui.LayoutView):
-    """Ephemeral list of targets; a button acts on the target it stands under."""
-
-    def __init__(
-        self, *, overwatch_service: OverwatchService, page: OverwatchTargetPage
-    ) -> None:
-        super().__init__(timeout=LIST_VIEW_TIMEOUT_SECONDS)
-        self.__overwatch_service = overwatch_service
-        self.__show_page(page=page)
+class TargetView(BoxView):
+    """A box whose buttons act on targets, any of which may be removed meanwhile."""
 
     async def on_error(
         self,
         interaction: discord.Interaction[discord.Client],
         error: Exception,
-        _item: discord.ui.Item[Any],
+        item: discord.ui.Item[Any],
         /,
     ) -> None:
-        """Answer a failed button press once, without internals."""
         if isinstance(error, TargetNotFoundError):
-            reply = TARGET_REMOVED_MESSAGE
+            await send_ephemeral_reply(
+                interaction=interaction, text=TARGET_REMOVED_MESSAGE
+            )
         else:
-            handle_error(error)
-            reply = UNEXPECTED_ERROR_MESSAGE
-        if interaction.response.is_done():
-            await interaction.followup.send(reply, ephemeral=True)
-        else:
-            await interaction.response.send_message(reply, ephemeral=True)
+            await super().on_error(interaction, error, item)
 
-    def __show_page(self, *, page: OverwatchTargetPage) -> None:
+
+class OverwatchListView(TargetView):
+    """Ephemeral list of targets; a button acts on the target it stands under."""
+
+    def __init__(
+        self,
+        *,
+        overwatch_service: OverwatchService,
+        error_service: ErrorService,
+        page: OverwatchTargetPage,
+    ) -> None:
+        self.__overwatch_service = overwatch_service
         self.__page_number = page.page_number
-        items: list[discord.ui.Item[Any]] = [discord.ui.TextDisplay(LIST_HEADING)]
+        items: list[BoxItem] = [discord.ui.TextDisplay(LIST_HEADING)]
         for target in page.targets:
             items += [
                 discord.ui.Separator(),
                 discord.ui.TextDisplay(target_text(target=target)),
                 self.__target_buttons(target=target),
             ]
-        items += [discord.ui.Separator(), discord.ui.TextDisplay(BUTTONS_EXPLAINED)]
-        if page.page_count > 1:
-            items += [
-                discord.ui.TextDisplay(f"Page {page.page_number} of {page.page_count}"),
-                self.__paging_buttons(page=page),
-            ]
-        self.__show(items=items, colour=LIST_COLOUR)
-
-    def __show(
-        self, *, items: Sequence[discord.ui.Item[Any]], colour: discord.Colour
-    ) -> None:
-        self.clear_items()
-        self.add_item(discord.ui.Container(*items, accent_colour=colour))
+        items += [
+            discord.ui.Separator(),
+            discord.ui.TextDisplay(BUTTONS_EXPLAINED),
+            *page_line(page_number=page.page_number, page_count=page.page_count),
+        ]
+        if buttons := paging_buttons(
+            page_number=page.page_number,
+            page_count=page.page_count,
+            show_page=self.__show_page,
+        ):
+            items.append(discord.ui.ActionRow(*buttons))
+        super().__init__(items=items, error_service=error_service)
 
     def __target_buttons(
         self, *, target: OverwatchTargetSummary
@@ -185,37 +155,17 @@ class OverwatchListView(discord.ui.LayoutView):
             ),
         )
 
-    def __paging_buttons(
-        self, *, page: OverwatchTargetPage
-    ) -> discord.ui.ActionRow[Any]:
-        return discord.ui.ActionRow(
-            CallbackButton(
-                label="◀ Previous",
-                on_click=partial(self.__redraw_list, page_number=page.page_number - 1),
-                disabled=page.page_number <= 1,
-            ),
-            CallbackButton(
-                label="Next ▶",
-                on_click=partial(self.__redraw_list, page_number=page.page_number + 1),
-                disabled=page.page_number >= page.page_count,
-            ),
-        )
-
-    async def __redraw_list(
+    async def __show_page(
         self, *, interaction: discord.Interaction[discord.Client], page_number: int
     ) -> None:
-        fresh_page = await self.__overwatch_service.list_targets(
-            page_number=page_number
+        await self.replace_with(
+            interaction=interaction,
+            view=await list_view(
+                overwatch_service=self.__overwatch_service,
+                error_service=self._error_service,
+                page_number=page_number,
+            ),
         )
-        if not fresh_page.targets:
-            self.stop()
-            # A message sent as a layout takes no plain text any more.
-            empty_list = discord.ui.LayoutView()
-            empty_list.add_item(discord.ui.TextDisplay(EMPTY_LIST_MESSAGE))
-            await interaction.response.edit_message(view=empty_list)
-            return
-        self.__show_page(page=fresh_page)
-        await interaction.response.edit_message(view=self)
 
     async def __request_scan(
         self,
@@ -241,41 +191,14 @@ class OverwatchListView(discord.ui.LayoutView):
         interaction: discord.Interaction[discord.Client],
         target: OverwatchTargetSummary,
     ) -> None:
-        self.__show(
-            items=[
-                discord.ui.TextDisplay("## Stop watching this target?"),
-                discord.ui.TextDisplay(target_text(target=target)),
-                discord.ui.TextDisplay(
-                    "It will not be scanned any more. Its saved ads stay in the database."
-                ),
-                discord.ui.ActionRow(
-                    CallbackButton(
-                        label=REMOVE_LABEL,
-                        on_click=partial(self.__remove, target=target),
-                        style=discord.ButtonStyle.danger,
-                    ),
-                    CallbackButton(
-                        label=KEEP_LABEL,
-                        on_click=partial(
-                            self.__redraw_list, page_number=self.__page_number
-                        ),
-                    ),
-                ),
-            ],
-            colour=WARNING_COLOUR,
-        )
-        await interaction.response.edit_message(view=self)
-
-    async def __remove(
-        self,
-        *,
-        interaction: discord.Interaction[discord.Client],
-        target: OverwatchTargetSummary,
-    ) -> None:
-        await self.__overwatch_service.remove_target(target_id=target.target_id)
-        # The service clamps the page, so a page emptied by this removal shows the one before.
-        await self.__redraw_list(
-            interaction=interaction, page_number=self.__page_number
+        await self.replace_with(
+            interaction=interaction,
+            view=RemovalQuestionView(
+                overwatch_service=self.__overwatch_service,
+                error_service=self._error_service,
+                target=target,
+                page_number=self.__page_number,
+            ),
         )
 
     async def __send_csv(
@@ -289,9 +212,7 @@ class OverwatchListView(discord.ui.LayoutView):
             await interaction.response.send_message(refusal, ephemeral=True)
             return
         # Redrawing answers the press at once; building the CSV may take longer.
-        await self.__redraw_list(
-            interaction=interaction, page_number=self.__page_number
-        )
+        await self.__show_page(interaction=interaction, page_number=self.__page_number)
         channel_id = interaction.channel_id
         if channel_id is None:
             raise RuntimeError("the CSV button interaction has no channel id")
@@ -312,3 +233,72 @@ class OverwatchListView(discord.ui.LayoutView):
             file=csv_attachment(csv_file=target_csv.csv_file),
             suppress_embeds=True,
         )
+
+
+class RemovalQuestionView(TargetView):
+    """Asks whether to stop watching the target, in place of the list it came from."""
+
+    def __init__(
+        self,
+        *,
+        overwatch_service: OverwatchService,
+        error_service: ErrorService,
+        target: OverwatchTargetSummary,
+        page_number: int,
+    ) -> None:
+        self.__overwatch_service = overwatch_service
+        self.__target_id = target.target_id
+        self.__page_number = page_number
+        super().__init__(
+            items=[
+                discord.ui.TextDisplay("## Stop watching this target?"),
+                discord.ui.TextDisplay(target_text(target=target)),
+                discord.ui.TextDisplay(
+                    "It will not be scanned any more. Its saved ads stay in the database."
+                ),
+                discord.ui.ActionRow(
+                    CallbackButton(
+                        label=REMOVE_LABEL,
+                        on_click=self.__remove,
+                        style=discord.ButtonStyle.danger,
+                    ),
+                    CallbackButton(label=KEEP_LABEL, on_click=self.__show_list),
+                ),
+            ],
+            error_service=error_service,
+            colour=WARNING_COLOUR,
+        )
+
+    async def __remove(
+        self, *, interaction: discord.Interaction[discord.Client]
+    ) -> None:
+        await self.__overwatch_service.remove_target(target_id=self.__target_id)
+        # The service clamps the page, so a page emptied by this removal shows the one before.
+        await self.__show_list(interaction=interaction)
+
+    async def __show_list(
+        self, *, interaction: discord.Interaction[discord.Client]
+    ) -> None:
+        await self.replace_with(
+            interaction=interaction,
+            view=await list_view(
+                overwatch_service=self.__overwatch_service,
+                error_service=self._error_service,
+                page_number=self.__page_number,
+            ),
+        )
+
+
+async def list_view(
+    *,
+    overwatch_service: OverwatchService,
+    error_service: ErrorService,
+    page_number: int,
+) -> discord.ui.LayoutView:
+    """The list as it is now, one line when no target is left."""
+    page = await overwatch_service.list_targets(page_number=page_number)
+    if not page.targets:
+        return text_only_view(EMPTY_LIST_MESSAGE)
+    return OverwatchListView(
+        overwatch_service=overwatch_service, error_service=error_service, page=page
+    )

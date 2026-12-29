@@ -181,6 +181,16 @@ time { color: var(--muted); font-size: 12px; }
   background: var(--field);
   font: 14px/1.2 "Noto Sans Mono", "Liberation Mono", monospace;
 }
+pre.code-block {
+  margin: 4px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--field);
+  font: 13px/1.4 "Noto Sans Mono", "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .timestamp { padding: 0 3px; border-radius: 3px; background: #97979f2e; }
 .thinking { color: var(--muted); }
 .dots { margin-right: 8px; font-size: 11px; letter-spacing: 3px; }

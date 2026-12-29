@@ -55,14 +55,21 @@ make run
 
 - `/scrape url:<ss.lv category list>` reads the category's filter form and shows a message where filters are added one at a time from "Add filter". Press Start to scrape, with or without filters. The message stops working after 15 minutes without use. ss.lv applies the filters itself; if it did not, the scrape fails with an error instead of returning unfiltered ads.
 - `/scrape search:rtx 3060` searches all of ss.lv; `/scrape url:<category> search:3060` searches inside the category. Searches have no filters and start at once.
-- `pages` (1 to 20, default 1) caps how many list pages are read. Scrapes and overwatch scans run one at a time, in the order asked; a scrape asked for while others wait or run says how many are ahead of it. The summary and CSV are posted in the channel when it ends. A scrape stores nothing.
+- `pages` (1 to 20, default 1) caps how many list pages are read. Up to three scans, scrapes and overwatch scans alike, run at once; further ones wait in the order asked, and a scrape that has to wait says behind how many. All of them share the one request ss.lv gets every few seconds, so scans side by side each take longer. The summary and CSV are posted in the channel when it ends. A scrape stores no ads, only that it ran and what went wrong.
 - Every CSV starts with `source`, `source_id`, `url`, `category_path`, `title`, `description`, `price`, `currency`, `scraped_at`, `posted_at`, `location`. Video cards add `brand`, `model`, `memory_mb`, `slot`, `condition`; flats add `city`, `district`, `street`, `rooms`, `area_m2`, `floor`, `total_floors`, `series`, `house_type`, `price_per_m2`. A category with no mapping adds one column per ss.lv field label instead. Ads from several kinds at once, as a site-wide search gives, keep only the columns all of them have.
 
 ## Using `/overwatch`
 
-- `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once; it posts nothing, its finish line is in the log. A target equal to one already watched (same list URL and search words, same filter values in any order) is refused.
-- Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change.
+- `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once (if only that fails, the reply says so: press 🔄 in `/overwatch list`); it posts nothing, its result is in `/workers history`. A target equal to one already watched (same list URL and search words, same filter values in any order) is refused.
+- Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change, and neither is a row seen before another scan saw the same ad again.
 - `/overwatch list` shows the watched targets, 5 a page, with their filters, last scan time and product count, visible only to you. Each target has its own buttons: "CSV" posts its ads in the channel, each with its latest snapshot, typed as in `/scrape`; 🔄 queues another scan of it; 🗑️ asks first, then takes it off the list, keeping its rows in the database. The message stops working after 15 minutes without use.
+
+## Using `/workers`
+
+- `/workers running` shows the scans that run or wait, 5 a page: what each is doing, for how long, and what it has found. "Refresh" brings the message up to date.
+- `/workers history` shows the scans that ended, the last one first. A scan that was running when the app stopped is `interrupted`.
+- A scan with errors has a button with their number, which lists them in a message of its own. "View" shows one in full with its stack trace; "Back" returns, and on the list closes that message. The id shown is the one in the log.
+- The messages are visible only to you and stop working after 15 minutes without use. Anyone who can see the command can open the stack traces.
 
 ## Migrations
 

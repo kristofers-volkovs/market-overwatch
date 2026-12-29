@@ -5,20 +5,23 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from scenarios.harness.scan_workers import scan_workers, wait_for_scans_to_end
 from src.app import (
     CsvFile,
     FilterFormError,
     InvalidScrapeTargetError,
-    ScanQueue,
+    ScanPool,
     ScrapeService,
     ScrapeStats,
 )
+from src.db import Scan, ScanRepository, StoredError, StoredProduct
 from src.products import FilterValue, ListingRow, Product, ScrapedProduct
 from src.scrapers import ScraperError
 from src.scrapers.protocols import ListingPage
 from tests.app.conftest import (
-    MONOTONIC_STEP_SECONDS,
     REQUEST_DELAY_SECONDS,
     SITE_WIDE_SEARCH_TARGET,
     ServePages,
@@ -26,9 +29,8 @@ from tests.app.conftest import (
     generic_product,
     make_page,
     product_from_row,
-    queue_tasks,
     read_csv,
-    wait_for_queue_to_end,
+    table_rows,
 )
 from tests.conftest import TARGET
 
@@ -60,6 +62,22 @@ def block_fetches(scraper_mock: MagicMock) -> tuple[asyncio.Event, asyncio.Event
     return fetch_started, release
 
 
+async def fetch_failing_on_b(
+    *, row: ListingRow, scraped_at: datetime
+) -> ScrapedProduct:
+    if row.source_id == "b":
+        raise ScraperError("HTTP 404")
+    return await product_from_row(row=row, scraped_at=scraped_at)
+
+
+async def scan_and_errors(*, session: AsyncSession) -> tuple[str, list[str]]:
+    """The status of the only scan and the messages of its errors, sorted."""
+    [scan] = await table_rows(session=session, table=Scan.__table__)
+    errors = await table_rows(session=session, table=StoredError.__table__)
+    assert {error["scan_id"] for error in errors} == {scan["id"]}
+    return scan["status"], sorted(error["message"] for error in errors)
+
+
 def csv_source_ids(csv_file: CsvFile) -> list[str]:
     _, rows = read_csv(csv_file.content)
     return [row["source_id"] for row in rows]
@@ -77,8 +95,7 @@ def start_log_line(*, caplog: pytest.LogCaptureFixture) -> str:
     [line] = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "src.app.scrape_service"
-        and record.getMessage().startswith("Scrape started:")
+        if record.getMessage().startswith("Scan started:")
     ]
     return line
 
@@ -150,7 +167,7 @@ class TestStartScrape:
             products_fetched=4,
             skipped_rows={},
             errors=(),
-            elapsed_seconds=MONOTONIC_STEP_SECONDS,
+            elapsed_seconds=0,
             partial=False,
         )
         assert csv_file is not None
@@ -210,12 +227,7 @@ class TestStartScrape:
             ]
         )
 
-        async def fail_on_b(*, row: ListingRow, scraped_at: datetime) -> ScrapedProduct:
-            if row.source_id == "b":
-                raise ScraperError("HTTP 404")
-            return await product_from_row(row=row, scraped_at=scraped_at)
-
-        scraper_mock.fetch_product.side_effect = fail_on_b
+        scraper_mock.fetch_product.side_effect = fetch_failing_on_b
 
         await scrape_service.start_scrape(
             url=URL, search=None, pages=2, channel_id=CHANNEL_ID
@@ -365,7 +377,7 @@ class TestStartScrape:
         assert stats.rows_seen == 2
         assert stats.partial is False
 
-    async def test_second_scrape_waits_for_the_first(
+    async def test_a_second_scrape_runs_beside_the_first(
         self,
         scrape_service: ScrapeService,
         scraper_mock: MagicMock,
@@ -383,15 +395,38 @@ class TestStartScrape:
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID + 1
         )
 
-        assert first.scans_ahead == 0
-        assert second.scans_ahead == 1
-        assert scraper_mock.list_pages.call_count == 1
+        assert (first.scans_ahead, first.other_scans_running) == (0, 0)
+        assert (second.scans_ahead, second.other_scans_running) == (0, 1)
         release.set()
-        await wait_for_queue_to_end()
-        assert [
+        await wait_for_scans_to_end()
+        assert sorted(
             call.kwargs["channel_id"]
             for call in notifier_mock.scrape_finished.await_args_list
-        ] == [CHANNEL_ID, CHANNEL_ID + 1]
+        ) == [CHANNEL_ID, CHANNEL_ID + 1]
+
+    async def test_leaves_a_manual_scan_row_and_its_errors(
+        self,
+        scrape_service: ScrapeService,
+        scraper_mock: MagicMock,
+        serve_pages: ServePages,
+        session: AsyncSession,
+    ) -> None:
+        serve_pages(pages=[make_page(page_number=1, source_ids=["a", "b"])])
+
+        scraper_mock.fetch_product.side_effect = fetch_failing_on_b
+
+        await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
+        )
+        await wait_for_scans_to_end()
+
+        [scan] = await table_rows(session=session, table=Scan.__table__)
+        assert (scan["target_id"], scan["kind"]) == (None, "manual")
+        assert scan["status"] == "finished"
+        assert scan["stats"]["details_fetched"] == 1
+        [error] = await table_rows(session=session, table=StoredError.__table__)
+        assert (error["scan_id"], error["message"]) == (scan["id"], "HTTP 404")
+        assert await table_rows(session=session, table=StoredProduct.__table__) == []
 
     async def test_filter_form_is_read_while_a_scrape_runs(
         self,
@@ -438,6 +473,7 @@ class TestStartScrape:
         scrape_service: ScrapeService,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
+        session: AsyncSession,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a", "b"])])
@@ -453,7 +489,7 @@ class TestStartScrape:
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        await wait_for_queue_to_end()
+        await wait_for_scans_to_end()
 
         first_post, retry = post_attempts
         lost_csv_file = first_post["csv_file"]
@@ -470,6 +506,10 @@ class TestStartScrape:
         assert "upload rejected" in error_text
         assert "products_fetched=2" in error_text
         assert lost_csv_file.filename in error_text
+        assert await scan_and_errors(session=session) == (
+            "finished",
+            ["upload rejected"],
+        )
 
     async def test_failed_post_without_csv_is_not_retried(
         self,
@@ -477,6 +517,7 @@ class TestStartScrape:
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         caplog: pytest.LogCaptureFixture,
+        session: AsyncSession,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=[])])
         notifier_mock.scrape_finished.side_effect = RuntimeError("channel gone")
@@ -484,13 +525,13 @@ class TestStartScrape:
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        # Raises here if the notifier's error escaped the task.
-        await wait_for_queue_to_end()
+        await wait_for_scans_to_end()
 
         notifier_mock.scrape_finished.assert_awaited_once()
         assert notifier_mock.scrape_finished.await_args.kwargs["csv_file"] is None
         notifier_mock.scrape_failed.assert_not_awaited()
         assert "channel gone" in error_log_text(caplog=caplog)
+        assert await scan_and_errors(session=session) == ("finished", ["channel gone"])
 
     async def test_failed_retry_is_logged_and_does_not_escape(
         self,
@@ -498,6 +539,7 @@ class TestStartScrape:
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         caplog: pytest.LogCaptureFixture,
+        session: AsyncSession,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
         notifier_mock.scrape_finished.side_effect = [
@@ -508,41 +550,51 @@ class TestStartScrape:
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        # Raises here if the notifier's error escaped the task.
-        await wait_for_queue_to_end()
+        await wait_for_scans_to_end()
 
         assert notifier_mock.scrape_finished.await_count == 2
         notifier_mock.scrape_failed.assert_not_awaited()
         error_text = error_log_text(caplog=caplog)
         assert "upload rejected" in error_text
         assert "channel gone" in error_text
+        assert await scan_and_errors(session=session) == (
+            "finished",
+            ["channel gone", "upload rejected"],
+        )
 
     async def test_failure_notification_error_does_not_escape(
         self,
         scrape_service: ScrapeService,
-        scraper_mock: MagicMock,
+        mocker: MockerFixture,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
         caplog: pytest.LogCaptureFixture,
+        session: AsyncSession,
     ) -> None:
         serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
-        scraper_mock.to_product.side_effect = return_not_a_product
+        mocker.patch(
+            "src.app.scrape_service.build_products_csv",
+            side_effect=RuntimeError("csv broke"),
+        )
         notifier_mock.scrape_failed.side_effect = RuntimeError("discord down")
 
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
-        # Raises here if the notifier's error escaped the task.
-        await wait_for_queue_to_end()
+        await wait_for_scans_to_end()
 
         notifier_mock.scrape_failed.assert_awaited_once_with(channel_id=CHANNEL_ID)
         notifier_mock.scrape_finished.assert_not_awaited()
         assert "discord down" in error_log_text(caplog=caplog)
+        assert await scan_and_errors(session=session) == (
+            "failed",
+            ["csv broke", "discord down"],
+        )
 
-    async def test_closing_the_queue_cancels_the_running_scrape(
+    async def test_closing_the_pool_cancels_the_running_scrape(
         self,
         scrape_service: ScrapeService,
-        scan_queue: ScanQueue,
+        scan_pool: ScanPool,
         scraper_mock: MagicMock,
         notifier_mock: AsyncMock,
         serve_pages: ServePages,
@@ -561,37 +613,12 @@ class TestStartScrape:
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
         await asyncio.wait_for(fetch_started.wait(), timeout=1)
-        await scan_queue.close()
+        await scan_pool.close()
         await asyncio.sleep(0)
 
         assert scraper_mock.fetch_product.await_count == 1
         notifier_mock.scrape_finished.assert_not_awaited()
         notifier_mock.scrape_failed.assert_not_awaited()
-
-    async def test_logs_start_and_finish_lines(
-        self,
-        scrape_service: ScrapeService,
-        serve_pages: ServePages,
-        wait_for_notification: WaitForNotification,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
-        caplog.set_level(logging.INFO, logger="src.app.scrape_service")
-
-        await scrape_service.start_scrape(
-            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
-        )
-        await wait_for_notification()
-
-        records = [
-            record
-            for record in caplog.records
-            if record.name == "src.app.scrape_service"
-            and record.levelno == logging.INFO
-        ]
-        assert len(records) == 2
-        assert TARGET.display_url in records[0].getMessage()
-        assert "pages_read=1" in records[1].getMessage()
 
     async def test_start_line_names_no_search_and_no_filters_for_a_plain_scan(
         self,
@@ -601,15 +628,15 @@ class TestStartScrape:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         serve_pages(pages=[])
-        caplog.set_level(logging.INFO, logger="src.app.scrape_service")
+        caplog.set_level(logging.INFO)
 
         await scrape_service.start_scrape(
             url=URL, search=None, pages=1, channel_id=CHANNEL_ID
         )
         await wait_for_notification()
 
-        assert start_log_line(caplog=caplog) == (
-            f"Scrape started: target={TARGET.display_url} page_limit=1"
+        assert start_log_line(caplog=caplog).endswith(
+            f" target_id=None kind=manual page_limit=1 target={TARGET.display_url}"
             " search=none filters=none"
         )
 
@@ -621,7 +648,7 @@ class TestStartScrape:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         serve_pages(pages=[])
-        caplog.set_level(logging.INFO, logger="src.app.scrape_service")
+        caplog.set_level(logging.INFO)
         condition = FilterValue(
             key="condition", label="Stāv.", value="used", display="lietota"
         )
@@ -649,7 +676,7 @@ class TestStartScrape:
     ) -> None:
         serve_pages(pages=[])
         scraper_mock.resolve_target.return_value = SITE_WIDE_SEARCH_TARGET
-        caplog.set_level(logging.INFO, logger="src.app.scrape_service")
+        caplog.set_level(logging.INFO)
 
         await scrape_service.start_scrape(
             url=None, search="rtx 3060", pages=1, channel_id=CHANNEL_ID
@@ -731,7 +758,7 @@ class TestStartScrape:
 
         assert raised.value.__cause__ is cause
         scraper_mock.list_pages.assert_not_called()
-        assert queue_tasks() == []
+        assert scan_workers() == []
 
     async def test_site_wide_search_csv_is_named_search(
         self,
@@ -752,3 +779,28 @@ class TestStartScrape:
         _, csv_file = finished_call(notifier_mock)
         assert csv_file is not None
         assert csv_file.filename == "sslv-search-20261129-123015.csv"
+
+    async def test_an_error_of_the_database_is_not_posted_in_the_channel(
+        self,
+        scrape_service: ScrapeService,
+        notifier_mock: AsyncMock,
+        serve_pages: ServePages,
+        session: AsyncSession,
+        mocker: MockerFixture,
+    ) -> None:
+        serve_pages(pages=[make_page(page_number=1, source_ids=["a"])])
+        mocker.patch.object(
+            ScanRepository, "write_progress", side_effect=OSError("table scans")
+        )
+
+        await scrape_service.start_scrape(
+            url=URL, search=None, pages=1, channel_id=CHANNEL_ID
+        )
+        await wait_for_scans_to_end()
+
+        stats, csv_file = finished_call(notifier_mock)
+        assert stats.errors == ()
+        assert csv_file is not None
+        status, saved = await scan_and_errors(session=session)
+        assert status == "finished"
+        assert set(saved) == {"table scans"}

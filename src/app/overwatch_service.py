@@ -2,13 +2,12 @@
 
 import asyncio
 import logging
-import math
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.app.active_scan import ScanRequest
 from src.app.clock import utc_now
 from src.app.csv_export import build_products_csv
 from src.app.dto import (
@@ -18,19 +17,18 @@ from src.app.dto import (
     OverwatchTargetSummary,
     TargetCsv,
 )
-from src.app.exceptions import (
-    DuplicateTargetError,
-    ScanAlreadyQueuedError,
-    TargetNotFoundError,
-)
+from src.app.error_service import ErrorService
+from src.app.exceptions import DuplicateTargetError, TargetNotFoundError
 from src.app.listing import MAX_PAGES
-from src.app.scan_queue import ScanQueue
+from src.app.paging import page_position
+from src.app.scan_label import describe_label, scan_label
+from src.app.scan_pool import ScanPool
 from src.app.scraper_registry import ScraperRegistry
 from src.app.stored_rows import scan_target_from_stored, scraped_from_stored
 from src.app.target_resolver import TargetResolver
 from src.app.target_scan_service import TargetScanService
 from src.app.target_text import filter_lines
-from src.configs import error_context, handle_error
+from src.configs import error_context
 from src.db import OverwatchTarget, ScanKind
 from src.db.repositories.protocols import (
     OverwatchTargetRepositoryProtocol,
@@ -38,7 +36,7 @@ from src.db.repositories.protocols import (
     ScanRepositoryProtocol,
     SnapshotRepositoryProtocol,
 )
-from src.products import FilterValue, GenericProduct, Product
+from src.products import FilterValue, Product
 from src.scrapers.protocols import ScanTarget
 
 logger = logging.getLogger(__name__)
@@ -70,40 +68,32 @@ def is_same_target(*, first: ScanTarget, second: ScanTarget) -> bool:
     )
 
 
-def category_name(*, product_class: type[Product], category_path: str) -> str:
-    """`Video card` from the class, else `Computers / pc` from `electronics/computers/pc`."""
-    if product_class is not GenericProduct:
-        return product_class.product_type.replace("_", " ").capitalize()
-    # The last part alone may say little: a district, or `all`.
-    top_category, _, parts_below = category_path.partition("/")
-    name = parts_below or top_category
-    return name.replace("/", " / ").replace("-", " ").capitalize()
-
-
 class OverwatchService:
     def __init__(
         self,
         *,
         session_factory: async_sessionmaker[AsyncSession],
         target_resolver: TargetResolver,
-        scan_queue: ScanQueue,
+        scan_pool: ScanPool,
         target_scan_service: TargetScanService,
         scraper_registry: ScraperRegistry,
         target_repository: OverwatchTargetRepositoryProtocol,
         product_repository: ProductRepositoryProtocol,
         snapshot_repository: SnapshotRepositoryProtocol,
         scan_repository: ScanRepositoryProtocol,
+        error_service: ErrorService,
         now: Callable[[], datetime] = utc_now,
     ) -> None:
         self.__session_factory = session_factory
         self.__target_resolver = target_resolver
-        self.__scan_queue = scan_queue
+        self.__scan_pool = scan_pool
         self.__target_scan_service = target_scan_service
         self.__scraper_registry = scraper_registry
         self.__target_repository = target_repository
         self.__product_repository = product_repository
         self.__snapshot_repository = snapshot_repository
         self.__scan_repository = scan_repository
+        self.__error_service = error_service
         self.__now = now
         # Two adds at once would both find no equal target; two removes would both delete.
         self.__changing_targets = asyncio.Lock()
@@ -157,22 +147,32 @@ class OverwatchService:
             target_id,
             target.display_url,
         )
-        self.__queue_deep_scan(target_id=target_id)
+        scan_queued = True
+        try:
+            await self.__queue_deep_scan(target=target, target_id=target_id)
+        except Exception as error:
+            # The target is stored: adding it again would be refused.
+            await self.__error_service.save(error=error)
+            scan_queued = False
         return OverwatchTargetAdded(
             target_id=target_id,
             target_url=target.display_url,
             search=target.search,
             filter_lines=filter_lines(target=target),
+            scan_queued=scan_queued,
         )
 
     async def list_targets(self, *, page_number: int) -> OverwatchTargetPage:
         """The targets not removed, oldest first; `page_number` clamped into 1..page_count."""
         async with self.__session_factory() as session:
             active_targets = await self.__target_repository.list_active(session=session)
-            page_count = math.ceil(len(active_targets) / TARGETS_PER_PAGE)
-            shown_page_number = max(1, min(page_number, page_count))
-            first_index = (shown_page_number - 1) * TARGETS_PER_PAGE
-            page_targets = active_targets[first_index : first_index + TARGETS_PER_PAGE]
+            position = page_position(
+                item_count=len(active_targets),
+                page_size=TARGETS_PER_PAGE,
+                page_number=page_number,
+            )
+            page_end = position.offset + TARGETS_PER_PAGE
+            page_targets = active_targets[position.offset : page_end]
             page_target_ids = [target.id for target in page_targets]
             product_counts = await self.__product_repository.count_by_target(
                 session=session, target_ids=page_target_ids
@@ -182,40 +182,33 @@ class OverwatchService:
             )
         summaries = []
         for target in page_targets:
-            product_class = self.__scraper_registry.product_class(
-                source=target.source, category_path=target.category_path
+            described = describe_label(
+                label=scan_label(target=scan_target_from_stored(target=target)),
+                scraper_registry=self.__scraper_registry,
             )
             summaries.append(
                 OverwatchTargetSummary(
+                    **described.model_dump(),
                     target_id=target.id,
-                    category_name=category_name(
-                        product_class=product_class, category_path=target.category_path
-                    ),
-                    category_path=target.category_path,
-                    target_url=target.display_url,
-                    search=target.search,
-                    filter_lines=filter_lines(
-                        target=scan_target_from_stored(target=target)
-                    ),
                     last_scan_at=last_scan_times.get(target.id),
                     product_count=product_counts.get(target.id, 0),
                 )
             )
         return OverwatchTargetPage(
             targets=tuple(summaries),
-            page_number=shown_page_number,
-            page_count=page_count,
+            page_number=position.page_number,
+            page_count=position.page_count,
         )
 
     async def request_scan(self, *, target_id: int) -> int:
-        """Queue a deep scan of the target now; the number of scans ahead of it."""
+        """Queue a deep scan of the target now; the `scans_ahead` of `ScanPool.submit`."""
         async with self.__session_factory() as session:
-            await self.__get_active_target(session=session, target_id=target_id)
-        if self.__scan_queue.has_target(target_id=target_id):
-            raise ScanAlreadyQueuedError(
-                f"target {target_id} already has a scan waiting or running"
+            target = await self.__get_active_target(
+                session=session, target_id=target_id
             )
-        return self.__queue_deep_scan(target_id=target_id)
+        return await self.__queue_deep_scan(
+            target=scan_target_from_stored(target=target), target_id=target_id
+        )
 
     async def remove_target(self, *, target_id: int) -> None:
         """Mark the target removed; its products, snapshots, reads and scans stay."""
@@ -255,7 +248,7 @@ class OverwatchService:
                         )
                     )
             except Exception as error:
-                handle_error(error)
+                await self.__error_service.save(error=error)
         return TargetCsv(
             csv_file=build_products_csv(
                 products=products,
@@ -278,13 +271,14 @@ class OverwatchService:
             raise TargetNotFoundError(f"no target {target_id}, or it was removed")
         return target
 
-    def __queue_deep_scan(self, *, target_id: int) -> int:
-        return self.__scan_queue.submit(
-            job=partial(
-                self.__target_scan_service.scan_stored_target,
+    async def __queue_deep_scan(self, *, target: ScanTarget, target_id: int) -> int:
+        submitted = await self.__scan_pool.submit(
+            ScanRequest(
+                target=target,
                 target_id=target_id,
                 kind=ScanKind.DEEP,
                 page_limit=MAX_PAGES,
-            ),
-            target_id=target_id,
+                work=self.__target_scan_service.scan_stored_target,
+            )
         )
+        return submitted.scans_ahead

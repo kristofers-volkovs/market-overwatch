@@ -1,4 +1,6 @@
 import re
+from collections import Counter
+from collections.abc import Sequence
 from decimal import Decimal
 
 from scenarios.harness.app import ScenarioApp
@@ -55,6 +57,12 @@ def summary_line(*, opening: str, errors: int) -> re.Pattern[str]:
     )
 
 
+def is_in_order(*, part: Sequence[str], whole: Sequence[str]) -> bool:
+    """The whole has every text of the part in the same order, with others between."""
+    remaining = iter(whole)
+    return all(text in remaining for text in part)
+
+
 async def start_scrape(*, app: ScenarioApp, **options: str | int) -> str:
     """Type /scrape on a category, press Start on its filter prompt; the started text."""
     prompt = await run_scrape(app=app, **options)
@@ -70,13 +78,13 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
     3. A pasted URL in another shape (period, buy, page 2) opens the filter
        prompt of the category's sell list; with ss.lv paused, Start starts a
        scrape of it, 1 page.
-    4. A second /scrape, a search, waits while the first runs: its reply says
-       it is queued behind 1 scan.
+    4. A second /scrape, a search, starts beside the first: its reply says that
+       it may take longer.
     5. ss.lv resumes; the summary and CSV arrive as a channel message. One
        detail page fails with 404: it is reported and its row left out. The
-       CSV has the common columns, then the video card columns. Then the
-       queued search's summary and CSV arrive.
-    6. Before the search, ss.lv saw the list page twice (the filter form, then
+       CSV has the common columns, then the video card columns. The search's
+       summary and CSV arrive too.
+    6. Beside the search, ss.lv saw the list page twice (the filter form, then
        the list), then each row's detail page in list order; no cookie sent,
        the settings' User-Agent on every request.
     7. Each row carries the detail page's description as written, line breaks
@@ -138,18 +146,21 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         await click_to_redraw(message=prompt, label=START_LABEL)
         assert prompt.content == f"Scrape started: <{LIST_URL}>{STARTED_TAIL}"
 
-    async with app.step("4. a second /scrape waits while the first runs"):
+    async with app.step("4. a second /scrape starts beside the first"):
         # A search reads no filter form, so no handler is held by the pause.
-        queued = await run_scrape(app=app, search="rtx 3060")
-        assert queued.content == (
-            f"Scrape queued behind 1 scan(s): <{SITE_WIDE_SEARCH_URL}>,"
-            " search rtx 3060, 1 page(s)."
-            " The CSV will be posted in this channel when its turn comes."
+        search_reply = await run_scrape(app=app, search="rtx 3060")
+        assert search_reply.content == (
+            f"Scrape started: <{SITE_WIDE_SEARCH_URL}>, search rtx 3060, 1 page(s),"
+            " about 1 min, longer while 1 other scan(s) run."
+            " The CSV will be posted in this channel."
         )
 
     async with app.step("5. the summary and CSV arrive as a channel message"):
         app.sslv.resume()
-        message = await app.owner.next_channel_message()
+        # Whichever scrape ends first posts first.
+        messages = [await app.owner.next_channel_message() for _ in range(2)]
+        messages.sort(key=lambda posted: "| search " in posted.content)
+        message, search_message = messages
         first_line, *error_lines = message.content.splitlines()
         assert summary_line(opening="Scrape finished:", errors=1).fullmatch(
             first_line
@@ -177,7 +188,6 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         ]
         assert [row["url"] for row in rows] == [ad.url for ad in FETCHED_ADS]
         assert rows[0]["title"] == FIXTURE_ADS[0].title
-        search_message = await app.owner.next_channel_message()
         assert search_message.content.startswith(
             f"Scrape finished: {SITE_WIDE_SEARCH_URL} | search rtx 3060 | pages 1 | "
         ), search_message.content
@@ -187,13 +197,15 @@ async def test_scrape_to_csv(app: ScenarioApp) -> None:
         await app.wait_for_scans_to_end()
 
     async with app.step("6. ss.lv was used politely"):
-        expected = [
-            ("GET", LIST_URL),
-            ("GET", LIST_URL),
-            *(("GET", ad.url) for ad in FIXTURE_ADS),
-            ("GET", SITE_WIDE_SEARCH_URL),
-        ]
-        assert app.sslv.requested()[: len(expected)] == expected
+        list_scrape = [LIST_URL, LIST_URL, *(ad.url for ad in FIXTURE_ADS)]
+        search_ads, _ = fixture_list_rows(html=SEARCH_HTML)
+        search_scrape = [SITE_WIDE_SEARCH_URL, *(ad.url for ad in search_ads)]
+        methods, requested_urls = zip(*app.sslv.requested(), strict=True)
+        assert set(methods) == {"GET"}
+        # The two took turns, and each kept its order. Some ads are in both.
+        assert Counter(requested_urls) == Counter(list_scrape + search_scrape)
+        assert is_in_order(part=list_scrape, whole=requested_urls)
+        assert is_in_order(part=search_scrape, whole=requested_urls)
         for request in app.sslv.requests:
             assert "cookie" not in request.headers, request.url
             assert request.headers["user-agent"] == app.settings.SSLV_USER_AGENT

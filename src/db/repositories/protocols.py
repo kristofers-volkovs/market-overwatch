@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Protocol
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,15 +14,16 @@ from src.db.models import (
     Scan,
     ScanStatus,
     Snapshot,
+    StoredError,
     StoredProduct,
 )
 
 
-class RepositoryProtocol[ModelType: Base](Protocol):
+class RepositoryProtocol[ModelType: Base, IdType = int](Protocol):
     async def add(self, *, session: AsyncSession, instance: ModelType) -> ModelType: ...
 
     async def get_by_id(
-        self, *, session: AsyncSession, row_id: int
+        self, *, session: AsyncSession, row_id: IdType
     ) -> ModelType | None: ...
 
 
@@ -59,22 +61,55 @@ class SnapshotRepositoryProtocol(RepositoryProtocol[Snapshot], Protocol):
     ) -> list[tuple[StoredProduct, Snapshot]]: ...
 
 
-class ReadRepositoryProtocol(RepositoryProtocol[Read], Protocol): ...
+class ReadRepositoryProtocol(RepositoryProtocol[Read], Protocol):
+    async def last_read_at(
+        self, *, session: AsyncSession, product_id: int
+    ) -> datetime | None: ...
 
 
 class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):
+    """What changes one scan raises StorageError when the scan is gone or has ended."""
+
+    async def write_progress(
+        self,
+        *,
+        session: AsyncSession,
+        scan_id: int,
+        started_at: datetime,
+        stats: dict[str, Any],
+    ) -> None: ...
+
     async def complete(
         self,
         *,
         session: AsyncSession,
-        scan: Scan,
+        scan_id: int,
         status: ScanStatus,
         stats: dict[str, Any],
+        started_at: datetime,
         finished_at: datetime,
-    ) -> None:
-        """StorageError unless the scan is running."""
-        ...
+    ) -> None: ...
+
+    async def delete_unended(self, *, session: AsyncSession, scan_id: int) -> None: ...
+
+    async def interrupt_unended(
+        self, *, session: AsyncSession, finished_at: datetime
+    ) -> int: ...
+
+    async def count_ended(self, *, session: AsyncSession) -> int: ...
+
+    async def list_ended(
+        self, *, session: AsyncSession, offset: int, limit: int
+    ) -> list[Scan]: ...
 
     async def last_finished_at_by_target(
         self, *, session: AsyncSession, target_ids: Sequence[int]
     ) -> dict[int, datetime]: ...
+
+
+class ErrorRepositoryProtocol(RepositoryProtocol[StoredError, UUID], Protocol):
+    async def count_for_scan(self, *, session: AsyncSession, scan_id: int) -> int: ...
+
+    async def list_for_scan(
+        self, *, session: AsyncSession, scan_id: int, offset: int, limit: int
+    ) -> list[StoredError]: ...

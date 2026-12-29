@@ -1,21 +1,11 @@
 """Text helpers shared by the messages the bot sends."""
 
 import io
+from datetime import datetime
 
 import discord
 
-from src.app import (
-    CsvFile,
-    DuplicateTargetError,
-    FilterFormError,
-    InvalidScrapeTargetError,
-)
-from src.configs import handle_error
-
-FILTERS_NOT_READ_MESSAGE = "Could not read the filters for that category. See the log."
-FILTERS_NOT_APPLIED_MESSAGE = "Could not apply those filters. See the log."
-UNEXPECTED_ERROR_MESSAGE = "Something went wrong. See the log."
-DUPLICATE_TARGET_MESSAGE = "That target is already watched."
+from src.app import CsvFile
 
 # Discord refuses a longer message.
 MAX_MESSAGE_LENGTH = 2000
@@ -30,6 +20,16 @@ def shorten(*, text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1] + "…"
+
+
+def as_code(text: str) -> str:
+    """The text in one line as code: nothing in it is drawn as a link or other markup."""
+    return f"`{' '.join(text.split()).replace('`', "'")}`"
+
+
+def timestamp_text(moment: datetime) -> str:
+    """Date and time, which Discord shows in the reader's own time zone."""
+    return f"<t:{int(moment.timestamp())}:f>"
 
 
 def link_without_preview(*, url: str) -> str:
@@ -61,27 +61,6 @@ def describe_target(*, url: str, search: str, filter_lines: tuple[str, ...]) -> 
             *search_and_filter_parts(search=search, filter_lines=filter_lines),
         ]
     )
-
-
-def target_error_reply(
-    *, error: Exception, url: str | None, filter_error_reply: str
-) -> str:
-    """The owner's reply for an error from /scrape or /overwatch add; filter and unknown errors are logged.
-
-    `filter_error_reply` answers a `FilterFormError`: reading the form or applying the filters.
-    """
-    if isinstance(error, DuplicateTargetError):
-        return DUPLICATE_TARGET_MESSAGE
-    if isinstance(error, InvalidScrapeTargetError):
-        # With no URL given the reason is about the options, not a URL.
-        subject = "that URL" if url is not None else "that"
-        return shorten(
-            text=f"Cannot scrape {subject}: {error.msg}", limit=MAX_MESSAGE_LENGTH
-        )
-    handle_error(error)
-    if isinstance(error, FilterFormError):
-        return filter_error_reply
-    return UNEXPECTED_ERROR_MESSAGE
 
 
 def csv_attachment(*, csv_file: CsvFile) -> discord.File:

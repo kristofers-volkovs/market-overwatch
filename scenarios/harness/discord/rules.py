@@ -22,6 +22,7 @@ BUTTON = 2
 STRING_SELECT = 3
 TEXT_INPUT = 4
 TEXT_DISPLAY = 10
+FILE = 13
 SEPARATOR = 14
 CONTAINER = 17
 
@@ -79,6 +80,7 @@ MAX_CUSTOM_ID_LENGTH = 100
 # Documented: components/reference, for a message with the flag IS_COMPONENTS_V2.
 MAX_LAYOUT_COMPONENTS = 40
 MAX_LAYOUT_TEXT_LENGTH = 4000
+ATTACHMENT_PREFIX = "attachment://"
 MAX_BUTTON_LABEL_LENGTH = 80
 MAX_SELECT_OPTIONS = 25
 MAX_SELECT_PLACEHOLDER_LENGTH = 150
@@ -130,13 +132,15 @@ class DiscordRefusal(Exception):
         )
 
 
-def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
+def check_message(
+    *, payload: Mapping[str, Any], filenames: Collection[str] = ()
+) -> None:
     """Refuse a message as Discord does; every field error is listed at once.
 
     An edit is checked as the whole message it would leave.
     """
     if (payload.get("flags") or 0) & IS_COMPONENTS_V2:
-        check_layout(payload=payload, has_files=has_files)
+        check_layout(payload=payload, filenames=filenames)
         return
     content = payload.get("content") or ""
     rows = payload.get("components") or []
@@ -152,7 +156,7 @@ def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
     )
     # Observed 2026-12-23: whitespace alone is empty.
     # Assumed: an edit that would leave an empty message is refused like a new one.
-    has_body = bool(content.strip() or rows or has_files)
+    has_body = bool(content.strip() or rows or filenames)
     if not has_body:
         raise DiscordRefusal(
             status=BAD_REQUEST,
@@ -161,12 +165,12 @@ def check_message(*, payload: Mapping[str, Any], has_files: bool) -> None:
         )
 
 
-def check_layout(*, payload: Mapping[str, Any], has_files: bool) -> None:
+def check_layout(*, payload: Mapping[str, Any], filenames: Collection[str]) -> None:
     """A message of components only; Discord's answers to a broken rule are unknown."""
     # Documented: components/using-message-components, components/reference
     # Assumed: components inside others count toward the limit.
-    if payload.get("content") or has_files:
-        raise ScenarioHarnessError("a layout has no content and shows no files here")
+    if payload.get("content"):
+        raise ScenarioHarnessError("a layout has no content")
     components = payload.get("components") or []
     if not components:
         raise ScenarioHarnessError("a layout has at least one component")
@@ -181,6 +185,17 @@ def check_layout(*, payload: Mapping[str, Any], has_files: bool) -> None:
         number=sum(len(text) for text in layout_texts(every_component)),
         limit=MAX_LAYOUT_TEXT_LENGTH,
     )
+    shown_files = {
+        attached_filename(component)
+        for component in every_component
+        if component["type"] == FILE
+    }
+    if shown_files != set(filenames):
+        # Documented: a layout shows only the files its components name.
+        raise ScenarioHarnessError(
+            f"the layout shows the files {sorted(shown_files)},"
+            f" but {sorted(filenames)} are attached"
+        )
     seen_custom_ids: set[str] = set()
     for component in components:
         is_container = component["type"] == CONTAINER
@@ -189,12 +204,21 @@ def check_layout(*, payload: Mapping[str, Any], has_files: bool) -> None:
             raise ScenarioHarnessError("a container has at least one component")
         for part in parts:
             require_component_type(
-                component=part, known_types=[TEXT_DISPLAY, SEPARATOR, ACTION_ROW]
+                component=part,
+                known_types=[TEXT_DISPLAY, FILE, SEPARATOR, ACTION_ROW],
             )
             if part["type"] == ACTION_ROW and (
                 errors := message_row_errors(row=part, seen_custom_ids=seen_custom_ids)
             ):
                 raise ScenarioHarnessError(f"a row Discord refuses: {errors}")
+
+
+def attached_filename(component: Mapping[str, Any]) -> str:
+    """Documented: components/reference (File), only an attachment can be named."""
+    url = required_text(source=component["file"], field="url")
+    if not url.startswith(ATTACHMENT_PREFIX):
+        raise ScenarioHarnessError(f"a file component names an attachment, not {url}")
+    return url.removeprefix(ATTACHMENT_PREFIX)
 
 
 def with_nested(

@@ -19,8 +19,13 @@ logger = logging.getLogger(__name__)
 
 
 def build_engine(*, settings: Settings) -> AsyncEngine:
-    """Create the application's async engine; pre-ping replaces stale connections."""
-    return create_async_engine(settings.database_url(), pool_pre_ping=True)
+    """Create the application's async engine; pre-ping replaces stale connections.
+
+    Values stay out of its errors, whose text is saved: they may be a seller's words.
+    """
+    return create_async_engine(
+        settings.database_url(), pool_pre_ping=True, hide_parameters=True
+    )
 
 
 def build_session_factory(*, engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

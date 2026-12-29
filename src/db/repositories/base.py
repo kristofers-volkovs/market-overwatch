@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.db.models import Base
 
 
-class BaseRepository[ModelType: Base]:
+class BaseRepository[ModelType: Base, IdType = int]:
     _model: type[ModelType]
 
     async def add(self, *, session: AsyncSession, instance: ModelType) -> ModelType:
@@ -14,6 +14,6 @@ class BaseRepository[ModelType: Base]:
         return instance
 
     async def get_by_id(
-        self, *, session: AsyncSession, row_id: int
+        self, *, session: AsyncSession, row_id: IdType
     ) -> ModelType | None:
         return await session.get(self._model, row_id)

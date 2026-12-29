@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Awaitable, Callable
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
@@ -42,7 +41,11 @@ type ListCallback = Callable[
 
 SEARCH_URL = "https://www.ss.lv/lv/search-result/sell/?q=rtx+3060"
 URL_ADDED = OverwatchTargetAdded(
-    target_id=7, target_url=URL, search="", filter_lines=()
+    target_id=7,
+    target_url=URL,
+    search="",
+    filter_lines=(),
+    scan_queued=True,
 )
 URL_ADDED_TEXT = (
     f"Target added: <{URL}>. A deep scan of up to 20 pages is queued;"
@@ -53,12 +56,16 @@ UNEXPECTED_TEXT = "Something went wrong. See the log."
 
 
 @pytest.fixture
-def cog(overwatch_service_mock: AsyncMock) -> OverwatchCog:
+def cog(
+    overwatch_service_mock: AsyncMock, error_service_mock: AsyncMock
+) -> OverwatchCog:
     overwatch_service_mock.read_filter_form.return_value = FilterForm(
         target_url=URL, fields=()
     )
     overwatch_service_mock.add_target.return_value = URL_ADDED
-    return OverwatchCog(overwatch_service=overwatch_service_mock)
+    return OverwatchCog(
+        overwatch_service=overwatch_service_mock, error_service=error_service_mock
+    )
 
 
 async def invoke_add(
@@ -112,6 +119,7 @@ class TestAddAtOnce:
             target_url=SEARCH_URL,
             search="rtx 3060",
             filter_lines=(),
+            scan_queued=True,
         )
 
         await invoke_add(cog=cog, interaction=interaction, url=None, search="rtx 3060")
@@ -125,6 +133,23 @@ class TestAddAtOnce:
         assert original_reply(interaction=interaction) == (
             f"Target added: <{SEARCH_URL}>, search rtx 3060. A deep scan of up to"
             " 20 pages is queued; its data will be under /overwatch list."
+        )
+
+    async def test_a_first_scan_that_was_not_queued_is_told(
+        self,
+        cog: OverwatchCog,
+        overwatch_service_mock: AsyncMock,
+        interaction: MagicMock,
+    ) -> None:
+        overwatch_service_mock.add_target.return_value = URL_ADDED.model_copy(
+            update={"scan_queued": False}
+        )
+
+        await invoke_add(cog=cog, interaction=interaction)
+
+        assert original_reply(interaction=interaction) == (
+            f"Target added: <{URL}>. Its first scan could not be queued, see the log."
+            " Press 🔄 below it in /overwatch list."
         )
 
     async def test_form_without_fields_is_added_at_once(
@@ -187,26 +212,22 @@ class TestAddRefusedBeforeThePrompt:
         )
         overwatch_service_mock.add_target.assert_not_awaited()
 
-    async def test_unreadable_form_gets_scrapes_reply_and_is_logged(
+    async def test_unreadable_form_gets_scrapes_reply_and_is_saved(
         self,
         cog: OverwatchCog,
         overwatch_service_mock: AsyncMock,
         interaction: MagicMock,
-        caplog: pytest.LogCaptureFixture,
+        error_service_mock: AsyncMock,
     ) -> None:
-        overwatch_service_mock.read_filter_form.side_effect = FilterFormError(
-            "could not read the filter form"
-        )
+        error = FilterFormError("could not read the filter form")
+        overwatch_service_mock.read_filter_form.side_effect = error
 
-        with caplog.at_level(logging.ERROR):
-            await invoke_add(cog=cog, interaction=interaction)
+        await invoke_add(cog=cog, interaction=interaction)
 
         assert original_reply(interaction=interaction) == (
             "Could not read the filters for that category. See the log."
         )
-        assert "FilterFormError: could not read the filter form" in [
-            record.getMessage() for record in caplog.records
-        ]
+        error_service_mock.save.assert_awaited_once_with(error=error)
         overwatch_service_mock.add_target.assert_not_awaited()
 
     async def test_unexpected_error_has_no_internals(
@@ -255,6 +276,7 @@ class TestAddWithPrompt:
             target_url=URL,
             search="",
             filter_lines=("Cena: max 300", "Stāv.: lietota"),
+            scan_queued=True,
         )
         await invoke_add(cog=cog, interaction=interaction)
         prompt = shown_prompt(interaction=interaction)
@@ -419,15 +441,3 @@ class TestList:
         keyword_arguments = interaction.response.send_message.await_args.kwargs
         assert isinstance(keyword_arguments["view"], OverwatchListView)
         assert keyword_arguments["ephemeral"] is True
-
-    async def test_unexpected_error_has_no_internals(
-        self,
-        cog: OverwatchCog,
-        overwatch_service_mock: AsyncMock,
-        interaction: MagicMock,
-    ) -> None:
-        overwatch_service_mock.list_targets.side_effect = RuntimeError("secret")
-
-        await invoke_list(cog=cog, interaction=interaction)
-
-        assert sent_reply(interaction=interaction) == UNEXPECTED_TEXT

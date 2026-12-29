@@ -12,7 +12,7 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
     2. Invoke /ping.
     """
     async with app.step(
-        "1. boot: database migrated, /ping, /scrape and /overwatch registered for the guild"
+        "1. boot: database migrated, the commands registered for the guild"
     ):
         async with app.session_factory() as session:
             assert (
@@ -24,6 +24,7 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
             "ping",
             "scrape",
             "overwatch",
+            "workers",
         ]
         ping = commands[0]
         assert ping["description"] == "Check the bot, database and migration state."

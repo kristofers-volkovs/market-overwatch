@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Awaitable, Callable
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
@@ -48,8 +47,10 @@ def scrape_service_mock(mocker: MockerFixture) -> AsyncMock:
 
 
 @pytest.fixture
-def cog(scrape_service_mock: AsyncMock) -> ScrapeCog:
-    return ScrapeCog(scrape_service=scrape_service_mock)
+def cog(scrape_service_mock: AsyncMock, error_service_mock: AsyncMock) -> ScrapeCog:
+    return ScrapeCog(
+        scrape_service=scrape_service_mock, error_service=error_service_mock
+    )
 
 
 async def invoke_scrape(
@@ -270,6 +271,20 @@ class TestStartWithoutPrompt:
             " The CSV will be posted in this channel when its turn comes."
         )
 
+    async def test_reply_beside_other_scans_says_it_may_take_longer(
+        self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
+    ) -> None:
+        scrape_service_mock.start_scrape.return_value = ScrapeStarted(
+            target_url=URL, pages=1, estimated_seconds=62.0, other_scans_running=2
+        )
+
+        await invoke_scrape(cog=cog, interaction=interaction)
+
+        assert original_reply(interaction=interaction) == (
+            f"Scrape started: <{URL}>, 1 page(s), about 1 min, longer while 2 other"
+            " scan(s) run. The CSV will be posted in this channel."
+        )
+
     async def test_estimate_is_at_least_one_minute(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock
     ) -> None:
@@ -387,25 +402,21 @@ class TestFilterPrompt:
         scrape_service_mock: AsyncMock,
         interaction: MagicMock,
         component_interaction: MagicMock,
-        caplog: pytest.LogCaptureFixture,
+        error_service_mock: AsyncMock,
     ) -> None:
         with_fields(service_mock=scrape_service_mock)
-        scrape_service_mock.start_scrape.side_effect = FilterFormError(
-            "the filters could not be applied"
-        )
+        error = FilterFormError("the filters could not be applied")
+        scrape_service_mock.start_scrape.side_effect = error
         await invoke_scrape(cog=cog, interaction=interaction)
 
-        with caplog.at_level(logging.ERROR):
-            await shown_prompt(interaction=interaction).confirm(
-                interaction=component_interaction
-            )
+        await shown_prompt(interaction=interaction).confirm(
+            interaction=component_interaction
+        )
 
         assert confirm_reply(interaction=component_interaction) == (
             "Could not apply those filters. See the log."
         )
-        assert "FilterFormError: the filters could not be applied" in [
-            record.getMessage() for record in caplog.records
-        ]
+        error_service_mock.save.assert_awaited_once_with(error=error)
 
     async def test_unexpected_error_at_start_has_no_internals(
         self,
@@ -471,23 +482,19 @@ class TestRefusals:
         )
         scrape_service_mock.start_scrape.assert_not_awaited()
 
-    async def test_failed_form_is_logged(
+    async def test_failed_form_is_saved(
         self,
         cog: ScrapeCog,
         scrape_service_mock: AsyncMock,
         interaction: MagicMock,
-        caplog: pytest.LogCaptureFixture,
+        error_service_mock: AsyncMock,
     ) -> None:
-        scrape_service_mock.read_filter_form.side_effect = FilterFormError(
-            "could not read the filter form"
-        )
+        error = FilterFormError("could not read the filter form")
+        scrape_service_mock.read_filter_form.side_effect = error
 
-        with caplog.at_level(logging.ERROR):
-            await invoke_scrape(cog=cog, interaction=interaction)
+        await invoke_scrape(cog=cog, interaction=interaction)
 
-        assert "FilterFormError: could not read the filter form" in [
-            record.getMessage() for record in caplog.records
-        ]
+        error_service_mock.save.assert_awaited_once_with(error=error)
 
     async def test_unexpected_error_reply_has_no_internals(
         self, cog: ScrapeCog, scrape_service_mock: AsyncMock, interaction: MagicMock

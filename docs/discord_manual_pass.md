@@ -52,7 +52,7 @@ Pictures in `test_scrape_with_filters_and_search/`: `03-Stāv-lietota-and-Cena-m
 
 ## 3. The command menu and a refused link
 
-1. Type `/` and look for the bot's commands, then type on to `/overwatch`. There is no picture of the menu. Expected: `/ping`, `/scrape`, `/overwatch add` and `/overwatch list`, each with its description.
+1. Type `/` and look for the bot's commands, then type on to `/overwatch`. There is no picture of the menu. Expected: `/ping`, `/scrape`, `/overwatch add`, `/overwatch list`, `/workers running` and `/workers history`, each with its description.
 2. Pick `/scrape`. Expected: `url`, `search` and `pages` are offered, none of them filled in for you. With `pages` at `99` Discord does not send the command.
 3. Send `/scrape url:https://example.com/lv/x/`. The bot answers `Cannot scrape that URL: not an https://www.ss.lv URL`.
 
@@ -75,7 +75,20 @@ Pictures in `test_overwatch_target/`: `04-overwatch-list-shows-the-target-with-i
 - The last scan is a full date with the time, in your time zone.
 - The box of the question has a red edge, and its **Stop watching** button is red.
 
-## 5. An optional select (open question)
+## 5. The scans and an error
+
+1. Send `/scrape` with the link of section 1 and `pages:5`, press **Start**, then send `/workers running`. Press **Refresh** a few times: the numbers rise in the same message.
+2. Stop the network for a minute, for example by turning Wi-Fi off, then turn it on again. **Refresh** until the scan has a button with its number of errors. Retries come first, so this takes about a minute.
+3. Press that button. A second message lists the errors.
+4. Press **View**, then **Back**, then **Back** again. The second message is gone, the first still there.
+5. Once the scan is done, `/workers history` shows it at the top.
+
+Pictures in `test_workers/`. Look at:
+
+- The trace is in a grey box, or in an attached file when it is long. After **Back** the file is gone.
+- The second **Back** really removes a message that only you can see (nobody has checked that yet).
+
+## 6. An optional select (open question)
 
 Nobody knows what Discord does here, and the look-alike refuses to guess, so there are no pictures of it. `test_scrape_typed_columns/01-rooms-from-2-to-4-are-picked-in-two-selects.png` shows the prompt after two plain picks and **Set**.
 
@@ -93,7 +106,7 @@ Nobody knows what Discord does here, and the look-alike refuses to guess, so the
 
 Anything else, such as an error under the message: write down what you saw.
 
-## 6. When the bot does not answer
+## 7. When the bot does not answer
 
 Only once the target is removed and nothing is being scanned. There are no pictures.
 

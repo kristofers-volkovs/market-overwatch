@@ -117,9 +117,9 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
     7. One row's price changed on the served filtered page, scan icon: N + 1
        snapshots, one detail request for that ad; its newest read points at
        the new snapshot, its first snapshot still holds the old price.
-    8. A scan held at ss.lv, then /scrape search:rtx 3060: queued behind that
+    8. A scan held at ss.lv, then /scrape search:rtx 3060: it starts beside that
        scan. Released, the CSV arrives; the tables hold what the scan wrote
-       (N reads, one scan row) and nothing of the scrape.
+       (N reads, one scan row) and of the scrape only its scan row.
     9. Stop icon on a new list: the question, in its place.
     10. Keep it: the list again; Stop watching, twice: the empty list, no buttons. The
        target is marked deleted, its products, snapshots, reads and scans stay.
@@ -331,14 +331,12 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         )
         assert newest_read_snapshot_id == new_snapshot_id
 
-    async with app.step(
-        "8. /scrape waits behind a scan, posts its CSV, writes nothing"
-    ):
+    async with app.step("8. /scrape runs beside a scan, posts its CSV, stores no ads"):
         counts_before = await table_counts(app=app)
         app.sslv.pause()
         await listing.click(label="🔄")
         reply = await run_scrape(app=app, search="rtx 3060")
-        assert reply.content.startswith("Scrape queued behind 1 scan(s): ")
+        assert "longer while 1 other scan(s) run" in reply.content
         app.sslv.resume()
         message = await app.owner.next_channel_message()
         [filename] = message.files
@@ -347,7 +345,7 @@ async def test_overwatch_target(app: ScenarioApp) -> None:
         assert await table_counts(app=app) == {
             **counts_before,
             "reads": counts_before["reads"] + AD_COUNT,
-            "scans": counts_before["scans"] + 1,
+            "scans": counts_before["scans"] + 2,
         }
 
     async with app.step("9. the stop icon asks first"):

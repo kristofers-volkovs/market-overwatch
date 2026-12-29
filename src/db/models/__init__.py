@@ -3,11 +3,13 @@
 from src.db.models.base import Base
 from src.db.models.overwatch_target import OverwatchTarget
 from src.db.models.read import Read
-from src.db.models.scan import Scan, ScanKind, ScanStatus
+from src.db.models.scan import UNENDED_STATUSES, Scan, ScanKind, ScanStatus
 from src.db.models.snapshot import Snapshot
+from src.db.models.stored_error import StoredError
 from src.db.models.stored_product import StoredProduct
 
 __all__ = [
+    "UNENDED_STATUSES",
     "Base",
     "OverwatchTarget",
     "Read",
@@ -15,5 +17,6 @@ __all__ = [
     "ScanKind",
     "ScanStatus",
     "Snapshot",
+    "StoredError",
     "StoredProduct",
 ]

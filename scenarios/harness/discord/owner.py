@@ -175,12 +175,13 @@ class PageSession:
     async def __wait_until_no_longer_thinking(
         self, *, message_id: int, action: str
     ) -> None:
-        def filled_reply() -> Message | None:
-            message = self.look_alike_page.message(message_id)
-            return None if message.loading else message
+        def is_filled() -> bool | None:
+            if not self.look_alike_page.has_message(message_id):
+                return True  # the bot deleted it
+            return None if self.look_alike_page.message(message_id).loading else True
 
         await self.wait_for(
-            filled_reply,
+            is_filled,
             name=action,
             missing='still "thinking", no answer',
             timeout_seconds=REPLY_TIMEOUT_SECONDS,
@@ -234,6 +235,20 @@ class ShownMessage:
         """How the bot answered the action that returned this; None without one."""
         return self.__callback_type
 
+    async def wait_until_deleted(self) -> None:
+        """The bot deletes a message only after it has answered the click."""
+        await self.__session.wait_for(
+            lambda: (
+                None if self.__session.look_alike_page.has_message(self.__id) else 1
+            ),
+            name=f"message {self.__id}",
+            missing="it was not deleted",
+            timeout_seconds=REPLY_TIMEOUT_SECONDS,
+        )
+        await self.__session.wait_until_drawn()
+        if await self.__node.count():
+            raise ScenarioHarnessError("the page still shows the deleted message")
+
     @property
     def content(self) -> str:
         """As the bot sent it, from the server."""
@@ -259,7 +274,9 @@ class ShownMessage:
     async def text(self) -> str:
         """As the page shows it: the text, marks of link previews and attachments."""
         await self.__session.wait_until_drawn()
-        shown = await self.__node.locator(".body, .text-display").all_inner_texts()
+        shown = await self.__node.locator(
+            ".body, .text-display, .components .attachment"
+        ).all_inner_texts()
         return "\n".join(filter(None, shown))
 
     async def has_components(self) -> bool:

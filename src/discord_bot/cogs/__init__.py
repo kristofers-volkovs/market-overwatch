@@ -3,5 +3,6 @@
 from src.discord_bot.cogs.overwatch import OverwatchCog
 from src.discord_bot.cogs.scrape import ScrapeCog
 from src.discord_bot.cogs.status import StatusCog
+from src.discord_bot.cogs.workers import WorkersCog
 
-__all__ = ["OverwatchCog", "ScrapeCog", "StatusCog"]
+__all__ = ["OverwatchCog", "ScrapeCog", "StatusCog", "WorkersCog"]

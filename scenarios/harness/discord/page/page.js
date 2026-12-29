@@ -8,6 +8,7 @@ const BUTTON = 2;
 const STRING_SELECT = 3;
 const TEXT_INPUT = 4;
 const TEXT_DISPLAY = 10;
+const FILE = 13;
 const SEPARATOR = 14;
 const CONTAINER = 17;
 const ACTION_ROW = 1;
@@ -25,6 +26,7 @@ const INTEGER_OPTION = 4;
 const SUPPRESS_EMBEDS = 1 << 2;
 const EPHEMERAL = 1 << 6;
 const LOADING = 1 << 7;
+const IS_COMPONENTS_V2 = 1 << 15;
 
 const GROUPING_MILLISECONDS = 7 * 60 * 1000;
 const NEAR_BOTTOM_PIXELS = 40;
@@ -176,6 +178,12 @@ function showNames() {
 
 /** Only changed entries are replaced, so a control about to be clicked stays in place. */
 function showEntries() {
+  const shownIds = new Set(state.entries.map((entry) => entry.id));
+  for (const [entryId, { node }] of drawnEntries) {
+    if (shownIds.has(entryId)) continue;
+    node.remove();
+    drawnEntries.delete(entryId);
+  }
   state.entries.forEach((entry, index) => {
     const grouped = continuesGroup(entry, state.entries[index - 1]);
     const source = JSON.stringify([entry, grouped]);
@@ -266,7 +274,9 @@ function drawBody(message) {
     body.append(content);
     if (!(message.flags & SUPPRESS_EMBEDS)) body.append(...drawPreviewMarks(content));
   }
-  body.append(...message.attachments.map(drawAttachment));
+  const isLayout = Boolean(message.flags & IS_COMPONENTS_V2);
+  // A layout shows its files where a component names them.
+  if (!isLayout) body.append(...message.attachments.map(drawAttachment));
   return body;
 }
 
@@ -306,7 +316,7 @@ function drawEphemeralNote() {
 
 function drawComponents(message) {
   const drawnComponents = message.components.map((component) =>
-    drawComponent(component, message.id),
+    drawComponent(component, message),
   );
   return element(
     "div",
@@ -316,23 +326,25 @@ function drawComponents(message) {
 }
 
 /** A row, or a part of a layout; what is in a row is drawn by drawRowComponent. */
-function drawComponent(component, messageId) {
+function drawComponent(component, message) {
   switch (component.type) {
     case ACTION_ROW:
       return element(
         "div",
         { className: "row" },
-        ...component.components.map((nested) => drawRowComponent(nested, messageId)),
+        ...component.components.map((nested) => drawRowComponent(nested, message.id)),
       );
     case TEXT_DISPLAY:
       return element("div", { className: "text-display" }, ...drawLines(component.content));
+    case FILE:
+      return drawAttachment(attachmentNamed(component.file.url, message));
     case SEPARATOR:
       return element("hr", { className: "separator" });
     case CONTAINER: {
       const container = element(
         "div",
         { className: "container" },
-        ...component.components.map((nested) => drawComponent(nested, messageId)),
+        ...component.components.map((nested) => drawComponent(nested, message)),
       );
       const colour = (component.accent_color ?? 0).toString(16).padStart(6, "0");
       container.style.borderLeftColor = `#${colour}`;
@@ -343,14 +355,34 @@ function drawComponent(component, messageId) {
   }
 }
 
+function attachmentNamed(url, message) {
+  const filename = url.replace("attachment://", "");
+  return message.attachments.find((attachment) => attachment.filename === filename);
+}
+
 const LINE_STYLES = [
   { start: "### ", className: "heading-3" },
   { start: "## ", className: "heading-2" },
   { start: "-# ", className: "subtext" },
 ];
 
-/** The lines of a layout's text, headings and small text by how they start. */
+const CODE_BLOCK = /```\n([\s\S]*?)\n```/;
+
+/** The lines of a layout's text and its code blocks, in which nothing is Markdown. */
 function drawLines(text) {
+  const block = CODE_BLOCK.exec(text);
+  if (!block) return drawMarkdownLines(text);
+  const before = text.slice(0, block.index).replace(/\n$/, "");
+  const after = text.slice(block.index + block[0].length).replace(/^\n/, "");
+  return [
+    ...(before ? drawMarkdownLines(before) : []),
+    element("pre", { className: "code-block" }, block[1]),
+    ...(after ? drawLines(after) : []),
+  ];
+}
+
+/** Headings and small text are told by how a line starts. */
+function drawMarkdownLines(text) {
   return text.split("\n").map((line) => {
     const style = LINE_STYLES.find(({ start }) => line.startsWith(start));
     const shown = style ? line.slice(style.start.length) : line;

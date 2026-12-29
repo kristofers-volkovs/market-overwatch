@@ -6,6 +6,8 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import (
@@ -26,6 +28,7 @@ from src.db import (
     ScanKind,
     ScanStatus,
     Snapshot,
+    StoredError,
     StoredProduct,
     run_migrations,
 )
@@ -40,10 +43,20 @@ TARGET = ScanTarget(
     payload={},
 )
 
+# As `ScanLabel` of TARGET is stored.
+TARGET_LABEL: dict[str, Any] = {
+    "source": TARGET.source,
+    "category_path": TARGET.category_path,
+    "target_url": TARGET.display_url,
+    "search": "",
+    "filter_lines": [],
+}
+
 type AddStoredTarget = Callable[..., Awaitable[OverwatchTarget]]
 type AddStoredProduct = Callable[..., Awaitable[StoredProduct]]
 type AddStoredSnapshot = Callable[..., Awaitable[Snapshot]]
 type AddStoredScan = Callable[..., Awaitable[Scan]]
+type AddStoredError = Callable[..., Awaitable[StoredError]]
 type AddStoredRead = Callable[..., Awaitable[Read]]
 
 
@@ -180,18 +193,43 @@ def add_stored_scan(session: AsyncSession) -> AddStoredScan:
         target: OverwatchTarget | None,
         status: ScanStatus = ScanStatus.RUNNING,
         finished_at: datetime | None = None,
+        stats: dict[str, Any] | None = None,
     ) -> Scan:
         scan = Scan(
             target_id=None if target is None else target.id,
+            label=TARGET_LABEL,
             kind=ScanKind.DEEP,
             status=status,
-            stats={},
+            stats=stats or {},
             started_at=FIXED_NOW,
             finished_at=finished_at,
         )
         session.add(scan)
         await session.flush()
         return scan
+
+    return add
+
+
+@pytest.fixture
+def add_stored_error(session: AsyncSession) -> AddStoredError:
+    async def add(
+        *,
+        scan: Scan | None,
+        message: str = "HTTP 404",
+        created_at: datetime = FIXED_NOW,
+    ) -> StoredError:
+        error = StoredError(
+            id=uuid4(),
+            scan_id=None if scan is None else scan.id,
+            error_type="SslvError",
+            message=message,
+            stack_trace="Traceback of the error",
+            created_at=created_at,
+        )
+        session.add(error)
+        await session.flush()
+        return error
 
     return add
 

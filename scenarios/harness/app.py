@@ -30,18 +30,17 @@ from scenarios.harness.discord_py import (
 from scenarios.harness.errors import ScenarioHarnessError
 from scenarios.harness.fake_sslv import FakeSslvSite
 from scenarios.harness.ids import GUILD_ID, SCENARIO_DATABASE_NAME
+from scenarios.harness.scan_workers import wait_for_scans_to_end
 from scenarios.harness.steps import (
     ScenarioSteps,
     empty_directory,
     write_recorded_messages,
 )
 from scenarios.harness.video import SILENT_NARRATOR, VideoNarrator, record_video
-from src.app import SCAN_QUEUE_TASK_NAME
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
 
-SCANS_END_TIMEOUT_SECONDS = 5.0
 CONNECT_TIMEOUT_SECONDS = 10.0
 HANDLERS_END_TIMEOUT_SECONDS = 5.0
 
@@ -56,15 +55,11 @@ class BootedApp:
     command_errors: list[Exception]  # causes of errors from the command tree
 
     async def wait_for_scans_to_end(self) -> None:
-        """Wait until the scan queue is done, past its last channel message."""
-        unfinished = await wait_for_tasks(
-            name_prefixes=(SCAN_QUEUE_TASK_NAME,),
-            timeout_seconds=SCANS_END_TIMEOUT_SECONDS,
-        )
-        if unfinished:
-            raise ScenarioHarnessError(
-                f"the scans did not end within {SCANS_END_TIMEOUT_SECONDS} seconds"
-            )
+        """Wait until no scan runs or waits, past the last channel message of any."""
+        try:
+            await wait_for_scans_to_end()
+        except TimeoutError:
+            raise ScenarioHarnessError("the scans did not end in time") from None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

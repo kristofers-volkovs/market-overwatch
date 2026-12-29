@@ -3,11 +3,12 @@
 import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import Protocol, assert_never
+from typing import Any, Protocol, assert_never
 
 import discord
 
 from src.app import (
+    ErrorService,
     FilterForm,
     FilterInputError,
     build_choice_value,
@@ -17,6 +18,7 @@ from src.app import (
     filter_line,
 )
 from src.discord_bot.callback_button import CallbackButton
+from src.discord_bot.error_reply import answer_unexpected_error
 from src.discord_bot.formatting import (
     MAX_MESSAGE_LENGTH,
     link_without_preview,
@@ -53,9 +55,11 @@ class FilterPrompt(discord.ui.View):
         confirm_label: str,
         submit_filters: SubmitFilters,
         already_confirmed_reply: str,
+        error_service: ErrorService,
         pages: int | None = None,
     ) -> None:
         super().__init__(timeout=FILTER_PROMPT_TIMEOUT_SECONDS)
+        self.__error_service = error_service
         self.__target_url = form.target_url
         self.__pages = pages
         self.__submit_filters = submit_filters
@@ -93,6 +97,23 @@ class FilterPrompt(discord.ui.View):
                 self.__already_confirmed_reply, ephemeral=True
             )
         return not self.__confirmed
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        error: Exception,
+        _item: discord.ui.Item[Any],
+        /,
+    ) -> None:
+        await self.answer_error(interaction=interaction, error=error)
+
+    async def answer_error(
+        self, *, interaction: discord.Interaction[discord.Client], error: Exception
+    ) -> None:
+        """Also for the modals and pickers opened from here."""
+        await answer_unexpected_error(
+            interaction=interaction, error=error, error_service=self.__error_service
+        )
 
     @property
     def chosen(self) -> tuple[FilterValue, ...]:
@@ -241,6 +262,7 @@ async def submit_or_prompt_for_filters(
     confirm_label: str,
     submit_filters: SubmitFilters,
     already_confirmed_reply: str,
+    error_service: ErrorService,
     pages: int | None = None,
 ) -> None:
     """Submit at once when the form has no fields, else edit the deferred reply into the filter message."""
@@ -255,6 +277,7 @@ async def submit_or_prompt_for_filters(
         confirm_label=confirm_label,
         submit_filters=submit_filters,
         already_confirmed_reply=already_confirmed_reply,
+        error_service=error_service,
     )
     await interaction.edit_original_response(content=prompt.render(), view=prompt)
 
@@ -282,14 +305,30 @@ class AddFilterSelect(discord.ui.Select[discord.ui.View]):
         )
 
 
-class RangeModal(discord.ui.Modal):
+class FieldModal(discord.ui.Modal):
+    """A window for one field's value, opened from the filter message."""
+
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
         super().__init__(
             title=shorten(text=field.label, limit=MAX_MODAL_TITLE_LENGTH),
             timeout=prompt.timeout,
         )
-        self.__prompt = prompt
-        self.__field = field
+        self._prompt = prompt
+        self._field = field
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        error: Exception,
+        _item: discord.ui.Item[Any] | None = None,
+        /,
+    ) -> None:
+        await self._prompt.answer_error(interaction=interaction, error=error)
+
+
+class RangeModal(FieldModal):
+    def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
+        super().__init__(prompt=prompt, field=field)
         self.__minimum: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             label="Minimum", required=False
         )
@@ -302,24 +341,19 @@ class RangeModal(discord.ui.Modal):
     async def on_submit(
         self, interaction: discord.Interaction[discord.Client], /
     ) -> None:
-        await self.__prompt.range_submitted(
+        await self._prompt.range_submitted(
             interaction=interaction,
-            field=self.__field,
+            field=self._field,
             minimum=self.__minimum.value,
             maximum=self.__maximum.value,
         )
 
 
-class TextModal(discord.ui.Modal):
+class TextModal(FieldModal):
     """One input: a `text` field's value or part of a long `choice` field's option."""
 
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
-        super().__init__(
-            title=shorten(text=field.label, limit=MAX_MODAL_TITLE_LENGTH),
-            timeout=prompt.timeout,
-        )
-        self.__prompt = prompt
-        self.__field = field
+        super().__init__(prompt=prompt, field=field)
         self.__text: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             label=shorten(text=field.label, limit=MAX_INPUT_LABEL_LENGTH)
         )
@@ -328,16 +362,33 @@ class TextModal(discord.ui.Modal):
     async def on_submit(
         self, interaction: discord.Interaction[discord.Client], /
     ) -> None:
-        await self.__prompt.text_submitted(
-            interaction=interaction, field=self.__field, text=self.__text.value
+        await self._prompt.text_submitted(
+            interaction=interaction, field=self._field, text=self.__text.value
         )
 
 
-class ChoicePicker(discord.ui.View):
+class FieldPicker(discord.ui.View):
+    """Dropdowns for one field's value, in place of the filter message."""
+
+    def __init__(self, *, prompt: FilterPrompt) -> None:
+        super().__init__(timeout=prompt.timeout)
+        self._prompt = prompt
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction[discord.Client],
+        error: Exception,
+        _item: discord.ui.Item[Any],
+        /,
+    ) -> None:
+        await self._prompt.answer_error(interaction=interaction, error=error)
+
+
+class ChoicePicker(FieldPicker):
     """A dropdown of a small `choice` field's options that applies on pick, with Back."""
 
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
-        super().__init__(timeout=prompt.timeout)
+        super().__init__(prompt=prompt)
         self.add_item(ChoiceSelect(prompt=prompt, field=field))
         self.add_item(CallbackButton(label="Back", on_click=prompt.show_filters))
 
@@ -357,12 +408,11 @@ class ChoiceSelect(discord.ui.Select[discord.ui.View]):
         )
 
 
-class RangeChoicePicker(discord.ui.View):
+class RangeChoicePicker(FieldPicker):
     """Minimum and maximum dropdowns of a `range_choice` field, applied on Set, with Back."""
 
     def __init__(self, *, prompt: FilterPrompt, field: FilterField) -> None:
-        super().__init__(timeout=prompt.timeout)
-        self.__prompt = prompt
+        super().__init__(prompt=prompt)
         self.__field = field
         if len(field.choices) > MAX_SELECT_OPTIONS:
             logger.warning(
@@ -391,7 +441,7 @@ class RangeChoicePicker(discord.ui.View):
     async def __submit_picked_range(
         self, *, interaction: discord.Interaction[discord.Client]
     ) -> None:
-        await self.__prompt.range_submitted(
+        await self._prompt.range_submitted(
             interaction=interaction,
             field=self.__field,
             minimum=self.__minimum.picked,

@@ -1,9 +1,12 @@
+import json
 import logging
+import traceback
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
-from src.configs import error_context, handle_error
+from src.configs import error_context, handle_error, render_error
 from src.db import StorageError
 
 TEST_FILE_NAME = Path(__file__).name
@@ -116,3 +119,74 @@ class TestHandleError:
             "StorageError: never raised"
         ]
         assert trace_record(caplog).levelno == logging.DEBUG
+
+    def test_the_id_an_error_is_saved_under_opens_the_first_line(
+        self, caplog: pytest.LogCaptureFixture, storage_error: StorageError
+    ) -> None:
+        handle_error(storage_error, error_id=UUID(int=7))
+
+        first, second, *_ = error_records(caplog)
+        assert first.getMessage() == (
+            "[00000000-0000-0000-0000-000000000007] StorageError: database unreachable"
+        )
+        assert second.getMessage() == "  while starting app"
+
+
+class TestRenderError:
+    def test_names_no_home_directory(self) -> None:
+        with pytest.raises(json.JSONDecodeError) as raised:
+            json.loads("{")
+
+        rendered = render_error(raised.value)
+
+        assert "json/decoder.py" in rendered
+        assert str(Path.home()) not in rendered
+
+    @pytest.mark.parametrize(
+        ("home", "text", "shown"),
+        [
+            ("/home/ann", "no '/home/ann/x'", "no '~/x'"),
+            ("/home/ann", "path=/home/ann", "path=~"),
+            ("/home/ann", "/home/anna/x", "/home/anna/x"),
+            ("/app", "src/app/x.py and /app/x", "src/app/x.py and ~/x"),
+            ("/", "https://www.ss.lv/a.html", "https://www.ss.lv/a.html"),
+        ],
+    )
+    def test_an_errors_own_text_and_notes_name_no_home_directory(
+        self, monkeypatch: pytest.MonkeyPatch, home: str, text: str, shown: str
+    ) -> None:
+        monkeypatch.setenv("HOME", home)
+        error = StorageError(text)
+        error.add_note(f"reading {text}")
+
+        rendered = render_error(error)
+
+        assert rendered.startswith(f"StorageError: {shown}\n  while reading {shown}\n")
+
+    def test_the_project_is_cut_only_from_the_start_of_a_path(
+        self, monkeypatch: pytest.MonkeyPatch, storage_error: StorageError
+    ) -> None:
+        """In Docker the project is `/app`, and `src/app/` is in most paths."""
+        monkeypatch.setattr("src.configs.exceptions.PROJECT_DIRECTORY", Path("/app"))
+        monkeypatch.setattr(
+            traceback,
+            "format_exception",
+            lambda _error: ['  File "/app/src/app/scan_pool.py", line 1\n'],
+        )
+
+        assert 'File "src/app/scan_pool.py", line 1' in render_error(storage_error)
+
+    def test_has_the_logged_chain_and_every_traceback(
+        self, storage_error: StorageError
+    ) -> None:
+        chain, _, trace = render_error(storage_error).partition("\n\n")
+
+        assert chain.splitlines() == [
+            "StorageError: database unreachable",
+            "  while starting app",
+            "  while waiting for PostgreSQL | attempts=2",
+            "  caused by [1] OSError: connection refused",
+            "    while connecting | host=db",
+        ]
+        assert trace.count("Traceback (most recent call last)") == 2
+        assert 'File "tests/configs/test_handle_error.py", line' in trace
