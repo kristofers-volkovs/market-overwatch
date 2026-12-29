@@ -2,6 +2,8 @@
 
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -33,6 +35,19 @@ FINDINGS = TypeAdapter(list[NumberedFinding])
 DECISIONS = TypeAdapter(dict[str, Decision])
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReviewSession:
+    """One reviewer with one prompt."""
+
+    reviewer: Reviewer
+    pass_name: str
+    prompt: str
+
+    @property
+    def title(self) -> str:
+        return f"{self.pass_name} by `{self.reviewer.model}`"
+
+
 class ReviewStep:
     def __init__(
         self,
@@ -61,14 +76,9 @@ class ReviewStep:
             if len(rounds) == MAXIMUM_ROUNDS:
                 return
         since = rounds[-1].commit if rounds else self.__state.review_since
-        next_round = ReviewRound(
-            number=len(rounds) + 1,
-            since=since,
-            commit=commit,
-            reviewer_models=[reviewer.model for reviewer in self.__reviewers],
-        )
+        next_round = ReviewRound(number=len(rounds) + 1, since=since, commit=commit)
         findings = self.__review(next_round, earlier_rounds=results)
-        # Only now: a round whose reviewer failed starts over.
+        # Only now: a round with a part nobody reviewed starts over.
         self.__state.rounds.append(next_round)
         if findings:
             raise ActionNeededError(self.__ask_for_decisions(next_round))
@@ -82,57 +92,65 @@ class ReviewStep:
     def __review(
         self, review_round: ReviewRound, *, earlier_rounds: Sequence[RoundResult]
     ) -> list[NumberedFinding]:
+        """The findings of all sessions; the round is told who gave a review."""
         directory = self.__round_directory(review_round)
         directory.mkdir(parents=True, exist_ok=True)
+        sessions = self.__sessions(review_round, earlier_rounds=earlier_rounds)
+        run_session = partial(
+            self.__run_session, commit=review_round.commit, directory=directory
+        )
+        with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
+            reviews = list(executor.map(run_session, sessions))
+        given: list[tuple[ReviewSession, Review]] = []
+        missing: list[ReviewSession] = []
+        for session, review in zip(sessions, reviews, strict=True):
+            if review is None:
+                missing.append(session)
+            else:
+                given.append((session, review))
+        unreviewed = {session.pass_name for session in missing} - {
+            session.pass_name for session, _ in given
+        }
+        if unreviewed:
+            raise ActionNeededError(
+                f"nobody reviewed {' and '.join(sorted(unreviewed))}: no reviewer was"
+                f" available. See the logs in {directory}, and run this again later."
+            )
+        review_round.reviewer_models = list(
+            dict.fromkeys(session.reviewer.model for session, _ in given)
+        )
+        review_round.missing_reviews = [session.title for session in missing]
+        for title in review_round.missing_reviews:
+            print(f"SKIPPED: no review of {title}, see {directory}", flush=True)
+        findings = numbered_findings(given, round_number=review_round.number)
+        write_round(directory=directory, findings=findings)
+        return findings
+
+    def __sessions(
+        self, review_round: ReviewRound, *, earlier_rounds: Sequence[RoundResult]
+    ) -> list[ReviewSession]:
+        """Every reviewer with every pass of the round, its change written to a file."""
         is_first = review_round.number == 1
-        difference_path = directory / "change.diff"
+        difference_path = self.__round_directory(review_round) / "change.diff"
         difference_path.write_text(
             self.__difference(
                 review_round, paths=self.__state.review_paths if is_first else []
             ),
             encoding="utf-8",
         )
-        prompts = {
-            review_pass.name: review_prompt(
-                review_pass=review_pass,
-                difference_path=difference_path,
-                earlier_rounds=earlier_rounds,
+        return [
+            ReviewSession(
+                reviewer=reviewer,
+                pass_name=review_pass.name,
+                prompt=review_prompt(
+                    review_pass=review_pass,
+                    difference_path=difference_path,
+                    earlier_rounds=earlier_rounds,
+                ),
             )
             for review_pass in (FIRST_ROUND_PASSES if is_first else LATER_ROUND_PASSES)
-        }
-        sessions = [
-            (reviewer, pass_name, prompt)
-            for pass_name, prompt in prompts.items()
             for reviewer in self.__reviewers
         ]
-
-        def run_session(session: tuple[Reviewer, str, str]) -> Review:
-            reviewer, pass_name, prompt = session
-            return self.__review_once(
-                reviewer=reviewer,
-                prompt=prompt,
-                commit=review_round.commit,
-                files_stem=directory
-                / f"{reviewer.name}-{pass_name}-{review_round.commit[:12]}",
-            )
-
-        with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
-            reviews = list(executor.map(run_session, sessions))
-        found = [
-            (reviewer.name, finding)
-            for (reviewer, _, _), review in zip(sessions, reviews, strict=True)
-            for finding in review.findings
-        ]
-        findings = [
-            NumberedFinding(
-                id=f"{review_round.number}-{number:02}",
-                reviewer=reviewer_name,
-                **finding.model_dump(),
-            )
-            for number, (reviewer_name, finding) in enumerate(found, start=1)
-        ]
-        write_round(directory=directory, findings=findings)
-        return findings
 
     def __difference(self, review_round: ReviewRound, *, paths: Sequence[str]) -> str:
         difference = self.__repository.difference(since=review_round.since, paths=paths)
@@ -143,20 +161,25 @@ class ReviewStep:
             )
         return difference
 
-    def __review_once(
-        self, *, reviewer: Reviewer, prompt: str, commit: str, files_stem: Path
-    ) -> Review:
+    def __run_session(
+        self, session: ReviewSession, *, commit: str, directory: Path
+    ) -> Review | None:
         """One session's findings, kept so that a failed round repeats only the rest."""
+        files_stem = (
+            directory / f"{session.reviewer.name}-{session.pass_name}-{commit[:12]}"
+        )
         kept_path = files_stem.with_suffix(".json")
         if kept_path.exists():
             return Review.model_validate_json(kept_path.read_text(encoding="utf-8"))
         review = review_with(
-            reviewer,
-            prompt=prompt,
+            session.reviewer,
+            prompt=session.prompt,
             directory=self.__repository.directory,
             files_stem=files_stem,
         )
         self.__repository.require_unchanged(commit=commit)
+        if review is None:
+            return None
         kept_path.write_text(review.model_dump_json(indent=2), encoding="utf-8")
         return review
 
@@ -199,6 +222,24 @@ class ReviewStep:
 
     def __round_directory(self, review_round: ReviewRound) -> Path:
         return self.__directory / f"round-{review_round.number}"
+
+
+def numbered_findings(
+    reviews: Sequence[tuple[ReviewSession, Review]], *, round_number: int
+) -> list[NumberedFinding]:
+    found = [
+        (session.reviewer.name, finding)
+        for session, review in reviews
+        for finding in review.findings
+    ]
+    return [
+        NumberedFinding(
+            id=f"{round_number}-{number:02}",
+            reviewer=reviewer_name,
+            **finding.model_dump(),
+        )
+        for number, (reviewer_name, finding) in enumerate(found, start=1)
+    ]
 
 
 def write_round(*, directory: Path, findings: list[NumberedFinding]) -> None:

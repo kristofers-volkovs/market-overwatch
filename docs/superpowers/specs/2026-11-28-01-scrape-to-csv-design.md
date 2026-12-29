@@ -90,7 +90,7 @@ The scrape itself:
 1. Iterate `list_pages` up to `min(pages, 20)`.
 2. For every row, `fetch_product`.
 3. A detail page that still fails after retries: count it, log it, continue. A list page that fails: stop and return what was collected, marked as partial.
-4. Return the products and a `ScanStats` DTO: pages read, rows seen, products fetched, rows skipped by reason, error count with a short message per error, elapsed seconds, partial flag.
+4. Return the products and a `ScanStats` DTO (`ScrapeStats` since 2026-12-24): pages read, rows seen, products fetched, rows skipped by reason, error count with a short message per error, elapsed seconds, partial flag.
 
 It logs one line at start (target, page limit) and one at finish (the stats).
 

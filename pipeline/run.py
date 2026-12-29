@@ -66,6 +66,11 @@ def run_pipeline(
                 model for each in state.rounds for model in each.reviewer_models
             )
         ),
+        missing_reviews=[
+            f"round {each.number}, {missing}"
+            for each in state.rounds
+            for missing in each.missing_reviews
+        ],
     )
     repository.require_unchanged(commit=commit)
     url = PullRequestPublisher(

@@ -86,6 +86,8 @@ As built in chunk 2 the guard is checked twice, in `ScrapeService.describe_filte
 
 ### `/overwatch list`
 
+(Replaced 2026-12-28: see "Changed 2026-12-28" at the end. The mock-up and the button names below are the first version.)
+
 ```
 Overwatch targets, page 1/2
 1. video_card · electronics · https://www.ss.lv/lv/electronics/.../video/sell/
@@ -150,3 +152,16 @@ Where the build departed from this doc, and the builder's calls. Detail: `agent_
 - "Scan N" replies `Deep scan of target N queued.` (`, behind K scan(s)` when others are ahead), or `Target N already has a scan queued or running.` "Remove N" turns the message into a confirmation with Remove and Back; after Remove the list is redrawn, the page clamped.
 - "CSV N" checks the bot's posting permissions first (`missing_posting_permissions_reply`, `discord_bot/permissions.py`), redraws the list to answer the press, then posts `Overwatch CSV, target N: {target} | products C` with the file in the channel. Rows are ordered by product id; filename stem `{source}-{last path segment or "search"}-overwatch-{YYYYmmdd-HHMMSS}`. A row that cannot be typed is logged and left out, with the line `R row(s) could not be built. See the log.`; no row left gives the ephemeral followup `Target N has no products yet.` A failed press is answered by `OverwatchListView.on_error`, as an ephemeral followup when the press was already answered (after the redraw).
 - Scenarios: `scenarios/test_overwatch.py` adds a filtered target, refuses it again, lists it, downloads its CSV, rescans it (reads only), rescans after a price change (one detail page, one snapshot), runs a `/scrape` that writes nothing, and removes the target, checking the tables by SQL. `scenarios/test_scrape.py` now queues a second `/scrape` behind the first instead of expecting a refusal. The harness invokes subcommands (`invoke("overwatch add", ...)`) and reads a sent message's components (`message_sent`); `wait_for_scans_to_end` replaced `wait_for_scrape_to_end`.
+
+## Changed 2026-12-28
+
+By pull requests 1 (review of this chunk) and 2 (the list). Where this section and the text above disagree, this section holds. Detail: "Discord Surface" in `agent_docs/architecture.md`.
+
+- **The list (owner):** the first version was hard to read, its buttons stood in three stacked rows, and nobody could tell what "1" was. Now it is one box; each target has its own buttons right below its text: `CSV`, 🔄 (scan now) and 🗑️ (stop watching), and a line at the end says what they do. There are no target numbers. A target is named after its product class, or its category path when it has none, with the search words before it. `Page P of Q`, `◀ Previous` and `Next ▶` show only with more than one page.
+- **It is a layout** (`discord.ui.LayoutView`): components only, without `content`, at most 40 components and 4000 characters. The caps are now 100 characters for the search words, 80 for the category and 200 for the filters, and a URL over 250 is not linked.
+- **Texts:** 🔄 answers `Scan of {name} ({category path}; {filters}) queued.`, with `, behind K other scan(s)` when there are any, or `... already has a scan queued or running.` 🗑️ asks `Stop watching this target?` with `Stop watching` and `Keep it`. The CSV message begins `Overwatch CSV: {target}`, without a number.
+- **`OverwatchTargetSummary`** has `category_name` and `category_path` in place of `number`, `product_type` and `product_category`.
+- **Renamed, most of it on 2026-12-24:** `OverwatchTargetPage.page` is `page_number`, `TargetCsv.rows_left_out` is `products_left_out`, `scan_target` is `scan_stored_target`, `scan_target_from_row` is `scan_target_from_stored`, `ScanStats` is `ScrapeStats`; the names around the filter form are at the end of the chunk 2 doc. `filter_lines`, `filters_log_text` and `search_log_text` moved to `app/target_text.py`; both CSVs are built by `build_products_csv`.
+- **`ScanQueue.close()` is final:** `submit` raises `RuntimeError` afterwards.
+- **`OverwatchTargetRepository.get_active`** gives a target that is not deleted, or `None`.
+- **Open, reported and not fixed:** after a Discord edit that failed, the list's buttons do nothing until the command is sent again (chunk 5 has the cure in its doc). A filter typed as free text can still be drawn as a link in the list, the filter message and the CSV's description.

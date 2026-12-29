@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,9 @@ URL = "https://github.com/owner/project/pull/7"
 
 
 def summary_of(
-    *decided: tuple[str, Area, Decision], has_unreviewed_commits: bool = False
+    *decided: tuple[str, Area, Decision],
+    has_unreviewed_commits: bool = False,
+    missing_reviews: Sequence[str] = (),
 ) -> ReviewSummary:
     """One round with a finding per title, area and decision."""
     findings = [
@@ -43,6 +46,7 @@ def summary_of(
         has_unreviewed_commits=has_unreviewed_commits,
         tests_failing_on_base=["test_old"],
         reviewer_models=["fake-model"],
+        missing_reviews=missing_reviews,
     )
 
 
@@ -82,6 +86,13 @@ class TestReviewSection:
     def test_unreviewed_fixes_are_said(self) -> None:
         section = review_section(summary_of(has_unreviewed_commits=True))
         assert "Needs your decision" in section
+
+    def test_missing_reviews_are_said(self) -> None:
+        assert "Missing" not in review_section(summary_of())
+        section = review_section(
+            summary_of(missing_reviews=["round 2, fixes by `other-model`"])
+        )
+        assert "**Missing:** round 2, fixes by `other-model`." in section
 
 
 class TestPreExistingSection:

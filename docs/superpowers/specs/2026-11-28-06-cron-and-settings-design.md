@@ -48,6 +48,8 @@ Settings
 [Edit setting ▾]
 ```
 
+(Since 2026-12-28 lists are layouts, see "Discord" in the overview. This message has one select and no buttons per entry, so a plain message does as well; the look-alike draws a select in either. Left to the builder.)
+
 Picking a setting opens a popup with its current value. Input accepts `90m`, `2h`, `1d` or a bare number of minutes. On success the message is redrawn; on a bad value a short error is shown and nothing changes.
 
 ### Scheduler (`src/app`)
@@ -60,8 +62,8 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 4. Deep due: queue a deep scan (20 pages). Otherwise shallow due: queue a shallow scan (1 page). When both are due only the deep scan runs, which is the collision rule.
 5. A target already queued or running is skipped: the scheduler asks the coordinator first and logs nothing for it.
 
-- Since chunk 4 a scan of a stored target is `TargetScanService.scan_stored_target(target_id=, kind=, page_limit=)`, and `ScanKind` already has `shallow` and `deep`; "Scan N" and Add queue `deep` with 20 pages. Every `scans` row has `started_at`. `ScanRepository.last_finished_at_by_target` serves the list's last scan (latest finish, any status); the start-time query above is new. A queued scan of a target removed meanwhile is skipped with no `scans` row. `OverwatchTargetRepository.list_active` gives the targets not deleted, oldest first. `OverwatchService.request_scan` is "Scan N"'s path: always `deep`, and it raises when the target is already queued, so the scheduler needs its own way to queue a kind and a page limit. The deep page limit is `MAX_PAGES` (`app/listing.py`).
-- Add and "Scan N" write `deep` rows like the schedule's, so pressing "Scan N" moves the target's next deep scan a full interval on. (Call: it is a full pass either way.)
+- Since chunk 4 a scan of a stored target is `TargetScanService.scan_stored_target(target_id=, kind=, page_limit=)`, and `ScanKind` already has `shallow` and `deep`; 🔄 in `/overwatch list` and Add queue `deep` with 20 pages. Every `scans` row has `started_at`. `ScanRepository.last_finished_at_by_target` serves the list's last scan (latest finish, any status); the start-time query above is new. A queued scan of a target removed meanwhile is skipped with no `scans` row. `OverwatchTargetRepository.list_active` gives the targets not deleted, oldest first; `get_active` one of them, or `None`. `OverwatchService.request_scan` is the path of 🔄: always `deep`, and it raises when the target is already queued, so the scheduler needs its own way to queue a kind and a page limit. The deep page limit is `MAX_PAGES` (`app/listing.py`).
+- Add and 🔄 write `deep` rows like the schedule's, so pressing 🔄 moves the target's next deep scan a full interval on. (Call: it is a full pass either way.)
 - A scheduled scan posts nothing to the channel, like every scan of a target since chunk 4 (owner, 2026-12-12).
 - A shallow scan writes reads only for the ads on page 1. An ad further down gets no read from it; that says nothing about whether it is still listed.
 - A failed or partial scan counts as done for timing; the target is tried again at the next interval, not immediately. This includes a target whose stored filter ss.lv no longer offers (chunk 4): it fails at every interval until the owner removes it, and each failure is in `/workers history`.
@@ -76,6 +78,7 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 - Scheduler with a fake clock and a mocked coordinator.
 - Settings service: load, edit, validation.
 - Cog: formatting and the edit popup's parsing.
+- A scenario `scenarios/test_settings.py`: a refused value, an accepted one, and a scan that starts because of it. It is what the pipeline's video shows.
 
 ## Owner's check
 
@@ -87,4 +90,4 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 
 ## Left to the builder
 
-How the loop is started and cancelled in `build_app`, (it must stop before the scan queue or pool is closed, so it queues nothing into a closed one), the query shape for latest scan times, wording.
+How the loop is started and cancelled in `build_app` (it must stop before the scan queue or pool is closed: `submit` on a closed `ScanQueue` raises `RuntimeError`), the query shape for latest scan times, wording.

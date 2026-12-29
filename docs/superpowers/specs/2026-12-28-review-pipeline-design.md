@@ -35,4 +35,4 @@ After an agent has built a feature or fixed a bug, the owner wants a pull reques
 - Three rounds at most. A review can always find something more, so the fixes of the last round are handed over as a draft pull request.
 - Unit tests and scenarios run beside each other, which their databases allow.
 - A failing test is tried on the base before it counts against the change.
-- A reviewer that gives no usable answer stops the pipeline. It never counts as "no findings".
+- A reviewer that is not available is skipped for that round and the pipeline goes on (owner, 2026-12-28). It never counts as "no findings": the pull request names the review that is missing. When neither is available the pipeline stops. (Was: any missing review stops it. In the second run Astra's usage limit held everything up for 35 minutes.)

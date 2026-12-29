@@ -33,6 +33,7 @@ class ReviewSummary:
     has_unreviewed_commits: bool
     tests_failing_on_base: Sequence[str]
     reviewer_models: Sequence[str]
+    missing_reviews: Sequence[str]
 
     def decided(self, verdict: Verdict) -> list[NumberedFinding]:
         return [
@@ -91,7 +92,7 @@ def review_section(reviews: ReviewSummary) -> str:
     lines = [
         "## Review",
         "",
-        f"By {models}, separately and in fresh sessions.",
+        f"By {models}, each in fresh sessions of its own.",
         "",
         table_row(headings),
         table_row(["---"] * len(headings)),
@@ -99,6 +100,12 @@ def review_section(reviews: ReviewSummary) -> str:
     for result in reviews.rounds:
         counts = [len(result.decided(verdict)) for verdict in Verdict]
         lines.append(table_row([result.number, len(result.findings), *counts]))
+    if reviews.missing_reviews:
+        lines += [
+            "",
+            f"**Missing:** {'; '.join(reviews.missing_reviews)}. The model was not"
+            " available, so the pipeline went on without it.",
+        ]
     if reviews.has_unreviewed_commits:
         lines += [
             "",
