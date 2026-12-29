@@ -74,7 +74,7 @@ make run
 ## Scheduled scans and `/settings`
 
 - While the app runs, every watched target gets a shallow scan (its first list page) each hour and a deep scan (up to 20 pages) each day. When both are due only the deep one runs. They post nothing; `/workers history` shows them.
-- Times count from the start of the target's last scan, 🔄 and the scan of `/overwatch add` included, as a deep scan. A scan that a stop cut off (`interrupted`) does not count, a restart changes nothing else: at the start each target gets the one scan it is due for by its earlier scans, however long the stop was. A failed scan is not repeated before its next time.
+- Times count from the start of the target's last scan, 🔄 and the scan of `/overwatch add` included, as a deep scan. At a start each target gets the one scan it is due for by its earlier scans, however long the app was stopped; a scan the stop cut off (`interrupted`) does not count. A failed scan is not repeated before its next time.
 - `/settings` shows both intervals. Pick one in "Edit setting" and type `90m`, `2h`, `1d` or a number of minutes, from 1 minute to a year; it applies within half a minute. The deep interval must stay longer than the shallow one.
 
 ## Migrations

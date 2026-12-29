@@ -39,9 +39,11 @@ DEEP_SUMMARY = setting(
 @pytest.fixture
 def settings_service_mock(mocker: MockerFixture) -> AsyncMock:
     mock: AsyncMock = mocker.AsyncMock(spec=SettingsService)
-    mock.list_settings.return_value = (SHALLOW_SUMMARY, DEEP_SUMMARY)
-    summaries = {summary.key: summary for summary in (SHALLOW_SUMMARY, DEEP_SUMMARY)}
-    mock.get_setting.side_effect = summaries.__getitem__
+    summaries = (SHALLOW_SUMMARY, DEEP_SUMMARY)
+    mock.list_settings.return_value = summaries
+    mock.get_setting.side_effect = {
+        summary.key: summary for summary in summaries
+    }.__getitem__
     return mock
 
 
@@ -64,11 +66,12 @@ def edit_select(view: discord.ui.LayoutView) -> discord.ui.Select[Any]:
 async def open_modal(
     *,
     view: SettingsView,
-    key: SettingKey,
+    name: str,
     interaction: MagicMock,
 ) -> SettingModal:
     select = edit_select(view)
-    pick(select=select, values=[key.value])
+    [value] = [option.value for option in select.options if option.label == name]
+    pick(select=select, values=[value])
     await select.callback(interaction)
     interaction.response.send_modal.assert_awaited_once()
     modal = interaction.response.send_modal.await_args.args[0]
@@ -118,7 +121,7 @@ async def test_a_pick_opens_a_window_with_the_value_of_now(
     }.__getitem__
 
     modal = await open_modal(
-        view=view, key=SHALLOW_SUMMARY.key, interaction=interaction
+        view=view, name=SHALLOW_SUMMARY.name, interaction=interaction
     )
 
     assert modal.title == "Shallow scan interval"
@@ -135,7 +138,7 @@ async def test_the_message_is_drawn_anew_and_a_refusal_told_beside_it(
     mocker: MockerFixture,
     is_refused: bool,
 ) -> None:
-    modal = await open_modal(view=view, key=DEEP_SUMMARY.key, interaction=interaction)
+    modal = await open_modal(view=view, name=DEEP_SUMMARY.name, interaction=interaction)
     if is_refused:
         settings_service_mock.edit.side_effect = SettingInputError("at least 1m")
     mocker.patch.object(
@@ -166,7 +169,7 @@ async def test_an_unexpected_error_of_the_window_is_saved_and_answered(
     interaction: MagicMock,
     component_interaction: MagicMock,
 ) -> None:
-    modal = await open_modal(view=view, key=DEEP_SUMMARY.key, interaction=interaction)
+    modal = await open_modal(view=view, name=DEEP_SUMMARY.name, interaction=interaction)
     error = OSError("database away")
 
     await modal.on_error(component_interaction, error)
