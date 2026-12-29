@@ -94,7 +94,7 @@ The scrape itself:
 
 It logs one line at start (target, page limit) and one at finish (the stats).
 
-One scrape at a time in this chunk. A second `/scrape` while one runs is refused with a short message. The pool arrives in chunk 5. (Changed in chunk 4: the guard and `ScrapeAlreadyRunningError` are gone. A second `/scrape` waits on `ScanQueue` (`app/scan_queue.py`) behind the scans ahead of it and replies `Scrape queued behind N scan(s): ...` without the rough duration. The list-page loop of step 1 is `read_listing` and the cap `MAX_PAGES` (`app/listing.py`), shared with scans of a target. `/scrape` still writes nothing to the database.)
+One scrape at a time in this chunk. A second `/scrape` while one runs is refused with a short message. The pool arrives in chunk 5. (Changed in chunk 4: the guard and `ScrapeAlreadyRunningError` are gone. A second `/scrape` waits on `ScanQueue` (`app/scan_queue.py`) behind the scans ahead of it and replies `Scrape queued behind N scan(s): ...` without the rough duration. The list-page loop of step 1 is `read_listing` and the cap `MAX_PAGES` (`app/listing.py`), shared with scans of a target. `/scrape` still writes nothing to the database.) (Changed in chunk 5: up to three scans run at once in `ScanPool`, which replaces `ScanQueue`. A `/scrape` has a row in `scans` and saved errors; its ads are still not stored.)
 
 ### CSV (`src/app`, pure function)
 

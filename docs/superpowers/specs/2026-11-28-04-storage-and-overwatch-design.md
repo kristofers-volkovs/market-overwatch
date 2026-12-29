@@ -164,4 +164,15 @@ By pull requests 1 (review of this chunk) and 2 (the list). Where this section a
 - **Renamed, most of it on 2026-12-24:** `OverwatchTargetPage.page` is `page_number`, `TargetCsv.rows_left_out` is `products_left_out`, `scan_target` is `scan_stored_target`, `scan_target_from_row` is `scan_target_from_stored`, `ScanStats` is `ScrapeStats`; the names around the filter form are at the end of the chunk 2 doc. `filter_lines`, `filters_log_text` and `search_log_text` moved to `app/target_text.py`; both CSVs are built by `build_products_csv`.
 - **`ScanQueue.close()` is final:** `submit` raises `RuntimeError` afterwards.
 - **`OverwatchTargetRepository.get_active`** gives a target that is not deleted, or `None`.
-- **Open, reported and not fixed:** after a Discord edit that failed, the list's buttons do nothing until the command is sent again (chunk 5 has the cure in its doc). A filter typed as free text can still be drawn as a link in the list, the filter message and the CSV's description.
+- **Open, reported and not fixed:** after a Discord edit that failed, the list's buttons do nothing until the command is sent again (fixed in chunk 5). A filter typed as free text can still be drawn as a link in the list, the filter message and the CSV's description.
+
+## Changed in chunk 5 (2026-12-29)
+
+Where this section and the text above disagree, this section holds. Detail: "As built" in the chunk 5 doc.
+
+- `ScanQueue` is gone. `ScanPool` (`app/scan_pool.py`) runs three scans at once and is given a `ScanRequest`; `close()` is final there too.
+- A `scans` row exists from the moment a scan is asked for (`queued`), and is deleted again when the target was removed before its turn. `started_at` can be empty. `stats` is `ScanStats`: `error_count` in place of the list `errors`, plus `activity` and `page_count`. The errors themselves are in the table `errors`.
+- `TargetScanService.scan_stored_target` takes the `ActiveScan` and only does the work; `ScanRecorder` writes the row, the errors and the start and finish lines.
+- `reads.read_at` and `products.first_seen_at` are the time the list page was read, not the time the ad was stored. A changed list row seen before the ad's last read gives no snapshot.
+- "Last scan" in the list leaves `interrupted` scans out.
+- `target_error_reply` is in `discord_bot/error_reply.py`, and the tail both commands share is `submit_or_prompt_for_filters`.

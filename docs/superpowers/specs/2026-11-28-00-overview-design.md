@@ -53,7 +53,7 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (owner) The table that records one scan of one target is `scans`, kind `shallow`, `deep` or `manual`. Reads, errors and logs point at a scan.
 - (call) Title and price sit on the snapshot, since sellers edit both. The product row keeps identity only.
 - (owner) The full ad description is read and kept as the seller wrote it; it will later be parsed to extract information. (Changed 2026-12-05: the owner overruled the call. Was: (call) The full ad description is not stored. It is free text where sellers type phone numbers and names.)
-- (owner) No personal data and no original HTML is stored. (Note 2026-12-05: the description is stored as the seller wrote it, so it may hold a phone number or name the seller typed; nothing from it goes into a contact field, and the contacts table stays unread except its location row.)
+- (owner) No personal data and no original HTML is stored. (Note 2026-12-05: the description is stored as the seller wrote it, so it may hold a phone number or name the seller typed; nothing from it goes into a contact field, and the contacts table stays unread except its location row.) (Owner, 2026-12-29: what a seller typed into their own ad may also turn up in a saved error or a log line. That is accepted; no guards are built against it.)
 
 ### Discord
 
@@ -63,14 +63,15 @@ Marked (owner) when the owner decided it, (call) when the assistant chose and th
 - (owner) `/workers running` shows only scans that have not finished (running, and waiting in the queue). `/workers history` shows finished scans, 5 per page.
 - (call) Scan results are posted as a normal channel message, not as a reply to the command. A 20-page scan takes about 20 minutes and Discord's reply window is 15. (As built in chunk 4, owner 2026-12-12: this holds for `/scrape`'s result and for a target's CSV. A scan of a target posts nothing; it ends in the log, and from chunk 5 in `/workers history`. `/overwatch list` is ephemeral.)
 - (owner, 2026-12-28) A list the bot shows is easy to read at a glance: one box, each entry with its own row of buttons right below it, no entry numbers, and buttons the owner can tell apart (`CSV`, 🔄 for a scan, 🗑️ to stop watching) with a line that says what they do. `/overwatch list` is built so (`OverwatchListView`, a `discord.ui.LayoutView`).
-- (call, 2026-12-28) The lists still to come (chunks 5 and 6) follow it: a layout of at most 40 components and 4000 characters, buttons through `CallbackButton` (`discord_bot/callback_button.py`), and `Page P of Q` with `◀ Previous` / `Next ▶` only when there is more than one page.
+- (call, 2026-12-28) Every later list follows it: a layout of at most 40 components and 4000 characters, buttons through `CallbackButton` (`discord_bot/callback_button.py`), and `Page P of Q` with `◀ Previous` / `Next ▶` only when there is more than one page. (As built in chunk 5: `BoxView`, `page_line` and `paging_buttons` in `discord_bot/box_view.py` give all of this. A redraw puts a new view in place of the old one, so the buttons survive an edit Discord refused.)
+- (call, as built in chunk 5) Every unexpected error is saved: inside a scan with `ScanRecorder.save_error`, anywhere else with `ErrorService.save`, which logs it too. What a command, view or modal raises is answered and saved by `answer_unexpected_error` (`discord_bot/error_reply.py`).
 - (call, 2026-12-28) No message of the bot notifies anybody (`allowed_mentions` of the bot). In a layout, text typed by the owner or taken from a site is drawn as code where it could otherwise turn into a link.
 - (owner) Commands answer anyone who can see them. (Changed 2026-12-05: the owner check and `DISCORD_OWNER_ID` were removed. Was: (call) commands answer only the owner.)
 
 ### Cron, logs
 
 - (owner) Shallow scan every 1 h (first page), deep scan every 24 h (all pages up to the cap). When both are due, only the deep scan runs. Intervals are rows in the settings table, editable from Discord.
-- (call) Due times come from the last finished scan in the database, so a restart neither skips nor repeats a scan. (Since chunk 4 every `scans` row has `started_at` and `finished_at`; the chunk 6 doc counts from the start time.)
+- (call) Due times come from the last finished scan in the database, so a restart neither skips nor repeats a scan. (The chunk 6 doc counts from `started_at`. Since chunk 5 it is empty while a scan waits, and scans cut off by a stop are `interrupted`; those do not count.)
 - (call) `/overwatch add` starts a deep scan of the new target at once. (As built in chunk 4: it is queued with kind `deep`, so it counts as the target's first deep scan for chunk 6's due times; so does every press of 🔄 in `/overwatch list`.)
 - (owner) Application logs are saved in the database and deleted after 3 months by a daily cleaner.
 - (call) Only INFO and above is saved. Scans, errors, products, snapshots and reads are never cleaned.

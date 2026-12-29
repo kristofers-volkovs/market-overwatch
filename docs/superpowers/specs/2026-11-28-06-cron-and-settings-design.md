@@ -10,6 +10,7 @@ Make overwatch run by itself: a quick look at every target each hour, a full pas
 
 - A settings table, loaded at start, editable through `/settings`.
 - A scheduler that queues shallow and deep scans for every active target.
+- `/workers history` can hide the shallow scans.
 
 ## Non-goals
 
@@ -48,7 +49,7 @@ Settings
 [Edit setting ▾]
 ```
 
-(Since 2026-12-28 lists are layouts, see "Discord" in the overview. This message has one select and no buttons per entry, so a plain message does as well; the look-alike draws a select in either. Left to the builder.)
+(Since chunk 5 `BoxView` (`discord_bot/box_view.py`) is the base of every list: it answers and saves errors, and `replace_with` redraws. Use it here too, with the select in an action row. The popup is a modal and needs its own `on_error` that calls `answer_unexpected_error`, as `FieldModal` in `filter_view.py` has.)
 
 Picking a setting opens a popup with its current value. Input accepts `90m`, `2h`, `1d` or a bare number of minutes. On success the message is redrawn; on a bad value a short error is shown and nothing changes.
 
@@ -60,9 +61,22 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 2. Deep is due when there is no deep scan, or the latest deep scan started at least the deep interval ago.
 3. Shallow is due when the latest scan of any kind started at least the shallow interval ago.
 4. Deep due: queue a deep scan (20 pages). Otherwise shallow due: queue a shallow scan (1 page). When both are due only the deep scan runs, which is the collision rule.
-5. A target already queued or running is skipped: the scheduler asks the coordinator first and logs nothing for it.
+5. A target already queued or running is skipped: the scheduler asks the pool first and logs nothing for it.
 
-- Since chunk 5 a scan is asked for with `ScanPool.submit(ScanRequest(...))`: target, target id, kind, page limit and `work`, which for a stored target is `TargetScanService.scan_stored_target` (see `OverwatchService.__queue_deep_scan`). `ScanPool.has_target` answers whether a target has a scan waiting or running. `ScanKind` already has `shallow` and `deep`; 🔄 in `/overwatch list` and Add queue `deep` with 20 pages. A `scans` row has `started_at` once its scan has started; a waiting scan has none, and an `interrupted` one may have none. `ScanRepository.last_finished_at_by_target` serves the list's last scan (latest finish, interrupted scans left out); the start-time query above is new. A queued scan of a target removed meanwhile is skipped with no `scans` row. `OverwatchTargetRepository.list_active` gives the targets not deleted, oldest first; `get_active` one of them, or `None`. `OverwatchService.request_scan` is the path of 🔄: always `deep`, so the scheduler needs its own way to queue a kind and a page limit. The deep page limit is `MAX_PAGES` (`app/listing.py`).
+What chunk 5 left to build on:
+
+- **Asking for a scan:** `ScanPool.submit(ScanRequest(...))` with target, target id, kind, page limit and `work`, which for a stored target is `TargetScanService.scan_stored_target`. `OverwatchService.__queue_deep_scan` does this for Add and 🔄, always `deep` with `MAX_PAGES` (20, `app/listing.py`), so the scheduler needs the same with a kind and a page limit.
+- **Targets:** `OverwatchTargetRepository.list_active` gives those not deleted, oldest first; `scan_target_from_stored` turns one into a `ScanTarget`.
+- **Already busy:** `ScanPool.has_target` answers whether a target has a scan waiting or running. A press of 🔄 can still come between that question and `submit`, which then raises `ScanAlreadyQueuedError`: treat it as the skip of step 5, not as an error.
+- **Start times:** a `scans` row has `started_at` once its scan has started. A waiting scan has none, and an `interrupted` one may have none. The start-time query is new; `ScanRepository.last_finished_at_by_target` serves only the list's last scan.
+- **Removed targets:** a queued scan whose target is removed before its turn deletes its own row again.
+- **Restart:** `ScanRecorder.interrupt_unended()` runs in `build_app` before the services are built. The scheduler starts after it.
+
+Rules:
+
+- **A target that cannot be queued must not be tried at every wake.** Since chunk 5 a target whose stored filters cannot be read is refused before it has a `scans` row, so by the rules above it stays due and would save an error every 30 seconds. After a target failed to be queued, keep that in memory and try it again only after the shallow interval. (Call.)
+- One target's error does not keep the others from being queued: catch per target, not only per wake.
+- Three scans run at once and the rest wait in the order asked for. When many targets are due together, a `/scrape` or 🔄 asked for then waits behind all of them. Accepted; its reply says how many are ahead. (Call.)
 - Add and 🔄 write `deep` rows like the schedule's, so pressing 🔄 moves the target's next deep scan a full interval on. (Call: it is a full pass either way.)
 - A scheduled scan posts nothing to the channel, like every scan of a target since chunk 4 (owner, 2026-12-12).
 - A shallow scan writes reads only for the ads on page 1. An ad further down gets no read from it; that says nothing about whether it is still listed.
@@ -70,15 +84,24 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 - A shallow scan of a filtered target is four list requests, not one: the form read, the session start, the POST and the filtered page (chunk 2). A plain category or a search is one. At the 2-second request spacing that is about 6 extra seconds per filtered target per hour.
 - Because due times come from the `scans` table, a restart continues where it left off, and an overdue target is scanned once.
 - The loop reads intervals from the settings service on every wake, so an edit applies within 30 seconds.
-- An exception inside one wake is saved as an error (`ErrorService.save`, chunk 5) and the loop continues.
+- An exception inside one wake is saved as an error (`ErrorService.save`, chunk 5) and the loop continues. An error with no scan is shown nowhere in Discord, only in the log and the `errors` table.
+
+### `/workers history`
+
+With six targets the schedule adds about 140 shallow scans a day, so a failed deep scan is soon many pages back. The owner wants to be able to hide them (2026-12-29).
+
+- A button beside the paging buttons: `Hide shallow scans`, and `Show shallow scans` once they are hidden. It redraws the list from page 1; paging keeps the choice. (Call: the list opens with every scan shown, and the button hides all shallow scans, failed ones too.)
+- The button is there also when hiding leaves no scan to list, so that the choice can be taken back. Today an empty list is one line without buttons (`text_only_view`).
+- `ScanRepository.count_ended` and `list_ended` need the choice, so that pages stay full. `/workers running` stays as it is.
 
 ## Tests
 
 - Due logic as a pure function over (now, latest deep start, latest any start, intervals): each row of the rules above, the collision, the never-scanned target, the interrupted scan.
-- Scheduler with a fake clock and a mocked coordinator.
+- Scheduler with a fake clock and a mocked pool: a busy target, `ScanAlreadyQueuedError` from `submit`, a target that cannot be queued (one error, not one per wake, and the others still queued).
 - Settings service: load, edit, validation.
 - Cog: formatting and the edit popup's parsing.
-- A scenario `scenarios/test_settings.py`: a refused value, an accepted one, and a scan that starts because of it. It is what the pipeline's video shows.
+- History: hidden shallow scans are left out of the pages and their count, paging keeps the choice, a history of only shallow scans can be shown again.
+- A scenario `scenarios/test_settings.py`: a refused value, an accepted one, and a scan that starts because of it. It is what the pipeline's video shows. It cannot wait a real minute: give the last scan an older `started_at` by SQL, and make the 30 seconds between wakes something the harness can shorten. The other scenarios must not get scans they did not ask for.
 
 ## Owner's check
 
@@ -87,6 +110,7 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 3. Edit the deep interval to `5m` (shallow still `2m`): a `deep` scan appears, and no shallow scan starts for that target at the same moment.
 4. Restart the app: no extra scans fire at startup beyond those that are due.
 5. Set deep back to `1d` first, then shallow to `1h` (the other order is refused, deep must stay longer than shallow).
+6. `/workers history`: `Hide shallow scans` leaves the deep scans and `/scrape`s; `Show shallow scans` brings the rest back.
 
 ## Left to the builder
 

@@ -130,7 +130,7 @@ The code is described in `agent_docs/architecture.md`. Where it differs from the
 - What a scan is doing (`fetching details 12/85`) is kept in its stats as `activity`, so an interrupted scan shows how far it was. `finishing` shows only for a `/scrape`.
 - A scan whose target was removed while it waited loses its row again.
 - Rows from before this chunk show no errors: their texts are in the old stats, and there is nothing a button could open.
-- Traces name files from the project or from `~` on, not from the root of the disk. SQL errors are saved without their values (`hide_parameters`), which could be a seller's text.
+- Traces name files from the project or from `~` on, not from the root of the disk. SQL errors are saved without their values (`hide_parameters`). A database error can still quote a seller's text; the owner accepts that (2026-12-29), no further guard is built.
 - An unexpected error of any command, the bot's own `/ping` included, is answered and saved by one handler (`OverwatchBot`).
 - A target whose stored filters cannot be read is now refused when its scan is asked for; it was a failed scan before.
 - Error rows with no scan are shown nowhere in Discord; the log has them.
