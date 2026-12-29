@@ -126,6 +126,20 @@ class TestEdit:
 
         assert settings_service.scan_intervals().shallow == timedelta(hours=1)
 
+    async def test_an_edit_whose_commit_fails_does_not_apply(
+        self,
+        settings_service: SettingsService,
+        session: AsyncSession,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch.object(AsyncSession, "commit", side_effect=OSError("away"))
+
+        with pytest.raises(OSError, match="away"):
+            await settings_service.edit(key=SHALLOW_KEY, text="20m")
+
+        assert await stored_value(session=session, key=SHALLOW_KEY) == 60
+        assert settings_service.scan_intervals().shallow == timedelta(hours=1)
+
     async def test_an_edit_cut_off_once_it_is_stored_applies(
         self,
         settings_service: SettingsService,

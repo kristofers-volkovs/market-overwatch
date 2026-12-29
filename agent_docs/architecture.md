@@ -69,7 +69,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 - `session_factory` is concrete `async_sessionmaker[AsyncSession]`, not a Protocol.
 - All constructor args keyword-only. Stored as double-underscore attributes.
 - Services built once, in `build_app`. Cogs receive services as keyword-only constructor args; never build their own, never import `composition`.
-- Clocks a test must control are constructor args with real defaults (`ScanRecorder(now=..., monotonic=...)`, `ErrorService(now=...)`, `ScrapeService(now=...)`, `TargetScanService(now=...)`, `OverwatchService(now=...)`, `ScanScheduler(now=..., seconds_between_wakes=...)`, `SettingsService(now=...)`, `SslvClient(sleep=..., clock=...)`). Every stored timestamp comes from such a `now`, except those of rows a migration inserts; no server defaults.
+- Clocks a test must control are constructor args with real defaults (`ScanRecorder(now=..., monotonic=...)`, `ErrorService(now=...)`, `ScrapeService(now=...)`, `TargetScanService(now=...)`, `OverwatchService(now=...)`, `ScanScheduler(now=...)`, `SettingsService(now=...)`, `SslvClient(sleep=..., clock=...)`). Every stored timestamp comes from such a `now`, except those of rows a migration inserts; no server defaults.
 - Pure parsing/mapping functions imported directly, never injected.
 
 ## Schema-First Boundaries

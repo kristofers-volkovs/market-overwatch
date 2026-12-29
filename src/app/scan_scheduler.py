@@ -29,7 +29,9 @@ SECONDS_BETWEEN_SCHEDULER_WAKES = 30.0
 
 
 class ScanScheduler:
-    """Due times come from the scans' rows, so a restart neither skips nor repeats one."""
+    """Due times come from the scans' rows, so a restart changes none; interrupted scans
+    do not count.
+    """
 
     def __init__(
         self,

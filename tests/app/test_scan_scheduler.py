@@ -243,17 +243,28 @@ class TestQueueDueScans:
         settings_service: SettingsService,
         wall_clock: WallClock,
         add_stored_target: AddStoredTarget,
+        add_stored_scan: AddStoredScan,
     ) -> None:
-        await add_stored_target()
+        target = await add_stored_target()
+        await add_stored_scan(target=target, started_at=FIXED_NOW - timedelta(hours=22))
         scan_pool_mock.submit.side_effect = [OSError("database away"), None, None]
         await scan_scheduler.queue_due_scans()
         wall_clock.now += timedelta(hours=1)
         await scan_scheduler.queue_due_scans()
+        await add_stored_scan(
+            target=target, kind=ScanKind.SHALLOW, started_at=wall_clock.now
+        )
+        # The failure would count again: it is only two hours old when deep is due.
         await settings_service.edit(key=SettingKey.SHALLOW_SCAN_INTERVAL, text="4h")
+        wall_clock.now += timedelta(hours=1)
 
         await scan_scheduler.queue_due_scans()
 
-        assert scan_pool_mock.submit.await_count == 3
+        assert [kind for _, kind, _ in queued_scans(scan_pool_mock)] == [
+            ScanKind.SHALLOW,
+            ScanKind.SHALLOW,
+            ScanKind.DEEP,
+        ]
 
 
 class TestRunning:

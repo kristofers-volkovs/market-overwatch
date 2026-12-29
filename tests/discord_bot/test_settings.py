@@ -40,7 +40,8 @@ DEEP_SUMMARY = setting(
 def settings_service_mock(mocker: MockerFixture) -> AsyncMock:
     mock: AsyncMock = mocker.AsyncMock(spec=SettingsService)
     mock.list_settings.return_value = (SHALLOW_SUMMARY, DEEP_SUMMARY)
-    mock.get_setting.return_value = DEEP_SUMMARY
+    summaries = {summary.key: summary for summary in (SHALLOW_SUMMARY, DEEP_SUMMARY)}
+    mock.get_setting.side_effect = summaries.__getitem__
     return mock
 
 
@@ -112,13 +113,14 @@ async def test_a_pick_opens_a_window_with_the_value_of_now(
     interaction: MagicMock,
 ) -> None:
     changed_since = SHALLOW_SUMMARY.model_copy(update={"value": "2h"})
-    settings_service_mock.get_setting.return_value = changed_since
+    settings_service_mock.get_setting.side_effect = {
+        changed_since.key: changed_since
+    }.__getitem__
 
     modal = await open_modal(
         view=view, key=SHALLOW_SUMMARY.key, interaction=interaction
     )
 
-    settings_service_mock.get_setting.assert_called_once_with(SHALLOW_SUMMARY.key)
     assert modal.title == "Shallow scan interval"
     assert text_input(modal).default == "2h"
     assert text_input(modal).placeholder == "90m, 2h or 1d"
