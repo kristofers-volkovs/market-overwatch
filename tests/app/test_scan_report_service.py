@@ -102,8 +102,8 @@ class TestListEnded:
     async def test_without_the_shallow_scans_the_pages_stay_full(
         self, scan_report_service: ScanReportService, add_stored_scan: AddStoredScan
     ) -> None:
-        kinds = [ScanKind.DEEP, ScanKind.SHALLOW, ScanKind.MANUAL] * 2
-        for minutes, kind in enumerate([*kinds, *kinds]):
+        kinds = [ScanKind.DEEP, ScanKind.SHALLOW, ScanKind.MANUAL] * 4
+        for minutes, kind in enumerate(kinds):
             await add_stored_scan(
                 target=None,
                 kind=kind,

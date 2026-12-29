@@ -24,7 +24,6 @@ class WorkersCog(commands.Cog):
             heading="## Running scans",
             empty_message="No scan is running or waiting.",
             load_page=scan_report_service.list_unended,
-            has_refresh=True,
         )
 
     @workers.command(name="running", description="See the running and waiting scans.")
@@ -54,7 +53,6 @@ class WorkersCog(commands.Cog):
             load_page=partial(
                 self.__scan_report_service.list_ended, include_shallow=include_shallow
             ),
-            has_refresh=False,
             switch=ListingSwitch(
                 label="Hide shallow scans" if include_shallow else "Show shallow scans",
                 other_listing=partial(

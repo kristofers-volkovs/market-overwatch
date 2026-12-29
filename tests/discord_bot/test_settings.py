@@ -9,7 +9,7 @@ from pytest_mock import MockerFixture
 from src.app import SettingInputError, SettingKey, SettingsService, SettingSummary
 from src.discord_bot.cogs.settings import SettingsCog
 from src.discord_bot.settings_view import SettingModal, SettingsView
-from tests.discord_bot.conftest import ephemeral_reply, replaced_by, texts
+from tests.discord_bot.conftest import ephemeral_reply, pick, replaced_by, texts
 
 type SettingsCallback = Callable[
     [SettingsCog, discord.Interaction[discord.Client]], Awaitable[None]
@@ -22,13 +22,13 @@ def setting(*, key: SettingKey, name: str, value: str, default: str) -> SettingS
     )
 
 
-SHALLOW = setting(
+SHALLOW_SUMMARY = setting(
     key=SettingKey.SHALLOW_SCAN_INTERVAL,
     name="Shallow scan interval",
     value="90m",
     default="1h",
 )
-DEEP = setting(
+DEEP_SUMMARY = setting(
     key=SettingKey.DEEP_SCAN_INTERVAL,
     name="Deep scan interval",
     value="24h",
@@ -39,7 +39,8 @@ DEEP = setting(
 @pytest.fixture
 def settings_service_mock(mocker: MockerFixture) -> AsyncMock:
     mock: AsyncMock = mocker.AsyncMock(spec=SettingsService)
-    mock.list_settings.return_value = (SHALLOW, DEEP)
+    mock.list_settings.return_value = (SHALLOW_SUMMARY, DEEP_SUMMARY)
+    mock.get_setting.return_value = DEEP_SUMMARY
     return mock
 
 
@@ -64,12 +65,9 @@ async def open_modal(
     view: SettingsView,
     key: SettingKey,
     interaction: MagicMock,
-    mocker: MockerFixture,
 ) -> SettingModal:
     select = edit_select(view)
-    mocker.patch.object(
-        type(select), "values", new_callable=mocker.PropertyMock, return_value=[key]
-    )
+    pick(select=select, values=[key.value])
     await select.callback(interaction)
     interaction.response.send_modal.assert_awaited_once()
     modal = interaction.response.send_modal.await_args.args[0]
@@ -112,15 +110,15 @@ async def test_a_pick_opens_a_window_with_the_value_of_now(
     view: SettingsView,
     settings_service_mock: AsyncMock,
     interaction: MagicMock,
-    mocker: MockerFixture,
 ) -> None:
-    changed_since = SHALLOW.model_copy(update={"value": "2h"})
-    settings_service_mock.list_settings.return_value = (changed_since, DEEP)
+    changed_since = SHALLOW_SUMMARY.model_copy(update={"value": "2h"})
+    settings_service_mock.get_setting.return_value = changed_since
 
     modal = await open_modal(
-        view=view, key=SHALLOW.key, interaction=interaction, mocker=mocker
+        view=view, key=SHALLOW_SUMMARY.key, interaction=interaction
     )
 
+    settings_service_mock.get_setting.assert_called_once_with(SHALLOW_SUMMARY.key)
     assert modal.title == "Shallow scan interval"
     assert text_input(modal).default == "2h"
     assert text_input(modal).placeholder == "90m, 2h or 1d"
@@ -135,9 +133,7 @@ async def test_the_message_is_drawn_anew_and_a_refusal_told_beside_it(
     mocker: MockerFixture,
     is_refused: bool,
 ) -> None:
-    modal = await open_modal(
-        view=view, key=DEEP.key, interaction=interaction, mocker=mocker
-    )
+    modal = await open_modal(view=view, key=DEEP_SUMMARY.key, interaction=interaction)
     if is_refused:
         settings_service_mock.edit.side_effect = SettingInputError("at least 1m")
     mocker.patch.object(
@@ -149,7 +145,7 @@ async def test_the_message_is_drawn_anew_and_a_refusal_told_beside_it(
 
     await modal.on_submit(component_interaction)
 
-    settings_service_mock.edit.assert_awaited_once_with(key=DEEP.key, text="0")
+    settings_service_mock.edit.assert_awaited_once_with(key=DEEP_SUMMARY.key, text="0")
     drawn = replaced_by(interaction=component_interaction)
     assert isinstance(drawn, SettingsView)
     # Discord sends nothing when the option a select still shows is picked again.
@@ -167,11 +163,8 @@ async def test_an_unexpected_error_of_the_window_is_saved_and_answered(
     error_service_mock: AsyncMock,
     interaction: MagicMock,
     component_interaction: MagicMock,
-    mocker: MockerFixture,
 ) -> None:
-    modal = await open_modal(
-        view=view, key=DEEP.key, interaction=interaction, mocker=mocker
-    )
+    modal = await open_modal(view=view, key=DEEP_SUMMARY.key, interaction=interaction)
     error = OSError("database away")
 
     await modal.on_error(component_interaction, error)

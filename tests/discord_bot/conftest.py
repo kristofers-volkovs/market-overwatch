@@ -1,7 +1,7 @@
 """Shared Discord fixtures: mocked Interactions in one channel."""
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -12,6 +12,10 @@ from pytest_mock import MockerFixture
 from src.app import ErrorService, FilterForm, OverwatchService
 from src.discord_bot.filter_view import FilterPrompt
 from src.products import FilterChoice, FilterField, FilterKind, FilterValue
+
+if TYPE_CHECKING:
+    # Importing it at run time hits a circular import inside discord.py.
+    from discord.types.interactions import SelectMessageComponentInteractionData
 
 type NewInteraction = Callable[[], MagicMock]
 
@@ -177,3 +181,13 @@ def with_fields(*, service_mock: AsyncMock) -> None:
     service_mock.read_filter_form.return_value = FilterForm(
         target_url=URL, fields=(PRICE, CONDITION)
     )
+
+
+def pick(*, select: discord.ui.Select[Any], values: list[str]) -> None:
+    """Hold `values` as picked, the way discord.py does when a select interaction arrives."""
+    data: SelectMessageComponentInteractionData = {
+        "component_type": 3,
+        "custom_id": select.custom_id,
+        "values": values,
+    }
+    select._refresh_state(MagicMock(spec=discord.Interaction), data)

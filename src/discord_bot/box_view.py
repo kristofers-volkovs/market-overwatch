@@ -45,6 +45,12 @@ class BoxView(discord.ui.LayoutView):
         _item: discord.ui.Item[Any],
         /,
     ) -> None:
+        await self.answer_error(interaction=interaction, error=error)
+
+    async def answer_error(
+        self, *, interaction: discord.Interaction[discord.Client], error: Exception
+    ) -> None:
+        """Also for a window opened from the message."""
         await answer_unexpected_error(
             interaction=interaction, error=error, error_service=self._error_service
         )

@@ -47,7 +47,7 @@ from src.app.scan_pool import (
 )
 from src.app.scan_recorder import ScanRecorder
 from src.app.scan_report_service import ScanReportService
-from src.app.scan_scheduler import SCHEDULER_WAKE_SECONDS, ScanScheduler
+from src.app.scan_scheduler import SECONDS_BETWEEN_SCHEDULER_WAKES, ScanScheduler
 from src.app.scrape_service import ScrapeService
 from src.app.scraper_registry import ScraperRegistry
 from src.app.setting_declarations import SettingKey
@@ -61,7 +61,7 @@ __all__ = [
     "MAX_PAGES",
     "MAX_RUNNING_SCANS",
     "SCAN_WORKER_TASK_NAME_PREFIX",
-    "SCHEDULER_WAKE_SECONDS",
+    "SECONDS_BETWEEN_SCHEDULER_WAKES",
     "SKIP_DUPLICATE",
     "CsvFile",
     "DescribedTarget",

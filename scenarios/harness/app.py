@@ -37,7 +37,7 @@ from scenarios.harness.steps import (
     write_recorded_messages,
 )
 from scenarios.harness.video import SILENT_NARRATOR, VideoNarrator, record_video
-from src.app import SCHEDULER_WAKE_SECONDS
+from src.app import SECONDS_BETWEEN_SCHEDULER_WAKES
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
@@ -163,7 +163,7 @@ def error_that_stopped(bot_task: asyncio.Task[None]) -> BaseException | None:
 async def run_booted_app(
     *,
     settings: Settings,
-    scheduler_wake_seconds: float = SCHEDULER_WAKE_SECONDS,
+    seconds_between_scheduler_wakes: float = SECONDS_BETWEEN_SCHEDULER_WAKES,
     reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS,
     connect_timeout_seconds: float = CONNECT_TIMEOUT_SECONDS,
     handlers_end_timeout_seconds: float = HANDLERS_END_TIMEOUT_SECONDS,
@@ -198,7 +198,7 @@ async def run_booted_app(
                 build_app(
                     settings=settings,
                     sslv_transport=sslv.transport,
-                    scheduler_wake_seconds=scheduler_wake_seconds,
+                    seconds_between_scheduler_wakes=seconds_between_scheduler_wakes,
                 )
             )
             bot = await teardown.enter_async_context(application.bot)
@@ -247,7 +247,7 @@ async def run_scenario_app(
     browser: Browser,
     artifacts_directory: Path,
     video_path: Path | None = None,
-    scheduler_wake_seconds: float = SCHEDULER_WAKE_SECONDS,
+    seconds_between_scheduler_wakes: float = SECONDS_BETWEEN_SCHEDULER_WAKES,
     reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS,
 ) -> AsyncGenerator[ScenarioApp]:
     """The booted application, and its look-alike page open in the browser.
@@ -259,7 +259,7 @@ async def run_scenario_app(
     async with (
         run_booted_app(
             settings=settings,
-            scheduler_wake_seconds=scheduler_wake_seconds,
+            seconds_between_scheduler_wakes=seconds_between_scheduler_wakes,
             reply_deadline_seconds=reply_deadline_seconds,
         ) as booted,
         open_local_page(

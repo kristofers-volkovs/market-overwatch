@@ -1,7 +1,6 @@
 """Scans of targets."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
@@ -17,15 +16,7 @@ from src.db.models import (
     StoredError,
 )
 from src.db.repositories.base import BaseRepository
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class LatestScanStarts:
-    """When a target's scans last started, by kind."""
-
-    any_kind: datetime
-    # None when no deep scan has started yet.
-    deep: datetime | None
+from src.db.repositories.protocols import LatestScanStarts
 
 
 def ended_scan_conditions(*, include_shallow: bool) -> list[ColumnElement[bool]]:

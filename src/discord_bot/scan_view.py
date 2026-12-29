@@ -46,7 +46,7 @@ class ScanListing:
     heading: str
     empty_message: str
     load_page: LoadPage
-    has_refresh: bool
+    # In place of "Refresh".
     switch: ListingSwitch | None = None
 
 
@@ -131,24 +131,23 @@ class ScanListView(BoxView):
             page_count=page.page_count,
             show_page=partial(self.__show_page, listing=listing),
         )
-        if listing.has_refresh:
+        if listing.switch is None:
             refresh = partial(
                 self.__show_page, listing=listing, page_number=page.page_number
             )
             buttons.append(CallbackButton(label=REFRESH_LABEL, on_click=refresh))
-        if listing.switch is not None:
+        else:
             show_other = partial(
-                self.__show_other_listing, other_listing=listing.switch.other_listing
+                self.__show_page, listing=listing.switch.other_listing(), page_number=1
             )
             buttons.append(
                 CallbackButton(label=listing.switch.label, on_click=show_other)
             )
-        if buttons:
-            items += [
-                discord.ui.Separator(),
-                *page_line(page_number=page.page_number, page_count=page.page_count),
-                discord.ui.ActionRow(*buttons),
-            ]
+        items += [
+            discord.ui.Separator(),
+            *page_line(page_number=page.page_number, page_count=page.page_count),
+            discord.ui.ActionRow(*buttons),
+        ]
         super().__init__(items=items, error_service=error_service)
 
     def __errors_button(self, *, scan: ScanSummary) -> discord.ui.ActionRow[Any]:
@@ -157,16 +156,6 @@ class ScanListView(BoxView):
                 label=errors_label(error_count=scan.stats.error_count),
                 on_click=partial(self.__send_errors, scan_id=scan.scan_id),
             )
-        )
-
-    async def __show_other_listing(
-        self,
-        *,
-        interaction: discord.Interaction[discord.Client],
-        other_listing: Callable[[], ScanListing],
-    ) -> None:
-        await self.__show_page(
-            interaction=interaction, listing=other_listing(), page_number=1
         )
 
     async def __show_page(

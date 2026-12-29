@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage
-from scenarios.harness.discord.rules import SEND_MESSAGE
+from scenarios.harness.ephemeral_command import run_ephemeral
 from scenarios.harness.redraw import click_to_redraw, require_redrawn
 from scenarios.harness.sslv_pages import (
     DETAIL_HTML,
@@ -23,14 +23,8 @@ DEFAULT_SETTINGS = (
 
 
 @pytest.fixture
-def scheduler_wake_seconds() -> float:
+def seconds_between_scheduler_wakes() -> float:
     return 0.1
-
-
-async def run_ephemeral(*, app: ScenarioApp, command: str) -> ShownMessage:
-    reply = await app.owner.command(command)
-    assert (reply.callback_type, reply.ephemeral) == (SEND_MESSAGE, True)
-    return reply
 
 
 async def submit_shallow_interval(
@@ -55,9 +49,13 @@ async def move_scans_back(*, app: ScenarioApp, duration: timedelta) -> None:
         await session.commit()
 
 
-async def scan_kinds(*, app: ScenarioApp) -> list[str]:
+async def stored_scans(*, app: ScenarioApp) -> list[tuple[str, str]]:
+    """Kind and status of every scan."""
     async with app.session_factory() as session:
-        return list(await session.scalars(text("SELECT kind FROM scans ORDER BY id")))
+        scans = await session.execute(
+            text("SELECT kind, status FROM scans ORDER BY id")
+        )
+        return [(kind, status) for kind, status in scans]
 
 
 def shown_scans(message: ShownMessage) -> list[str]:
@@ -76,8 +74,7 @@ async def test_settings(app: ScenarioApp) -> None:
     2. /settings: both intervals with their defaults, a select of them.
     3. Half an hour later nothing is due. An interval that is no time is refused,
        nothing changes.
-    4. The same setting again, now 20m: a shallow scan starts by itself, one list
-       page long.
+    4. The same setting again, now 20m: a shallow scan starts by itself.
     5. Two days later both kinds are due: only a deep scan starts.
     6. /workers history lists all three; the shallow one can be hidden and shown.
     """
@@ -87,7 +84,7 @@ async def test_settings(app: ScenarioApp) -> None:
     async with app.step("1. a search is watched, its first deep scan ends"):
         await app.owner.command("overwatch add", search="rtx 3060")
         await app.wait_for_scans_to_end()
-        assert await scan_kinds(app=app) == ["deep"]
+        assert await stored_scans(app=app) == [("deep", "finished")]
 
     async with app.step("2. /settings shows both intervals"):
         settings = await run_ephemeral(app=app, command="settings")
@@ -106,7 +103,7 @@ async def test_settings(app: ScenarioApp) -> None:
             "Shallow scan interval: give a time such as 90m, 2h or 1d."
         )
         assert settings.texts == [DEFAULT_SETTINGS]
-        assert await scan_kinds(app=app) == ["deep"]
+        assert await stored_scans(app=app) == [("deep", "finished")]
 
     async with app.step("4. every 20 minutes instead: a shallow scan starts by itself"):
         held_list = app.sslv.hold(url=SITE_WIDE_SEARCH_URL)
@@ -128,7 +125,11 @@ async def test_settings(app: ScenarioApp) -> None:
         assert shown_scan.startswith("**Deep scan** · opening the list · ")
         held_list.release()
         await app.wait_for_scans_to_end()
-        assert await scan_kinds(app=app) == ["deep", "shallow", "deep"]
+        assert await stored_scans(app=app) == [
+            ("deep", "finished"),
+            ("shallow", "finished"),
+            ("deep", "finished"),
+        ]
 
     async with app.step("6. /workers history hides the shallow scan, and shows it"):
         history = await run_ephemeral(app=app, command="workers history")

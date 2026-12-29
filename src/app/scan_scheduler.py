@@ -25,7 +25,7 @@ from src.db.repositories.protocols import (
 
 logger = logging.getLogger(__name__)
 
-SCHEDULER_WAKE_SECONDS = 30.0
+SECONDS_BETWEEN_SCHEDULER_WAKES = 30.0
 
 
 class ScanScheduler:
@@ -41,7 +41,7 @@ class ScanScheduler:
         target_repository: OverwatchTargetRepositoryProtocol,
         scan_repository: ScanRepositoryProtocol,
         error_service: ErrorService,
-        wake_seconds: float = SCHEDULER_WAKE_SECONDS,
+        seconds_between_wakes: float,
         now: Callable[[], datetime] = utc_now,
     ) -> None:
         self.__session_factory = session_factory
@@ -51,7 +51,7 @@ class ScanScheduler:
         self.__target_repository = target_repository
         self.__scan_repository = scan_repository
         self.__error_service = error_service
-        self.__wake_seconds = wake_seconds
+        self.__seconds_between_wakes = seconds_between_wakes
         self.__now = now
         # A scan that was not queued has no row, so its target stays due.
         self.__failed_to_queue_at: dict[int, datetime] = {}
@@ -73,7 +73,7 @@ class ScanScheduler:
                     await self.queue_due_scans()
             except Exception as error:
                 await self.__error_service.save(error=error)
-            await asyncio.sleep(self.__wake_seconds)
+            await asyncio.sleep(self.__seconds_between_wakes)
 
     async def queue_due_scans(self) -> None:
         """One wake: at most one scan for every target that has none waiting or running."""
@@ -100,7 +100,7 @@ class ScanScheduler:
                 target_id=target.id, now=now, intervals=intervals
             ):
                 continue
-            await self.__queue_scan(target=target, kind=kind, now=now)
+            await self.__queue_scan(target=target, kind=kind)
 
     def __failed_lately(
         self, *, target_id: int, now: datetime, intervals: ScanIntervals
@@ -108,9 +108,7 @@ class ScanScheduler:
         failed_at = self.__failed_to_queue_at.get(target_id)
         return failed_at is not None and now - failed_at < intervals.shallow
 
-    async def __queue_scan(
-        self, *, target: OverwatchTarget, kind: ScanKind, now: datetime
-    ) -> None:
+    async def __queue_scan(self, *, target: OverwatchTarget, kind: ScanKind) -> None:
         """A failure is saved, so that the other targets still get their scans."""
         try:
             with error_context(
@@ -128,7 +126,8 @@ class ScanScheduler:
             # The owner asked for one since this wake began.
             return
         except Exception as error:
-            self.__failed_to_queue_at[target.id] = now
+            self.__failed_to_queue_at[target.id] = self.__now()
             await self.__error_service.save(error=error)
             return
+        self.__failed_to_queue_at.pop(target.id, None)
         logger.info("Scheduled scan queued: target_id=%d kind=%s", target.id, kind)

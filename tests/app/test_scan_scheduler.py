@@ -68,7 +68,7 @@ def scan_scheduler(
         target_repository=OverwatchTargetRepository(),
         scan_repository=ScanRepository(),
         error_service=error_service,
-        wake_seconds=0,
+        seconds_between_wakes=0,
         now=wall_clock,
     )
 
@@ -215,6 +215,45 @@ class TestQueueDueScans:
         wall_clock.now += timedelta(minutes=1)
         await scan_scheduler.queue_due_scans()
         assert len(await table_rows(session=session, table=StoredError.__table__)) == 2
+
+    async def test_the_wait_counts_from_the_failure_itself(
+        self,
+        scan_scheduler: ScanScheduler,
+        scan_pool_mock: AsyncMock,
+        wall_clock: WallClock,
+        add_stored_target: AddStoredTarget,
+    ) -> None:
+        await add_stored_target()
+
+        def fail_slowly(_request: ScanRequest) -> None:
+            wall_clock.now += timedelta(minutes=45)
+            raise OSError("database away")
+
+        scan_pool_mock.submit.side_effect = fail_slowly
+        await scan_scheduler.queue_due_scans()
+        wall_clock.now += timedelta(minutes=30)
+        await scan_scheduler.queue_due_scans()
+
+        assert scan_pool_mock.submit.await_count == 1
+
+    async def test_a_failure_before_a_queued_scan_holds_nothing_up(
+        self,
+        scan_scheduler: ScanScheduler,
+        scan_pool_mock: AsyncMock,
+        settings_service: SettingsService,
+        wall_clock: WallClock,
+        add_stored_target: AddStoredTarget,
+    ) -> None:
+        await add_stored_target()
+        scan_pool_mock.submit.side_effect = [OSError("database away"), None, None]
+        await scan_scheduler.queue_due_scans()
+        wall_clock.now += timedelta(hours=1)
+        await scan_scheduler.queue_due_scans()
+        await settings_service.edit(key=SettingKey.SHALLOW_SCAN_INTERVAL, text="4h")
+
+        await scan_scheduler.queue_due_scans()
+
+        assert scan_pool_mock.submit.await_count == 3
 
 
 class TestRunning:

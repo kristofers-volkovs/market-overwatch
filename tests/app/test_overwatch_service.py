@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import ValidationError
+from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from scenarios.harness.scan_workers import scan_workers
@@ -18,6 +19,7 @@ from src.app import (
     OverwatchService,
     OverwatchTargetAdded,
     ScanAlreadyQueuedError,
+    ScanPool,
     TargetNotFoundError,
 )
 from src.app.active_scan import ActiveScan, ScanRequest
@@ -186,10 +188,11 @@ class TestAddTarget:
     async def test_a_first_scan_the_scheduler_queued_before_is_no_failure(
         self,
         overwatch_service: OverwatchService,
-        scan_recorder: AsyncMock,
+        scan_pool: ScanPool,
+        mocker: MockerFixture,
         session: AsyncSession,
     ) -> None:
-        scan_recorder.add.side_effect = ScanAlreadyQueuedError("queued already")
+        mocker.patch.object(scan_pool, "has_target", return_value=True)
 
         added = await overwatch_service.add_target(url=URL, search=None, filters=())
 

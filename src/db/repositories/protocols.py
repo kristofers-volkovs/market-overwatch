@@ -1,6 +1,7 @@
 """Provider-owned repository Protocols, one per repository."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -18,7 +19,6 @@ from src.db.models import (
     StoredProduct,
     StoredSetting,
 )
-from src.db.repositories.scans import LatestScanStarts
 
 
 class RepositoryProtocol[ModelType: Base, IdType = int](Protocol):
@@ -67,6 +67,15 @@ class ReadRepositoryProtocol(RepositoryProtocol[Read], Protocol):
     async def last_read_at(
         self, *, session: AsyncSession, product_id: int
     ) -> datetime | None: ...
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LatestScanStarts:
+    """When a target's scans last started, by kind."""
+
+    any_kind: datetime
+    # None when no deep scan has started yet.
+    deep: datetime | None
 
 
 class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):

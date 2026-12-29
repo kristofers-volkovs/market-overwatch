@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app import (
-    SCHEDULER_WAKE_SECONDS,
+    SECONDS_BETWEEN_SCHEDULER_WAKES,
     ErrorService,
     OverwatchService,
     ScanPool,
@@ -91,7 +91,7 @@ async def build_app(
     *,
     settings: Settings,
     sslv_transport: httpx.AsyncBaseTransport | None = None,
-    scheduler_wake_seconds: float = SCHEDULER_WAKE_SECONDS,
+    seconds_between_scheduler_wakes: float = SECONDS_BETWEEN_SCHEDULER_WAKES,
 ) -> AsyncGenerator[App]:
     """Wire the whole application; close the HTTP client and dispose the engine on exit.
 
@@ -184,7 +184,7 @@ async def build_app(
                     target_repository=target_repository,
                     scan_repository=scan_repository,
                     error_service=error_service,
-                    wake_seconds=scheduler_wake_seconds,
+                    seconds_between_wakes=seconds_between_scheduler_wakes,
                 )
             try:
                 with error_context("building Discord bot"):

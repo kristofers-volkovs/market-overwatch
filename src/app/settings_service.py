@@ -67,15 +67,16 @@ class SettingsService:
 
     def list_settings(self) -> tuple[SettingSummary, ...]:
         """Every declared setting, in the order they are declared."""
-        return tuple(
-            SettingSummary(
-                key=declaration.key,
-                name=declaration.name,
-                value=declaration.kind.show(self.__values[declaration.key]),
-                default=declaration.kind.show(declaration.default),
-                input_hint=declaration.kind.input_hint,
-            )
-            for declaration in SETTING_DECLARATIONS.values()
+        return tuple(self.get_setting(key) for key in SETTING_DECLARATIONS)
+
+    def get_setting(self, key: SettingKey) -> SettingSummary:
+        declaration = SETTING_DECLARATIONS[key]
+        return SettingSummary(
+            key=key,
+            name=declaration.name,
+            value=declaration.kind.show(self.__values[key]),
+            default=declaration.kind.show(declaration.default),
+            input_hint=declaration.kind.input_hint,
         )
 
     def scan_intervals(self) -> ScanIntervals:
@@ -95,5 +96,6 @@ class SettingsService:
                     session=session, key=key, value=value, updated_at=self.__now()
                 )
                 await session.commit()
-            self.__values = new_values
+                # Before the session closes: cut off there, the edit is stored already.
+                self.__values = new_values
         logger.info("Setting changed: %s=%d", key, value)

@@ -12,7 +12,7 @@ from src.app import (
     SettingSummary,
 )
 from src.discord_bot.box_view import VIEW_TIMEOUT_SECONDS, BoxView
-from src.discord_bot.error_reply import answer_unexpected_error, send_ephemeral_reply
+from src.discord_bot.error_reply import send_ephemeral_reply
 
 MAX_VALUE_LENGTH = 10
 
@@ -39,14 +39,8 @@ class SettingsView(BoxView):
     async def open_window(
         self, *, interaction: discord.Interaction[discord.Client], key: SettingKey
     ) -> None:
-        [setting] = [
-            setting
-            for setting in self.__settings_service.list_settings()
-            if setting.key is key
-        ]
-        await interaction.response.send_modal(
-            SettingModal(view=self, setting=setting, error_service=self._error_service)
-        )
+        setting = self.__settings_service.get_setting(key)
+        await interaction.response.send_modal(SettingModal(view=self, setting=setting))
 
     async def change_setting(
         self,
@@ -98,17 +92,10 @@ class SettingSelect(discord.ui.Select[Any]):
 class SettingModal(discord.ui.Modal):
     """A window for one setting's new value, filled in with the current one."""
 
-    def __init__(
-        self,
-        *,
-        view: SettingsView,
-        setting: SettingSummary,
-        error_service: ErrorService,
-    ) -> None:
+    def __init__(self, *, view: SettingsView, setting: SettingSummary) -> None:
         super().__init__(title=setting.name, timeout=VIEW_TIMEOUT_SECONDS)
         self.__settings_view = view
         self.__setting = setting
-        self.__error_service = error_service
         self.__value: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             label="New value",
             default=setting.value,
@@ -131,6 +118,4 @@ class SettingModal(discord.ui.Modal):
         _item: discord.ui.Item[Any] | None = None,
         /,
     ) -> None:
-        await answer_unexpected_error(
-            interaction=interaction, error=error, error_service=self.__error_service
-        )
+        await self.__settings_view.answer_error(interaction=interaction, error=error)

@@ -2,14 +2,17 @@ import asyncio
 from datetime import timedelta
 
 import pytest
+from pytest_mock import MockerFixture
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app import SettingInputError, SettingKey, SettingsService
 from src.app.scan_schedule import ScanIntervals
-from src.db import SettingRepository, StoredSetting
+from src.db import SettingRepository, StorageError, StoredSetting
 from tests.conftest import FIXED_NOW
 
-DEEP, SHALLOW = SettingKey.DEEP_SCAN_INTERVAL, SettingKey.SHALLOW_SCAN_INTERVAL
+DEEP_KEY = SettingKey.DEEP_SCAN_INTERVAL
+SHALLOW_KEY = SettingKey.SHALLOW_SCAN_INTERVAL
 
 
 async def stored_value(*, session: AsyncSession, key: SettingKey) -> int:
@@ -54,11 +57,11 @@ class TestEdit:
         minutes: int,
         shown: str,
     ) -> None:
-        await settings_service.edit(key=SHALLOW, text=text)
+        await settings_service.edit(key=SHALLOW_KEY, text=text)
 
         assert settings_service.list_settings()[0].value == shown
         assert settings_service.scan_intervals().shallow == timedelta(minutes=minutes)
-        stored = await session.get(StoredSetting, SHALLOW)
+        stored = await session.get(StoredSetting, SHALLOW_KEY)
         assert stored is not None
         assert (stored.value, stored.updated_at) == (minutes, FIXED_NOW)
         restarted = SettingsService(
@@ -68,26 +71,26 @@ class TestEdit:
         assert restarted.list_settings() == settings_service.list_settings()
 
     async def test_days(self, settings_service: SettingsService) -> None:
-        await settings_service.edit(key=DEEP, text="7d")
+        await settings_service.edit(key=DEEP_KEY, text="7d")
 
         assert settings_service.scan_intervals().deep == timedelta(days=7)
 
     @pytest.mark.parametrize(
         ("key", "text", "reason"),
         [
-            (SHALLOW, "soon", "give a time such as 90m, 2h or 1d"),
-            (SHALLOW, "", "give a time such as 90m, 2h or 1d"),
-            (SHALLOW, "1.5h", "give a time such as 90m, 2h or 1d"),
-            (SHALLOW, "-5", "give a time such as 90m, 2h or 1d"),
-            (SHALLOW, "0", "at least 1m"),
-            (DEEP, "366d", "at most 8760h"),
+            (SHALLOW_KEY, "soon", "give a time such as 90m, 2h or 1d"),
+            (SHALLOW_KEY, "", "give a time such as 90m, 2h or 1d"),
+            (SHALLOW_KEY, "1.5h", "give a time such as 90m, 2h or 1d"),
+            (SHALLOW_KEY, "-5", "give a time such as 90m, 2h or 1d"),
+            (SHALLOW_KEY, "0", "at least 1m"),
+            (DEEP_KEY, "366d", "at most 8760h"),
             (
-                SHALLOW,
+                SHALLOW_KEY,
                 "1d",
                 "the deep scan interval must be longer than the shallow scan interval",
             ),
             (
-                DEEP,
+                DEEP_KEY,
                 "1h",
                 "the deep scan interval must be longer than the shallow scan interval",
             ),
@@ -108,19 +111,48 @@ class TestEdit:
 
         assert refusal.value.msg == reason
         assert settings_service.list_settings() == settings
-        assert await stored_value(session=session, key=SHALLOW) == 60
-        assert await stored_value(session=session, key=DEEP) == 1440
+        assert await stored_value(session=session, key=SHALLOW_KEY) == 60
+        assert await stored_value(session=session, key=DEEP_KEY) == 1440
+
+    async def test_an_edit_that_is_not_stored_does_not_apply(
+        self, settings_service: SettingsService, session: AsyncSession
+    ) -> None:
+        await session.execute(
+            delete(StoredSetting).where(StoredSetting.key == SHALLOW_KEY)
+        )
+
+        with pytest.raises(StorageError):
+            await settings_service.edit(key=SHALLOW_KEY, text="20m")
+
+        assert settings_service.scan_intervals().shallow == timedelta(hours=1)
+
+    async def test_an_edit_cut_off_once_it_is_stored_applies(
+        self,
+        settings_service: SettingsService,
+        session: AsyncSession,
+        mocker: MockerFixture,
+    ) -> None:
+        closing = mocker.patch.object(
+            AsyncSession, "close", side_effect=asyncio.CancelledError
+        )
+
+        with pytest.raises(asyncio.CancelledError):
+            await settings_service.edit(key=DEEP_KEY, text="3h")
+
+        mocker.stop(closing)
+        assert await stored_value(session=session, key=DEEP_KEY) == 180
+        assert settings_service.scan_intervals().deep == timedelta(hours=3)
 
     async def test_of_two_edits_at_once_the_one_that_no_longer_fits_is_refused(
         self, settings_service: SettingsService, session: AsyncSession
     ) -> None:
         outcomes = await asyncio.gather(
-            settings_service.edit(key=DEEP, text="3h"),
-            settings_service.edit(key=SHALLOW, text="5h"),
+            settings_service.edit(key=DEEP_KEY, text="3h"),
+            settings_service.edit(key=SHALLOW_KEY, text="5h"),
             return_exceptions=True,
         )
 
         assert outcomes[0] is None
         assert isinstance(outcomes[1], SettingInputError)
-        assert await stored_value(session=session, key=SHALLOW) == 60
-        assert await stored_value(session=session, key=DEEP) == 180
+        assert await stored_value(session=session, key=SHALLOW_KEY) == 60
+        assert await stored_value(session=session, key=DEEP_KEY) == 180
