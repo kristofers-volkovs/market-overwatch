@@ -7,7 +7,6 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app.active_scan import ScanRequest
 from src.app.clock import utc_now
 from src.app.csv_export import build_products_csv
 from src.app.dto import (
@@ -18,15 +17,18 @@ from src.app.dto import (
     TargetCsv,
 )
 from src.app.error_service import ErrorService
-from src.app.exceptions import DuplicateTargetError, TargetNotFoundError
-from src.app.listing import MAX_PAGES
+from src.app.exceptions import (
+    DuplicateTargetError,
+    ScanAlreadyQueuedError,
+    TargetNotFoundError,
+)
 from src.app.paging import page_position
 from src.app.scan_label import describe_label, scan_label
 from src.app.scan_pool import ScanPool
 from src.app.scraper_registry import ScraperRegistry
 from src.app.stored_rows import scan_target_from_stored, scraped_from_stored
 from src.app.target_resolver import TargetResolver
-from src.app.target_scan_service import TargetScanService
+from src.app.target_scan_service import TargetScanService, target_scan_request
 from src.app.target_text import filter_lines
 from src.configs import error_context
 from src.db import OverwatchTarget, ScanKind
@@ -150,6 +152,9 @@ class OverwatchService:
         scan_queued = True
         try:
             await self.__queue_deep_scan(target=target, target_id=target_id)
+        except ScanAlreadyQueuedError:
+            # The scheduler found the new target first.
+            pass
         except Exception as error:
             # The target is stored: adding it again would be refused.
             await self.__error_service.save(error=error)
@@ -273,12 +278,11 @@ class OverwatchService:
 
     async def __queue_deep_scan(self, *, target: ScanTarget, target_id: int) -> int:
         submitted = await self.__scan_pool.submit(
-            ScanRequest(
+            target_scan_request(
                 target=target,
                 target_id=target_id,
                 kind=ScanKind.DEEP,
-                page_limit=MAX_PAGES,
-                work=self.__target_scan_service.scan_stored_target,
+                target_scan_service=self.__target_scan_service,
             )
         )
         return submitted.scans_ahead

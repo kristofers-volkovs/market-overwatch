@@ -44,7 +44,7 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 | ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/scrapers/sslv/`). Sleep and clock injected — tests never really sleep, retry waits included. Filtered scans: `FakeFilterSite` in `test_filtered_scan.py` plays the GET, POST, GET steps |
 | `SslvClientProtocol` in scraper tests | `mocker.AsyncMock(spec=SslvClientProtocol)` returning saved pages |
 | `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock` (its `to_product` gives a `GenericProduct`), `notifier_mock` fixtures in `tests/app/conftest.py`; `scraper_registry` is a real `ScraperRegistry` on `scraper_mock`; `target_resolver` and `scan_pool` are real |
-| Services built in `tests/app/conftest.py` | `error_service`, `scan_recorder` (with `clock`, whose seconds pass only when a test moves them), `scan_pool`, `scan_report_service`, `scrape_service`; `target_scan_service` on real repositories and a fixed clock; `overwatch_service` on real repositories, the real pool and `target_scan_service_mock` (`AsyncMock(spec=TargetScanService)`, scans nothing) |
+| Services built in `tests/app/conftest.py` | `error_service`, `settings_service` (loaded with the migration's defaults), `scan_recorder` (with `clock`, whose seconds pass only when a test moves them), `scan_pool`, `scan_report_service`, `scrape_service`; `target_scan_service` on real repositories and a fixed clock; `overwatch_service` on real repositories, the real pool and `target_scan_service_mock` (`AsyncMock(spec=TargetScanService)`, scans nothing) |
 | Protocol deps in service tests | `mocker.AsyncMock(spec=<Protocol>)` (pytest-mock) |
 | Database in service tests | Real — `session_factory` fixture |
 | Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: `interaction`, and `new_interaction` building more of them; text channel, bot permissions to post) and mocked service returning fixed DTO (`overwatch_service_mock` there for `/overwatch`); the filter view's and the list view's callbacks likewise (`test_filter_view.py`, `test_overwatch_view.py`), a view's error path by calling its `on_error` directly; scenarios use `FakeDiscordServer` |
@@ -115,6 +115,7 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 - An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)`, or `click_to_redraw(message=, label=)`, which clicks and also checks that the callback was type 7 (both in `redraw.py`). The returned message's `callback_type` is how the bot answered that action.
 - Picking the option a select still shows is an error: Discord is assumed to send nothing then (`discord_client.md` "Selects"). Pick another one first, as `add_price_and_condition` does.
 - A scan that sends no channel message (`/overwatch add`, 🔄 in the list): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the scan has ended.
+- The scheduler runs in every scenario, waking every 30 s as in real use. It adds nothing by itself: a new target's first scan is asked for at once, and the next is an hour away. A scenario about it overrides the fixture `scheduler_wake_seconds`, moves `scans.started_at` back by SQL and waits for ss.lv to be asked (`hold`), as `test_settings.py` does.
 - Shared helpers: `scrape_command.py` (`run_scrape`, texts, CSV columns, `csv_rows`, `csv_header`), `overwatch_command.py` (`run_overwatch_add`, `run_overwatch_list`, `table_counts`), and for both commands `filter_prompt.py` (the filter picks) and `redraw.py` (`click_to_redraw`; `require_redrawn` for an answer you already have).
 
 ### Words
@@ -162,7 +163,7 @@ An error a command raised is logged by the bot, recorded in `app.command_errors`
 
 ### Testing the harness
 
-Fixtures are in `scenarios/harness/fixtures.py`, a plugin the root `conftest.py` registers: `scenario_settings`, `browser` (one per run), `artifacts_directory`, `app`, and `booted_app` (`BootedApp`: everything but the page and steps) for tests without a browser, which talk to the bot with `app.server.interact(...)`. The context managers behind them, `run_booted_app` and `run_scenario_app` (`harness/app.py`), take a shorter deadline. Tests of the harness in `scenarios/` name their steps with `named_step("1. ...")` (`harness/steps.py`), which takes no screenshot, and override `artifacts_directory`, so that their messages never reach `make discord-contract`. A test that needs the bot to do something it does not do gives it to an `/act` command: `sync_cog(bot=app.bot, cog=ActCog(act=...))` (`harness/throwaway_commands.py`).
+Fixtures are in `scenarios/harness/fixtures.py`, a plugin the root `conftest.py` registers: `scenario_settings`, `browser` (one per run), `artifacts_directory`, `scheduler_wake_seconds`, `app`, and `booted_app` (`BootedApp`: everything but the page and steps) for tests without a browser, which talk to the bot with `app.server.interact(...)`. The context managers behind them, `run_booted_app` and `run_scenario_app` (`harness/app.py`), take a shorter deadline. Tests of the harness in `scenarios/` name their steps with `named_step("1. ...")` (`harness/steps.py`), which takes no screenshot, and override `artifacts_directory`, so that their messages never reach `make discord-contract`. A test that needs the bot to do something it does not do gives it to an `/act` command: `sync_cog(bot=app.bot, cog=ActCog(act=...))` (`harness/throwaway_commands.py`).
 
 ## Layout
 
@@ -174,8 +175,8 @@ Mirrors `src/`:
 | `tests/db/` | migrations, session isolation, models, repositories |
 | `tests/products/` | product models |
 | `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
-| `tests/app/` | services, scan pool and recorder, saved errors, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
-| `tests/discord_bot/` | cog callbacks, filter view, list views, error views, notifier |
+| `tests/app/` | services, scan pool, recorder and scheduler, settings, saved errors, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
+| `tests/discord_bot/` | cog callbacks, filter view, list views, error views, settings, notifier |
 | `tests/pipeline/` | the review pipeline on a throwaway git repository, reviewers and `gh` faked |
 | `tests/scenarios/` | the scenario harness without a browser: boot, steps and ss.lv fake (`test_harness.py`), fake Discord (`test_fake_discord.py`), its rules (`test_discord_rules.py`), `make discord-contract` against a mock (`test_discord_contract.py`) |
 

@@ -31,5 +31,9 @@ class ScanAlreadyQueuedError(BaseAppError):
     """The target has a scan waiting or running."""
 
 
+class SettingInputError(BaseAppError):
+    """What the owner typed for a setting is refused; msg is shown to the owner."""
+
+
 class ErrorNotFoundError(BaseAppError):
     """No error is saved under that id."""

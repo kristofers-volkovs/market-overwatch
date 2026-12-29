@@ -183,6 +183,19 @@ class TestAddTarget:
         [error] = await table_rows(session=session, table=StoredError.__table__)
         assert error["message"] == "database away"
 
+    async def test_a_first_scan_the_scheduler_queued_before_is_no_failure(
+        self,
+        overwatch_service: OverwatchService,
+        scan_recorder: AsyncMock,
+        session: AsyncSession,
+    ) -> None:
+        scan_recorder.add.side_effect = ScanAlreadyQueuedError("queued already")
+
+        added = await overwatch_service.add_target(url=URL, search=None, filters=())
+
+        assert added.scan_queued
+        assert await table_rows(session=session, table=StoredError.__table__) == []
+
     async def test_refuses_an_equal_target(
         self, overwatch_service: OverwatchService, session: AsyncSession
     ) -> None:

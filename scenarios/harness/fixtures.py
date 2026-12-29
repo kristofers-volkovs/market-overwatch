@@ -24,6 +24,7 @@ from scenarios.harness.ids import (
     SCENARIO_TOKEN,
 )
 from scenarios.harness.steps import ARTIFACTS_DIRECTORY
+from src.app import SCHEDULER_WAKE_SECONDS
 from src.configs import Settings
 
 
@@ -71,11 +72,18 @@ def artifacts_directory(request: pytest.FixtureRequest) -> Path:
 
 
 @pytest.fixture
+def scheduler_wake_seconds() -> float:
+    """As in real use; a scenario of the scheduler overrides it to wait less."""
+    return SCHEDULER_WAKE_SECONDS
+
+
+@pytest.fixture
 async def app(
     request: pytest.FixtureRequest,
     scenario_settings: Settings,
     browser: Browser,
     artifacts_directory: Path,
+    scheduler_wake_seconds: float,
 ) -> AsyncIterator[ScenarioApp]:
     """The real application and the owner at its page, booted fresh for one scenario."""
     async with run_scenario_app(
@@ -83,5 +91,6 @@ async def app(
         browser=browser,
         artifacts_directory=artifacts_directory,
         video_path=request.config.getoption("--record-video"),
+        scheduler_wake_seconds=scheduler_wake_seconds,
     ) as scenario_app:
         yield scenario_app

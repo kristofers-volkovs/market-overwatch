@@ -1,0 +1,182 @@
+from collections.abc import Awaitable, Callable
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+import pytest
+from pytest_mock import MockerFixture
+
+from src.app import SettingInputError, SettingKey, SettingsService, SettingSummary
+from src.discord_bot.cogs.settings import SettingsCog
+from src.discord_bot.settings_view import SettingModal, SettingsView
+from tests.discord_bot.conftest import ephemeral_reply, replaced_by, texts
+
+type SettingsCallback = Callable[
+    [SettingsCog, discord.Interaction[discord.Client]], Awaitable[None]
+]
+
+
+def setting(*, key: SettingKey, name: str, value: str, default: str) -> SettingSummary:
+    return SettingSummary(
+        key=key, name=name, value=value, default=default, input_hint="90m, 2h or 1d"
+    )
+
+
+SHALLOW = setting(
+    key=SettingKey.SHALLOW_SCAN_INTERVAL,
+    name="Shallow scan interval",
+    value="90m",
+    default="1h",
+)
+DEEP = setting(
+    key=SettingKey.DEEP_SCAN_INTERVAL,
+    name="Deep scan interval",
+    value="24h",
+    default="24h",
+)
+
+
+@pytest.fixture
+def settings_service_mock(mocker: MockerFixture) -> AsyncMock:
+    mock: AsyncMock = mocker.AsyncMock(spec=SettingsService)
+    mock.list_settings.return_value = (SHALLOW, DEEP)
+    return mock
+
+
+@pytest.fixture
+async def view(
+    settings_service_mock: AsyncMock, error_service_mock: AsyncMock
+) -> SettingsView:
+    return SettingsView(
+        settings_service=settings_service_mock, error_service=error_service_mock
+    )
+
+
+def edit_select(view: discord.ui.LayoutView) -> discord.ui.Select[Any]:
+    [select] = [
+        item for item in view.walk_children() if isinstance(item, discord.ui.Select)
+    ]
+    return select
+
+
+async def open_modal(
+    *,
+    view: SettingsView,
+    key: SettingKey,
+    interaction: MagicMock,
+    mocker: MockerFixture,
+) -> SettingModal:
+    select = edit_select(view)
+    mocker.patch.object(
+        type(select), "values", new_callable=mocker.PropertyMock, return_value=[key]
+    )
+    await select.callback(interaction)
+    interaction.response.send_modal.assert_awaited_once()
+    modal = interaction.response.send_modal.await_args.args[0]
+    assert isinstance(modal, SettingModal)
+    return modal
+
+
+def text_input(modal: SettingModal) -> discord.ui.TextInput[Any]:
+    [value_input] = modal.children
+    assert isinstance(value_input, discord.ui.TextInput)
+    return value_input
+
+
+async def test_the_command_shows_every_setting_and_offers_to_edit_it(
+    settings_service_mock: AsyncMock,
+    error_service_mock: AsyncMock,
+    interaction: MagicMock,
+) -> None:
+    cog = SettingsCog(
+        settings_service=settings_service_mock, error_service=error_service_mock
+    )
+
+    await cast(SettingsCallback, cog.show_settings.callback)(cog, interaction)
+
+    keyword_arguments = interaction.response.send_message.await_args.kwargs
+    assert keyword_arguments["ephemeral"] is True
+    view = keyword_arguments["view"]
+    assert texts(view) == [
+        "## Settings\n**Shallow scan interval:** 90m\n**Deep scan interval:** 24h"
+    ]
+    assert [
+        (option.label, option.description) for option in edit_select(view).options
+    ] == [
+        ("Shallow scan interval", "Default: 1h"),
+        ("Deep scan interval", "Default: 24h"),
+    ]
+
+
+async def test_a_pick_opens_a_window_with_the_value_of_now(
+    view: SettingsView,
+    settings_service_mock: AsyncMock,
+    interaction: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    changed_since = SHALLOW.model_copy(update={"value": "2h"})
+    settings_service_mock.list_settings.return_value = (changed_since, DEEP)
+
+    modal = await open_modal(
+        view=view, key=SHALLOW.key, interaction=interaction, mocker=mocker
+    )
+
+    assert modal.title == "Shallow scan interval"
+    assert text_input(modal).default == "2h"
+    assert text_input(modal).placeholder == "90m, 2h or 1d"
+
+
+@pytest.mark.parametrize("is_refused", [False, True])
+async def test_the_message_is_drawn_anew_and_a_refusal_told_beside_it(
+    view: SettingsView,
+    settings_service_mock: AsyncMock,
+    interaction: MagicMock,
+    component_interaction: MagicMock,
+    mocker: MockerFixture,
+    is_refused: bool,
+) -> None:
+    modal = await open_modal(
+        view=view, key=DEEP.key, interaction=interaction, mocker=mocker
+    )
+    if is_refused:
+        settings_service_mock.edit.side_effect = SettingInputError("at least 1m")
+    mocker.patch.object(
+        discord.ui.TextInput,
+        "value",
+        new_callable=mocker.PropertyMock,
+        return_value="0",
+    )
+
+    await modal.on_submit(component_interaction)
+
+    settings_service_mock.edit.assert_awaited_once_with(key=DEEP.key, text="0")
+    drawn = replaced_by(interaction=component_interaction)
+    assert isinstance(drawn, SettingsView)
+    # Discord sends nothing when the option a select still shows is picked again.
+    assert edit_select(drawn).custom_id != edit_select(view).custom_id
+    if is_refused:
+        assert ephemeral_reply(interaction=component_interaction) == (
+            "Deep scan interval: at least 1m."
+        )
+    else:
+        component_interaction.followup.send.assert_not_awaited()
+
+
+async def test_an_unexpected_error_of_the_window_is_saved_and_answered(
+    view: SettingsView,
+    error_service_mock: AsyncMock,
+    interaction: MagicMock,
+    component_interaction: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    modal = await open_modal(
+        view=view, key=DEEP.key, interaction=interaction, mocker=mocker
+    )
+    error = OSError("database away")
+
+    await modal.on_error(component_interaction, error)
+
+    error_service_mock.save.assert_awaited_once_with(error=error)
+    assert ephemeral_reply(interaction=component_interaction) == (
+        "Something went wrong. See the log."
+    )

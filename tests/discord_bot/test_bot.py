@@ -15,6 +15,7 @@ async def bot(error_service_mock: AsyncMock) -> OverwatchBot:
         scrape_service=MagicMock(),
         overwatch_service=MagicMock(),
         scan_report_service=MagicMock(),
+        settings_service=MagicMock(),
         error_service=error_service_mock,
         scrape_notifier=ChannelNotifier(),
         guild_id=None,

@@ -1,6 +1,6 @@
 # Market Overwatch
 
-Personal ss.lv classifieds watcher driven by a Discord bot. Its `/scrape` command scrapes an ss.lv category or search on request and posts the ads in the channel as a CSV. Its `/overwatch` command watches categories and searches, keeping what each scan sees in PostgreSQL, and hands a target's ads back as a CSV.
+Personal ss.lv classifieds watcher driven by a Discord bot. Its `/scrape` command scrapes an ss.lv category or search on request and posts the ads in the channel as a CSV. Its `/overwatch` command watches categories and searches, keeping what each scan sees in PostgreSQL, and hands a target's ads back as a CSV. Each target is scanned again by itself, every hour and every day.
 
 ## What it is
 
@@ -67,9 +67,15 @@ make run
 ## Using `/workers`
 
 - `/workers running` shows the scans that run or wait, 5 a page: what each is doing, for how long, and what it has found. "Refresh" brings the message up to date.
-- `/workers history` shows the scans that ended, the last one first. A scan that was running when the app stopped is `interrupted`.
+- `/workers history` shows the scans that ended, the last one first. A scan that was running when the app stopped is `interrupted`. "Hide shallow scans" leaves out the hourly ones, failed ones included; "Show shallow scans" brings them back.
 - A scan with errors has a button with their number, which lists them in a message of its own. "View" shows one in full with its stack trace; "Back" returns, and on the list closes that message. The id shown is the one in the log.
 - The messages are visible only to you and stop working after 15 minutes without use. Anyone who can see the command can open the stack traces.
+
+## Scheduled scans and `/settings`
+
+- While the app runs, every watched target gets a shallow scan (its first list page) each hour and a deep scan (up to 20 pages) each day. When both are due only the deep one runs. They post nothing; `/workers history` shows them.
+- Times count from the start of the target's last scan, 🔄 and the scan of `/overwatch add` included, as a deep scan. A restart changes nothing, and a target overdue after a long stop is scanned once. A failed scan is not repeated before its next time.
+- `/settings` shows both intervals. Pick one in "Edit setting" and type `90m`, `2h`, `1d` or a number of minutes, from 1 minute to a year; it applies within half a minute. The deep interval must stay longer than the shallow one.
 
 ## Migrations
 

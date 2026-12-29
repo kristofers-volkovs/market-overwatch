@@ -16,7 +16,9 @@ from src.db.models import (
     Snapshot,
     StoredError,
     StoredProduct,
+    StoredSetting,
 )
+from src.db.repositories.scans import LatestScanStarts
 
 
 class RepositoryProtocol[ModelType: Base, IdType = int](Protocol):
@@ -96,15 +98,36 @@ class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):
         self, *, session: AsyncSession, finished_at: datetime
     ) -> int: ...
 
-    async def count_ended(self, *, session: AsyncSession) -> int: ...
+    async def count_ended(
+        self, *, session: AsyncSession, include_shallow: bool
+    ) -> int: ...
 
     async def list_ended(
-        self, *, session: AsyncSession, offset: int, limit: int
+        self,
+        *,
+        session: AsyncSession,
+        include_shallow: bool,
+        offset: int,
+        limit: int,
     ) -> list[Scan]: ...
 
     async def last_finished_at_by_target(
         self, *, session: AsyncSession, target_ids: Sequence[int]
     ) -> dict[int, datetime]: ...
+
+    async def latest_starts_by_target(
+        self, *, session: AsyncSession, target_ids: Sequence[int]
+    ) -> dict[int, LatestScanStarts]: ...
+
+
+class SettingRepositoryProtocol(RepositoryProtocol[StoredSetting, str], Protocol):
+    async def list_all(self, *, session: AsyncSession) -> list[StoredSetting]: ...
+
+    async def change_value(
+        self, *, session: AsyncSession, key: str, value: int, updated_at: datetime
+    ) -> None:
+        """StorageError when no such setting is stored."""
+        ...
 
 
 class ErrorRepositoryProtocol(RepositoryProtocol[StoredError, UUID], Protocol):

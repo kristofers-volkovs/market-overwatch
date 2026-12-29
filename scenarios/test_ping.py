@@ -25,6 +25,7 @@ async def test_ping(app: ScenarioApp, head_revision: str) -> None:
             "scrape",
             "overwatch",
             "workers",
+            "settings",
         ]
         ping = commands[0]
         assert ping["description"] == "Check the bot, database and migration state."

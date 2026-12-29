@@ -37,6 +37,7 @@ from scenarios.harness.steps import (
     write_recorded_messages,
 )
 from scenarios.harness.video import SILENT_NARRATOR, VideoNarrator, record_video
+from src.app import SCHEDULER_WAKE_SECONDS
 from src.composition import build_app
 from src.configs import Settings
 from src.discord_bot import OverwatchBot
@@ -162,6 +163,7 @@ def error_that_stopped(bot_task: asyncio.Task[None]) -> BaseException | None:
 async def run_booted_app(
     *,
     settings: Settings,
+    scheduler_wake_seconds: float = SCHEDULER_WAKE_SECONDS,
     reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS,
     connect_timeout_seconds: float = CONNECT_TIMEOUT_SECONDS,
     handlers_end_timeout_seconds: float = HANDLERS_END_TIMEOUT_SECONDS,
@@ -193,7 +195,11 @@ async def run_booted_app(
 
             sslv = FakeSslvSite()
             application = await teardown.enter_async_context(
-                build_app(settings=settings, sslv_transport=sslv.transport)
+                build_app(
+                    settings=settings,
+                    sslv_transport=sslv.transport,
+                    scheduler_wake_seconds=scheduler_wake_seconds,
+                )
             )
             bot = await teardown.enter_async_context(application.bot)
             command_errors = record_command_errors(bot=bot)
@@ -241,6 +247,7 @@ async def run_scenario_app(
     browser: Browser,
     artifacts_directory: Path,
     video_path: Path | None = None,
+    scheduler_wake_seconds: float = SCHEDULER_WAKE_SECONDS,
     reply_deadline_seconds: float = REPLY_DEADLINE_SECONDS,
 ) -> AsyncGenerator[ScenarioApp]:
     """The booted application, and its look-alike page open in the browser.
@@ -251,7 +258,9 @@ async def run_scenario_app(
     empty_directory(artifacts_directory)
     async with (
         run_booted_app(
-            settings=settings, reply_deadline_seconds=reply_deadline_seconds
+            settings=settings,
+            scheduler_wake_seconds=scheduler_wake_seconds,
+            reply_deadline_seconds=reply_deadline_seconds,
         ) as booted,
         open_local_page(
             browser=browser, allow_inline_styles=video_path is not None

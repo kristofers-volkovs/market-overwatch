@@ -6,15 +6,19 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app import (
+    SCHEDULER_WAKE_SECONDS,
     ErrorService,
     OverwatchService,
     ScanPool,
     ScanRecorder,
     ScanReportService,
+    ScanScheduler,
     ScraperRegistry,
     ScrapeService,
+    SettingsService,
     StatusService,
     TargetResolver,
     TargetScanService,
@@ -26,6 +30,7 @@ from src.db import (
     ProductRepository,
     ReadRepository,
     ScanRepository,
+    SettingRepository,
     SnapshotRepository,
     build_engine,
     build_session_factory,
@@ -69,11 +74,29 @@ def build_http_client(
     )
 
 
+async def load_settings_service(
+    *, session_factory: async_sessionmaker[AsyncSession]
+) -> SettingsService:
+    """The settings the owner changes from Discord, their stored values read."""
+    with error_context("loading the owner's settings"):
+        settings_service = SettingsService(
+            session_factory=session_factory, setting_repository=SettingRepository()
+        )
+        await settings_service.load()
+        return settings_service
+
+
 @asynccontextmanager
 async def build_app(
-    *, settings: Settings, sslv_transport: httpx.AsyncBaseTransport | None = None
+    *,
+    settings: Settings,
+    sslv_transport: httpx.AsyncBaseTransport | None = None,
+    scheduler_wake_seconds: float = SCHEDULER_WAKE_SECONDS,
 ) -> AsyncGenerator[App]:
-    """Wire the whole application; close the HTTP client and dispose the engine on exit."""
+    """Wire the whole application; close the HTTP client and dispose the engine on exit.
+
+    Scenarios replace the network under ss.lv, and make the scheduler wake sooner.
+    """
     with error_context("building database engine"):
         engine = build_engine(settings=settings)
     try:
@@ -106,6 +129,9 @@ async def build_app(
                 scan_pool = ScanPool(recorder=scan_recorder)
             with error_context("marking interrupted scans"):
                 await scan_recorder.interrupt_unended()
+            settings_service = await load_settings_service(
+                session_factory=session_factory
+            )
             with error_context("building services"):
                 scraper_registry = ScraperRegistry(scrapers=[scraper])
                 target_resolver = TargetResolver(scraper=scraper)
@@ -150,6 +176,16 @@ async def build_app(
                     scan_repository=scan_repository,
                     scraper_registry=scraper_registry,
                 )
+                scan_scheduler = ScanScheduler(
+                    session_factory=session_factory,
+                    settings_service=settings_service,
+                    scan_pool=scan_pool,
+                    target_scan_service=target_scan_service,
+                    target_repository=target_repository,
+                    scan_repository=scan_repository,
+                    error_service=error_service,
+                    wake_seconds=scheduler_wake_seconds,
+                )
             try:
                 with error_context("building Discord bot"):
                     bot = build_bot(
@@ -157,12 +193,15 @@ async def build_app(
                         scrape_service=scrape_service,
                         overwatch_service=overwatch_service,
                         scan_report_service=scan_report_service,
+                        settings_service=settings_service,
                         error_service=error_service,
                         scrape_notifier=scrape_notifier,
                         guild_id=settings.DISCORD_GUILD_ID,
                     )
                 logger.info("Application wired")
-                yield App(bot=bot, settings=settings, sslv_client=sslv_client)
+                # Inside the pool's lifetime: a closed pool takes no scan.
+                async with scan_scheduler.running():
+                    yield App(bot=bot, settings=settings, sslv_client=sslv_client)
             finally:
                 # Running scans still use the HTTP client closed right after.
                 await scan_pool.close()

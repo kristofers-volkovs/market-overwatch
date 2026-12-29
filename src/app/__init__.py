@@ -15,6 +15,7 @@ from src.app.dto import (
     ScanSummary,
     ScrapeStarted,
     ScrapeStats,
+    SettingSummary,
     StatusReport,
     TargetCsv,
 )
@@ -26,6 +27,7 @@ from src.app.exceptions import (
     FilterInputError,
     InvalidScrapeTargetError,
     ScanAlreadyQueuedError,
+    SettingInputError,
     TargetNotFoundError,
     UnknownSourceError,
 )
@@ -45,8 +47,11 @@ from src.app.scan_pool import (
 )
 from src.app.scan_recorder import ScanRecorder
 from src.app.scan_report_service import ScanReportService
+from src.app.scan_scheduler import SCHEDULER_WAKE_SECONDS, ScanScheduler
 from src.app.scrape_service import ScrapeService
 from src.app.scraper_registry import ScraperRegistry
+from src.app.setting_declarations import SettingKey
+from src.app.settings_service import SettingsService
 from src.app.status_service import StatusService
 from src.app.target_resolver import TargetResolver
 from src.app.target_scan_service import TargetScanService
@@ -56,6 +61,7 @@ __all__ = [
     "MAX_PAGES",
     "MAX_RUNNING_SCANS",
     "SCAN_WORKER_TASK_NAME_PREFIX",
+    "SCHEDULER_WAKE_SECONDS",
     "SKIP_DUPLICATE",
     "CsvFile",
     "DescribedTarget",
@@ -79,6 +85,7 @@ __all__ = [
     "ScanPool",
     "ScanRecorder",
     "ScanReportService",
+    "ScanScheduler",
     "ScanStats",
     "ScanStatus",
     "ScanSummary",
@@ -86,6 +93,10 @@ __all__ = [
     "ScrapeStarted",
     "ScrapeStats",
     "ScraperRegistry",
+    "SettingInputError",
+    "SettingKey",
+    "SettingSummary",
+    "SettingsService",
     "StatusReport",
     "StatusService",
     "TargetCsv",
