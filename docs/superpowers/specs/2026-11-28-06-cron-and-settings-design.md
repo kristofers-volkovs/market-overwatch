@@ -62,7 +62,7 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 4. Deep due: queue a deep scan (20 pages). Otherwise shallow due: queue a shallow scan (1 page). When both are due only the deep scan runs, which is the collision rule.
 5. A target already queued or running is skipped: the scheduler asks the coordinator first and logs nothing for it.
 
-- Since chunk 4 a scan of a stored target is `TargetScanService.scan_stored_target(target_id=, kind=, page_limit=)`, and `ScanKind` already has `shallow` and `deep`; 🔄 in `/overwatch list` and Add queue `deep` with 20 pages. Every `scans` row has `started_at`. `ScanRepository.last_finished_at_by_target` serves the list's last scan (latest finish, any status); the start-time query above is new. A queued scan of a target removed meanwhile is skipped with no `scans` row. `OverwatchTargetRepository.list_active` gives the targets not deleted, oldest first; `get_active` one of them, or `None`. `OverwatchService.request_scan` is the path of 🔄: always `deep`, and it raises when the target is already queued, so the scheduler needs its own way to queue a kind and a page limit. The deep page limit is `MAX_PAGES` (`app/listing.py`).
+- Since chunk 5 a scan is asked for with `ScanPool.submit(ScanRequest(...))`: target, target id, kind, page limit and `work`, which for a stored target is `TargetScanService.scan_stored_target` with its `target_id` (see `OverwatchService.__queue_deep_scan`). `ScanPool.has_target` answers whether a target has a scan waiting or running. `ScanKind` already has `shallow` and `deep`; 🔄 in `/overwatch list` and Add queue `deep` with 20 pages. A `scans` row has `started_at` once its scan has started; a waiting scan has none, and an `interrupted` one may have none. `ScanRepository.last_finished_at_by_target` serves the list's last scan (latest finish, interrupted scans left out); the start-time query above is new. A queued scan of a target removed meanwhile is skipped with no `scans` row. `OverwatchTargetRepository.list_active` gives the targets not deleted, oldest first; `get_active` one of them, or `None`. `OverwatchService.request_scan` is the path of 🔄: always `deep`, so the scheduler needs its own way to queue a kind and a page limit. The deep page limit is `MAX_PAGES` (`app/listing.py`).
 - Add and 🔄 write `deep` rows like the schedule's, so pressing 🔄 moves the target's next deep scan a full interval on. (Call: it is a full pass either way.)
 - A scheduled scan posts nothing to the channel, like every scan of a target since chunk 4 (owner, 2026-12-12).
 - A shallow scan writes reads only for the ads on page 1. An ad further down gets no read from it; that says nothing about whether it is still listed.
@@ -70,7 +70,7 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 - A shallow scan of a filtered target is four list requests, not one: the form read, the session start, the POST and the filtered page (chunk 2). A plain category or a search is one. At the 2-second request spacing that is about 6 extra seconds per filtered target per hour.
 - Because due times come from the `scans` table, a restart continues where it left off, and an overdue target is scanned once.
 - The loop reads intervals from the settings service on every wake, so an edit applies within 30 seconds.
-- An exception inside one wake is saved as an error (chunk 5) and the loop continues.
+- An exception inside one wake is saved as an error (`ErrorService.save`, chunk 5) and the loop continues.
 
 ## Tests
 
@@ -90,4 +90,4 @@ A loop started by `build_app` that wakes every 30 seconds. For each target that 
 
 ## Left to the builder
 
-How the loop is started and cancelled in `build_app` (it must stop before the scan queue or pool is closed: `submit` on a closed `ScanQueue` raises `RuntimeError`), the query shape for latest scan times, wording.
+How the loop is started and cancelled in `build_app` (it must stop before the pool is closed: `submit` on a closed `ScanPool` raises `RuntimeError`), the query shape for latest scan times, wording.

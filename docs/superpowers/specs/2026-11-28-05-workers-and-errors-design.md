@@ -116,3 +116,19 @@ Same layout, finished scans from the database, newest first, 5 per page, with fi
 ## Left to the builder
 
 How the coordinator is structured, wording. Where the coordinator is closed in `build_app`: `ScanQueue.close()` runs there today, before the HTTP client closes and the engine is disposed.
+
+## As built (2026-12-29)
+
+The code is described in `agent_docs/architecture.md`. Where it differs from the text above, or settles what was left open (all calls):
+
+- The coordinator is `ScanPool` (`app/scan_pool.py`), given a `ScanRequest`. "Scans ahead" is 0 when a scan starts at once, else how many were asked for before it. `/scrape` beside running scans says that it may take longer.
+- `scans.label` is JSON (`ScanLabel`: source, category path, URL, search, filter lines), not one text: the lists name a scan as `/overwatch list` names its target, and the product name comes from the class its category has now. The migration fills it for older rows from their targets.
+- `scans.started_at` is empty while a scan waits, and stays so when it never started.
+- An `interrupted` row gets the time of the start that found it as `finished_at`, so it has its place in the history. `/overwatch list` leaves interrupted scans out of "Last scan".
+- What a scan is doing (`fetching details 12/85`) is kept in its stats as `activity`, so an interrupted scan shows how far it was. `finishing` shows only for a `/scrape`.
+- A scan whose target was removed while it waited loses its row again.
+- Rows from before this chunk show no errors: their texts are in the old stats, and there is nothing a button could open.
+- Traces name files from the project on, not from the root of the disk. SQL errors are saved without their values (`hide_parameters`), which could be a seller's text.
+- An unexpected error of any command, the bot's own `/ping` included, is answered and saved by one handler (`OverwatchBot`).
+- A target whose stored filters cannot be read is now refused when its scan is asked for; it was a failed scan before.
+- Error rows with no scan are shown nowhere in Discord; the log has them.

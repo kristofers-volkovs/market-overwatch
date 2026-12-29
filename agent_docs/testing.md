@@ -22,7 +22,7 @@
 | `session_factory` | function | `async_sessionmaker` bound to one connection inside an outer transaction — what services receive |
 | `session` | function | `AsyncSession` from same factory, for direct repository/SQL use |
 
-Row builders in `tests/conftest.py`, for repository and service tests alike, each adding one row through `session` and flushing (typed `Callable[..., Awaitable[...]]`, so mypy does not check their keywords), timestamps `FIXED_NOW`: `add_stored_target` (from a `ScanTarget`, `TARGET` by default), `add_stored_product`, `add_stored_snapshot`, `add_stored_scan` (`target=None` for a scan of no target), `add_stored_read`.
+Row builders in `tests/conftest.py`, for repository and service tests alike, each adding one row through `session` and flushing (typed `Callable[..., Awaitable[...]]`, so mypy does not check their keywords), timestamps `FIXED_NOW`: `add_stored_target` (from a `ScanTarget`, `TARGET` by default), `add_stored_product`, `add_stored_snapshot`, `add_stored_scan` (`target=None` for a scan of no target), `add_stored_error`, `add_stored_read`.
 
 - Test database is `market_overwatch_test`. Development database never touched.
 - Migrations exercised on every run — no `create_all`. `tests/db/test_run_migrations.py` checks they match the models (`compare_metadata` against `Base.metadata`).
@@ -43,15 +43,17 @@ Per test: open connection, begin outer transaction, build `async_sessionmaker(bi
 |----------|------|
 | ss.lv HTTP | `httpx.AsyncClient(transport=httpx.MockTransport(handler))` passed into real `SslvClient` (`tests/scrapers/sslv/`). Sleep and clock injected — tests never really sleep, retry waits included. Filtered scans: `FakeFilterSite` in `test_filtered_scan.py` plays the GET, POST, GET steps |
 | `SslvClientProtocol` in scraper tests | `mocker.AsyncMock(spec=SslvClientProtocol)` returning saved pages |
-| `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock` (its `to_product` gives a `GenericProduct`), `notifier_mock` fixtures in `tests/app/conftest.py`; `scraper_registry` is a real `ScraperRegistry` on `scraper_mock`; `target_resolver` and `scan_queue` are real |
-| Services built in `tests/app/conftest.py` | `scrape_service`; `target_scan_service` on real repositories and a fixed clock; `overwatch_service` on real repositories, the real queue and `target_scan_service_mock` (`AsyncMock(spec=TargetScanService)`, scans nothing) |
+| `ScraperProtocol`, `ScrapeNotifierProtocol` in service tests | `scraper_mock` (its `to_product` gives a `GenericProduct`), `notifier_mock` fixtures in `tests/app/conftest.py`; `scraper_registry` is a real `ScraperRegistry` on `scraper_mock`; `target_resolver` and `scan_pool` are real |
+| Services built in `tests/app/conftest.py` | `error_service`, `scan_recorder` (with `clock`, whose seconds pass only when a test moves them), `scan_pool`, `scan_report_service`, `scrape_service`; `target_scan_service` on real repositories and a fixed clock; `overwatch_service` on real repositories, the real pool and `target_scan_service_mock` (`AsyncMock(spec=TargetScanService)`, scans nothing) |
 | Protocol deps in service tests | `mocker.AsyncMock(spec=<Protocol>)` (pytest-mock) |
 | Database in service tests | Real — `session_factory` fixture |
 | Discord | Call cog command callback directly with mocked `Interaction` (`tests/discord_bot/conftest.py`: `interaction`, and `new_interaction` building more of them; text channel, bot permissions to post) and mocked service returning fixed DTO (`overwatch_service_mock` there for `/overwatch`); the filter view's and the list view's callbacks likewise (`test_filter_view.py`, `test_overwatch_view.py`), a view's error path by calling its `on_error` directly; scenarios use `FakeDiscordServer` |
 
 Parser tests run against saved ss.lv pages in `tests/scrapers/sslv/fixtures/` (`video_list.html`, `flats_list.html`, `video_detail.html`; `flats_detail.html`, one flat in `real-estate/flats/riga/centre`, saved 2026-12-12; `video_list_filtered.html`, price maximum 300 and condition `lietota` echoed, 33 rows; `video_list_filtered_empty.html`, price maximum 1, no rows; `search_list.html`, `search_empty.html`), never live pages; small inline HTML covers edge cases a saved page lacks. Save a fresh page when markup drifts. Before committing a detail page, strip `table.contacts_table` down to its `Vieta:` row, remove the `<script id="contacts_js">` tag (its per-ad URL carries the encoded contact data behind the phone reveal) and replace the ad description (the own text of `#msg_div_msg`) with synthetic text in the same markup (lines split by `<br>`); no real seller text, name or phone in the repository. Saved list pages keep each row's title link as served: the first ~75 characters of the ad's description.
 
-`ScrapeService` and `OverwatchService` queue their scans on `ScanQueue`, which runs them in a background task. Service tests start a scrape, then `await wait_for_notification()` (`tests/app/conftest.py`): the notifier mock sets an event, the wait times out after 1 s, then re-arms. Never sleep a fixed time to wait for a queued scan: await an event the mock sets (`wait_for_notification`, or an `asyncio.Event` in a side effect, as `scan_reached` in `test_overwatch_service.py` sets one when a scan reaches `target_scan_service_mock`), or the queue's task itself, found by its name `SCAN_QUEUE_TASK_NAME`. The `scan_queue` fixture calls `close()` at teardown. `TargetScanService.scan_stored_target` is awaited directly; it does not go through the queue.
+`ScrapeService` and `OverwatchService` give their scans to `ScanPool`, which runs them in background tasks. Service tests start a scrape, then `await wait_for_notification()` (`tests/app/conftest.py`): the notifier mock sets an event, the wait times out after 1 s, then re-arms. Never sleep a fixed time to wait for a scan: await an event the mock sets (`wait_for_notification`, or `scan_reached` in `test_overwatch_service.py`), or `wait_for_scans_to_end()`. The `scan_pool` fixture closes the pool at teardown. A target scan is tested through the pool too (`scan` in `test_scan_stored_target.py`).
+
+All sessions of an app test share one connection, so the `session_factory` there gives them one at a time. The test's own `session` stays outside that: do not use it while a scan is writing. A test that asks for scans without looking at their rows overrides `scan_recorder` with `scan_recorder_mock`, which stores nothing.
 
 ## Scenario Tests
 
@@ -104,6 +106,7 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 |--------|-------|
 | `await text()` | what the page shows, marks of link previews and attachments included |
 | `content`, `ephemeral`, `files` (name → bytes), `id` | what the bot sent, from the server |
+| `await is_deleted()` | whether the bot has deleted it |
 | `texts` | the texts of a layout (a message of components only, as `/overwatch list`), from the server; its `content` is empty |
 | `callback_type` | how the bot answered the action that returned this message |
 | `await buttons()`, `options(placeholder=)`, `has_components()` | the buttons (`ShownButton`: label, disabled; the label of an icon is its emoji), the labels a select offers, whether there are any |
@@ -111,7 +114,7 @@ async with app.step("2. a maximum that is no number is refused, the prompt uncha
 
 - An action returns a message whether the bot edited or sent one. Where the bot must edit, say so: `require_edited_in_place(message=, answer=)`, or `click_to_redraw(message=, label=)`, which clicks and also checks that the callback was type 7 (both in `redraw.py`). The returned message's `callback_type` is how the bot answered that action.
 - Picking the option a select still shows is an error: Discord is assumed to send nothing then (`discord_client.md` "Selects"). Pick another one first, as `add_price_and_condition` does.
-- A scan that sends no channel message (`/overwatch add`, 🔄 in the list): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the queue is done.
+- A scan that sends no channel message (`/overwatch add`, 🔄 in the list): `await app.wait_for_scans_to_end()` before checking the tables. Also after a scrape's channel message, since the page shows it before the scan has ended.
 - Shared helpers: `scrape_command.py` (`run_scrape`, texts, CSV columns, `csv_rows`, `csv_header`), `overwatch_command.py` (`run_overwatch_add`, `run_overwatch_list`, `table_counts`), and for both commands `filter_prompt.py` (the filter picks) and `redraw.py` (`click_to_redraw`; `require_redrawn` for an answer you already have).
 
 ### Words
@@ -143,7 +146,7 @@ In `scenarios/artifacts/<test name>/`, ignored by git and emptied when that scen
 ### What fails a scenario besides its asserts
 
 - **A problem at the fake Discord:** a request Discord would refuse, an interaction not answered within 3 seconds, a second reply, an unknown route, message field, component or callback type, and whatever the page cannot draw. An action under way fails at once and names it; otherwise the teardown does. A scenario that wants one wraps the action in `with app.server.expecting_problem(match="..."):`, a regular expression; no matching problem is an error too.
-- **An error raised in a button, select or modal callback**, before or after it answered: `callback of <view>: <error>`, a problem like those above, so `expecting_problem` takes it too; for an error after the answer, also `await wait_for_handlers()` (`harness/app.py`) inside the block, since the action returns at the answer. Left out are a request Discord refused, which is a problem already, and a view with an `on_error` of its own, such as the `/overwatch` list: there the bot answers the owner, with a follow-up if it had answered before (`next_follow_up()`).
+- **An error raised in a button, select or modal callback**, before or after it answered: `callback of <view>: <error>`, a problem like those above, so `expecting_problem` takes it too; for an error after the answer, also `await wait_for_handlers()` (`harness/app.py`) inside the block, since the action returns at the answer. Left out are a request Discord refused, which is a problem already, and a view with an `on_error` of its own, as every view of the bot has: there the bot answers the owner, with a follow-up if it had answered before (`next_follow_up()`).
 - **An interaction handler still running 5 seconds after the last step.**
 - **A bot that stopped by itself.**
 
@@ -153,7 +156,7 @@ An error a command raised is logged by the bot, recorded in `app.command_errors`
 
 - `FakeDiscordServer` (`harness/discord/server.py`): REST routes, gateway, page and state on one local port. discord.py's REST and gateway addresses are patched to it (`harness/discord_py.py`, which holds all that depends on how discord.py works inside), nothing in `src/` knows. `rules.py` holds Discord's limits, each marked documented, observed or assumed; `MessageStore` (`state.py`) creates and edits messages by them. The bot uses a new route or field → add it there; never let the fake guess.
 - The page (`harness/discord/page/`) imitates the client. Each behaviour is a row in `discord_client.md` with how sure it is; change both together. What only the real client can show is in `docs/discord_manual_pass.md`, which the owner runs after a chunk that changes what Discord shows.
-- `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `pause()` / `resume()` hold every request (a command that reads a filter form stays "thinking" meanwhile, and `command` gives up after 10 s); `app.sslv.requests` records each request on arrival, `requested(since=)` gives them as (method, URL). Unserved URLs answer 404.
+- `FakeSslvSite` (`harness/fake_sslv.py`), handed to `build_app` through its `sslv_transport` seam; the real `SslvClient`, `SslvScraper` and parsers run on top. `app.sslv.serve(url=, html=)`, `serve_prefix(url_prefix=, html=)`, `fail(url=, status_code=)`; `hold(url=)` stops at one page until its `release()`, `requested` telling that it was asked for; `pause()` / `resume()` hold every request (a command that reads a filter form stays "thinking" meanwhile, and `command` gives up after 10 s); `app.sslv.requests` records each request on arrival, `requested(since=)` gives them as (method, URL). Unserved URLs answer 404.
 - `serve_filter(list_url=, html=)` plays `sslv_site.md` "Category Filters" for that list: `filter/` GET without a session it issued → new `PHPSESSID` and a redirect; a POST is recorded in `app.sslv.filter_posts` and stored only with such a session; then, with a session holding a form for that list, `filter/` answers `html` and `filter/pageN.html` the page served for that URL; any other `filter/` request (no stored form, or an unserved later page, as past ss.lv's last page) redirects to the list. Serving the unfiltered list page there makes the echo check fail.
 - Pages come from `tests/scrapers/sslv/fixtures/`, read by path through `harness/sslv_pages.py`: `read_fixture`, the video list and detail pages, the filtered list and search pages with their URLs, `fixture_list_rows` (ad rows without the parser under test), `with_row_price` (a saved list page with one ad's price changed), `DETAIL_DESCRIPTION`.
 
@@ -171,8 +174,8 @@ Mirrors `src/`:
 | `tests/db/` | migrations, session isolation, models, repositories |
 | `tests/products/` | product models |
 | `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
-| `tests/app/` | services, scan queue, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
-| `tests/discord_bot/` | cog callbacks, filter view, list view, notifier |
+| `tests/app/` | services, scan pool and recorder, saved errors, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
+| `tests/discord_bot/` | cog callbacks, filter view, list views, error views, notifier |
 | `tests/pipeline/` | the review pipeline on a throwaway git repository, reviewers and `gh` faked |
 | `tests/scenarios/` | the scenario harness without a browser: boot, steps and ss.lv fake (`test_harness.py`), fake Discord (`test_fake_discord.py`), its rules (`test_discord_rules.py`), `make discord-contract` against a mock (`test_discord_contract.py`) |
 
