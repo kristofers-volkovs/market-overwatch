@@ -5,9 +5,11 @@ from pathlib import Path
 
 from pipeline.checks import CHECK_NAMES, CheckRunner
 from pipeline.errors import ActionNeededError
-from pipeline.findings import NumberedFinding, describe_finding
+from pipeline.findings import Area, describe_finding, describe_risk
 from pipeline.git_repository import GitRepository
+from pipeline.merge_check import MergeCheckStep
 from pipeline.pull_request import (
+    MergeVerdict,
     PullRequestPublisher,
     ReviewSummary,
     pull_request_body,
@@ -42,12 +44,27 @@ def run_pipeline(
     review_step = ReviewStep(
         repository=repository, state=state, directory=directory, reviewers=reviewers
     )
+    merge_check_step = MergeCheckStep(
+        repository=repository, state=state, directory=directory, reviewers=reviewers
+    )
     print("reviews: a new round takes several minutes", flush=True)
     try:
-        review_step.advance(commit=commit)
+        if not merge_check_step.replaces_rounds(
+            commit=commit, rounds=review_step.results()
+        ):
+            review_step.advance(commit=commit)
+        rounds = review_step.results()
+        print(f"reviews settled after {len(rounds)} round(s)", flush=True)
+        print("merge check: a new one takes several minutes", flush=True)
+        merge_check_step.advance(commit=commit, rounds=rounds)
     finally:
         state.save(directory=directory)
-    print(f"reviews settled after {len(state.rounds)} round(s)", flush=True)
+    verdict = MergeVerdict(
+        checks=merge_check_step.results(rounds=rounds),
+        commit=commit,
+        missing_reviews=state.merge_checks[-1].missing_reviews,
+    )
+    print(f"merge check: {verdict.headline}", flush=True)
     videos = record_videos(
         repository=repository,
         state=state,
@@ -58,8 +75,7 @@ def run_pipeline(
 
     description = read_description(directory)
     reviews = ReviewSummary(
-        rounds=review_step.results(),
-        has_unreviewed_commits=state.rounds[-1].commit != commit,
+        rounds=rounds,
         tests_failing_on_base=state.tests_failing_on_base,
         reviewer_models=list(
             dict.fromkeys(
@@ -84,12 +100,13 @@ def run_pipeline(
         body=pull_request_body(
             description=description,
             reviews=reviews,
+            verdict=verdict,
             no_video_reason=state.no_video_reason,
         ),
         videos=videos,
-        draft=reviews.has_unreviewed_commits,
+        draft=not verdict.is_ready,
     )
-    tell_the_owner(reviews.for_the_owner_only())
+    tell_the_owner(reviews=reviews, verdict=verdict)
     return url
 
 
@@ -139,10 +156,23 @@ def record_videos(
     return [recorder.after_path]
 
 
-def tell_the_owner(findings: Sequence[NumberedFinding]) -> None:
-    if findings:
+def tell_the_owner(*, reviews: ReviewSummary, verdict: MergeVerdict) -> None:
+    """The verdict and the risks, and what the public pull request leaves out."""
+    print(f"\nmerge check: {verdict.headline}")
+    for assessment in verdict.last_check.assessments:
+        print(f"- `{assessment.model}`: {assessment.summary}")
+    print("\nrisks of the merge:")
+    for risk in verdict.risks:
+        print(describe_risk(risk))
+    if not verdict.risks:
+        print("none named")
+    private_findings = [*reviews.for_the_owner_only(), *verdict.for_the_owner_only()]
+    private_risks = [risk for risk in verdict.risks if risk.area is Area.SECURITY]
+    if private_findings or private_risks:
         print("\nnot in the pull request, which is public; tell the owner:")
-    for finding in findings:
+    for private_risk in private_risks:
+        print(f"- the risk: {private_risk.title}")
+    for finding in private_findings:
         print(f"\n{describe_finding(finding)}")
 
 

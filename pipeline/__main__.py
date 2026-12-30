@@ -38,7 +38,10 @@ def main() -> int:
     except ActionNeededError as needed:
         print(f"\nNEXT: {needed}\n\nThen run `make ship` again.")
         return 1
-    print(f"\nDONE: {url}\nTell the owner what was found and fixed. Do not merge.")
+    print(
+        f"\nDONE: {url}\nTell the owner what was found and fixed, whether it is ready"
+        " to merge, and the risks. Do not merge."
+    )
     return 0
 
 

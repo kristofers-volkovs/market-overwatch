@@ -3,50 +3,18 @@ from pathlib import Path
 
 import pytest
 
-from pipeline.commands import CommandResult
 from pipeline.errors import ActionNeededError
-from pipeline.findings import Finding, Origin, Review, Verdict
+from pipeline.findings import Origin, Verdict
 from pipeline.review import MAXIMUM_ROUNDS, ReviewStep
 from pipeline.review_prompt import CHECKLISTS_DIRECTORY
 from pipeline.reviewers import Reviewer
-from pipeline.state import PipelineState
+from pipeline.state import MergeCheck, PipelineState
 from tests.pipeline.builders import make_finding
 from tests.pipeline.conftest import ThrowawayRepository
+from tests.pipeline.scripted_reviewer import EVERY_PROMPT, ScriptedReviewer
 
-SUCCESS = CommandResult(exit_code=0, output="", errors="")
-USAGE_LIMIT_REACHED = CommandResult(exit_code=1, output="", errors="usage limit")
-EVERY_PROMPT = ""
 # Text of one checklist only.
 QUALITY_PROMPT = CHECKLISTS_DIRECTORY.joinpath("quality.md").read_text("utf-8")
-
-
-class ScriptedReviewer:
-    """Answers every prompt with `findings`, or with `answer` when that is set.
-
-    Fails instead when the prompt has `fails_on` in it.
-    """
-
-    def __init__(self) -> None:
-        self.findings: list[Finding] = []
-        self.answer: str | None = None
-        self.fails_on: str | None = None
-        self.changes_file: Path | None = None
-        self.prompts: list[str] = []
-
-    def ask(self, *, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
-        del directory
-        self.prompts.append(prompt)
-        if self.fails_on is not None and self.fails_on in prompt:
-            return USAGE_LIMIT_REACHED
-        answer = (
-            Review(findings=self.findings).model_dump_json()
-            if self.answer is None
-            else self.answer
-        )
-        answer_path.write_text(answer, encoding="utf-8")
-        if self.changes_file is not None:
-            self.changes_file.write_text("changed", encoding="utf-8")
-        return SUCCESS
 
 
 class ReviewedBranch:
@@ -189,6 +157,22 @@ class TestAdvance:
         branch.advance()
         assert len(branch.state.rounds) == MAXIMUM_ROUNDS
         assert len(branch.reviewer.prompts) == 2 + (MAXIMUM_ROUNDS - 1)
+
+    def test_a_round_after_a_merge_check_sees_only_what_came_after_it(
+        self, branch: ReviewedBranch
+    ) -> None:
+        branch.advance()
+        branch.repository.commit_file("code.py", text="value = 3\n")
+        branch.state.merge_checks.append(
+            MergeCheck(
+                number=1, commit=branch.repository.head_commit(), rounds_before=1
+            )
+        )
+        branch.repository.commit_file("code.py", text="value = 4\n")
+        branch.advance()
+        change = (branch.directory / "round-2" / "change.diff").read_text("utf-8")
+        assert "-value = 3" in change
+        assert "+value = 4" in change
 
     def test_a_reviewer_that_is_not_available_is_skipped(
         self, branch: ReviewedBranch, capsys: pytest.CaptureFixture[str]

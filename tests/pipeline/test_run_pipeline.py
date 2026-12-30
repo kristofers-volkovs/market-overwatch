@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -7,12 +8,15 @@ import pytest
 from pipeline import checks, pull_request, video
 from pipeline.commands import CommandResult
 from pipeline.errors import ActionNeededError
-from pipeline.findings import Review
+from pipeline.findings import Area, MergeAssessment, Review, Severity, Verdict
 from pipeline.pytest_run import PytestResult
+from pipeline.review import MAXIMUM_ROUNDS
 from pipeline.reviewers import Reviewer
 from pipeline.run import run_pipeline
 from pipeline.state import PipelineState
+from tests.pipeline.builders import make_finding, make_risk
 from tests.pipeline.conftest import ThrowawayRepository
+from tests.pipeline.scripted_reviewer import EVERY_PROMPT, ScriptedReviewer
 
 URL = "https://github.com/owner/project/pull/7"
 DESCRIPTION = "# Title\n## What was built\n## How it works\n## How to test it by hand\n"
@@ -26,18 +30,28 @@ class FakePrograms:
     def __init__(self) -> None:
         self.names: list[str] = []
         self.failed_on_base = SCENARIO
-
-    def fail(self, *, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
-        del prompt, directory, answer_path
-        return CommandResult(exit_code=1, output="", errors="usage limit")
+        self.reviewer = ScriptedReviewer()
+        self.merge_reviewer = ScriptedReviewer()
+        self.absent_reviewer = ScriptedReviewer()
+        self.absent_reviewer.fails_on = EVERY_PROMPT
 
     def review(
-        self, *, prompt: str, directory: Path, answer_path: Path
+        self,
+        *,
+        prompt: str,
+        answer_model: type[Review],
+        directory: Path,
+        answer_path: Path,
     ) -> CommandResult:
-        del prompt, directory
-        self.names.append("review")
-        answer_path.write_text(Review(findings=[]).model_dump_json(), encoding="utf-8")
-        return PASSED
+        is_merge_check = answer_model is MergeAssessment
+        self.names.append("merge check" if is_merge_check else "review")
+        reviewer = self.merge_reviewer if is_merge_check else self.reviewer
+        return reviewer.ask(
+            prompt=prompt,
+            answer_model=answer_model,
+            directory=directory,
+            answer_path=answer_path,
+        )
 
     def run_pytest(
         self, arguments: Sequence[str], *, directory: Path, report_path: Path
@@ -106,9 +120,21 @@ def run(
         directory=directory,
         reviewers=[
             Reviewer(name="fake", model="fake-model", ask=programs.review),
-            Reviewer(name="absent", model="absent-model", ask=programs.fail),
+            Reviewer(
+                name="absent", model="absent-model", ask=programs.absent_reviewer.ask
+            ),
         ],
     )
+
+
+def decide_all(directory: Path, *, verdict: Verdict) -> None:
+    decisions_path = directory / "decisions.json"
+    finding_ids = json.loads(decisions_path.read_text(encoding="utf-8"))
+    decisions = {
+        finding_id: {"verdict": verdict, "reason": "because"}
+        for finding_id in finding_ids
+    }
+    decisions_path.write_text(json.dumps(decisions), encoding="utf-8")
 
 
 class TestRunPipeline:
@@ -121,6 +147,7 @@ class TestRunPipeline:
         assert programs.names[4:] == [
             "review",
             "review",
+            "merge check",
             "feature-ping",
             "feature-ping-before-fix",
             "gh pr create",
@@ -130,6 +157,8 @@ class TestRunPipeline:
         body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
         assert "By `fake-model`," in body
         assert "round 1, bugs by `absent-model`; round 1, quality by" in body
+        assert body.startswith("## Merge check\n\n**Ready to merge.**")
+        assert "**Missing:** merge by `absent-model`." in body
 
         programs.names.clear()
         run(programs=programs, repository=repository, directory=directory)
@@ -147,6 +176,92 @@ class TestRunPipeline:
         assert programs.names[0] == "make lint"
         assert "feature-ping" in programs.names
         assert len(PipelineState.load(directory=directory).rounds) == 2
+
+    def test_the_fixes_of_the_last_round_get_a_merge_check(
+        self, programs: FakePrograms, repository: ThrowawayRepository, directory: Path
+    ) -> None:
+        programs.reviewer.findings = [make_finding()]
+        for number in range(MAXIMUM_ROUNDS):
+            with pytest.raises(ActionNeededError, match="has findings"):
+                run(programs=programs, repository=repository, directory=directory)
+            decide_all(directory / f"round-{number + 1}", verdict=Verdict.FIXED)
+            repository.commit_file("code.py", text=f"value = {number + 10}\n")
+
+        assert run(programs=programs, repository=repository, directory=directory) == URL
+
+        assert programs.names[-1] == "gh pr ready"
+        [prompt] = programs.merge_reviewer.prompts
+        assert "unreviewed.diff" in prompt
+
+    def test_a_blocked_branch_opens_no_pull_request_until_it_is_answered(
+        self, programs: FakePrograms, repository: ThrowawayRepository, directory: Path
+    ) -> None:
+        programs.merge_reviewer.findings = [make_finding()]
+        with pytest.raises(ActionNeededError, match="merge check 1 is blocked"):
+            run(programs=programs, repository=repository, directory=directory)
+        with pytest.raises(ActionNeededError, match="M1-01: no verdict"):
+            run(programs=programs, repository=repository, directory=directory)
+        assert not any(name.startswith("gh") for name in programs.names)
+
+        decide_all(directory / "merge-check-1", verdict=Verdict.FIXED)
+        repository.commit_file("code.py", text="value = 3\n")
+        programs.merge_reviewer.findings = []
+        programs.names.clear()
+        assert run(programs=programs, repository=repository, directory=directory) == URL
+
+        # The answer to a blocker goes to the merge check, not to one more round.
+        assert "review" not in programs.names
+        assert programs.names.count("merge check") == 1
+        assert programs.names[-1] == "gh pr ready"
+
+        programs.names.clear()
+        run(programs=programs, repository=repository, directory=directory)
+        assert programs.names == ["gh pr create", "gh pr ready"]
+
+    def test_a_branch_blocked_twice_becomes_a_draft(
+        self, programs: FakePrograms, repository: ThrowawayRepository, directory: Path
+    ) -> None:
+        programs.merge_reviewer.findings = [make_finding()]
+        for number in (1, 2):
+            with pytest.raises(ActionNeededError, match=f"check {number} is blocked"):
+                run(programs=programs, repository=repository, directory=directory)
+            decide_all(directory / f"merge-check-{number}", verdict=Verdict.REJECTED)
+
+        assert run(programs=programs, repository=repository, directory=directory) == URL
+
+        assert programs.names[-1] == "gh pr create"
+        assert "gh pr ready" not in programs.names
+        body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
+        assert "**Not ready, needs your decision.**" in body
+
+    def test_the_owner_is_told_the_verdict_and_the_risks(
+        self,
+        programs: FakePrograms,
+        repository: ThrowawayRepository,
+        directory: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        programs.merge_reviewer.findings = [
+            make_finding(
+                title="open window", area=Area.SECURITY, severity=Severity.MINOR
+            )
+        ]
+        programs.merge_reviewer.risks = [
+            make_risk(),
+            make_risk(title="open door", area=Area.SECURITY),
+        ]
+        run(programs=programs, repository=repository, directory=directory)
+
+        printed = capsys.readouterr().out
+        assert "merge check: ready to merge\n- `fake-model`: as found" in printed
+        assert "**high** old rows. They are gone. Precaution: back up first" in printed
+        _, private = printed.split("tell the owner:")
+        assert "open door" in private
+        assert "open window" in private
+        body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
+        assert "old rows" in body
+        assert "open door" not in body
+        assert "open window" not in body
 
     @pytest.mark.parametrize(
         "failed_on_base", ["", "scenarios/test_ping.py::test_other"]

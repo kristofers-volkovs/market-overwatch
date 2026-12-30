@@ -46,14 +46,49 @@ def review_prompt(
             "The change is the fixes for earlier findings. Below is each one with what"
             " the builder decided. Check that every `fixed` one is really fixed and"
             " broke nothing. Do not raise any of the others again unless the reason"
-            " given is wrong; then say why.\n\n"
-            + "\n".join(
-                earlier_finding_line(finding, decision=earlier.decisions[finding.id])
-                for earlier in earlier_rounds
-                for finding in earlier.findings
-            )
+            f" given is wrong; then say why.\n\n{earlier_finding_lines(earlier_rounds)}"
         )
     return "\n\n".join(parts)
+
+
+def merge_check_prompt(
+    *,
+    difference_path: Path,
+    unreviewed_path: Path | None,
+    earlier_rounds: Sequence[RoundResult],
+) -> str:
+    """`unreviewed_path` has the part of the change no reviewer has seen, if any."""
+    parts = [
+        "You decide whether a finished branch of this repository can be merged. Only"
+        " report: change no file.",
+        "Read CLAUDE.md, agent_docs/architecture.md, agent_docs/conventions.md and"
+        ' "Issue classes" in agent_docs/pipeline.md, then the whole change in'
+        f" {difference_path}, in parts if it is long. The working tree has the files as"
+        " they are after the change.",
+    ]
+    if unreviewed_path is not None:
+        parts.append(
+            f"No reviewer has seen the part in {unreviewed_path} yet. Check it as closely"
+            " as a first review would, its callers and its tests included."
+        )
+    parts.append((CHECKLISTS_DIRECTORY / "merge.md").read_text(encoding="utf-8"))
+    earlier_lines = earlier_finding_lines(earlier_rounds)
+    if earlier_lines:
+        parts.append(
+            "Below is each earlier finding with what the builder decided. Raise one again"
+            " only when it was not really fixed, or when the reason given is wrong and"
+            " the problem still blocks the merge; then say what is wrong with the"
+            f" reason.\n\n{earlier_lines}"
+        )
+    return "\n\n".join(parts)
+
+
+def earlier_finding_lines(rounds: Sequence[RoundResult]) -> str:
+    return "\n".join(
+        earlier_finding_line(finding, decision=earlier.decisions[finding.id])
+        for earlier in rounds
+        for finding in earlier.findings
+    )
 
 
 def earlier_finding_line(finding: NumberedFinding, *, decision: Decision) -> str:

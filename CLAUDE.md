@@ -17,7 +17,7 @@ Python 3.14, uv, asyncio, discord.py, httpx, selectolax, SQLAlchemy 2 (async) + 
 - `make browser` — install Chromium for the scenarios, once
 - `make scenarios` — run whole-application scenario tests in `scenarios/`: a browser at a look-alike of Discord (starts db first; never beside `make test`). Look at the screenshots in `scenarios/artifacts/` after touching one.
 - `make discord-contract` — run the scenarios, then compare the fake Discord's rules with real Discord; the only check that contacts it
-- `make ship` — run the review pipeline for the branch: checks, two reviewers, video, pull request. Only when the owner asks for the pipeline; read `agent_docs/pipeline.md` first
+- `make ship` — run the review pipeline for the branch: checks, two reviewers, merge check with risks, video, pull request. Only when the owner asks for the pipeline; read `agent_docs/pipeline.md` first
 - `make migrations title="..."` — autogenerate migration; app applies pending migrations at start
 - `make prod` — full stack (app + db) in Docker
 

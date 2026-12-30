@@ -20,6 +20,17 @@ class ReviewRound(BaseModel):
     missing_reviews: list[str] = []
 
 
+class MergeCheck(BaseModel):
+    """One merge check of the whole change, as it was at `commit`."""
+
+    number: int
+    commit: str
+    # How many rounds there were before it.
+    rounds_before: int
+    reviewer_models: list[str] = []
+    missing_reviews: list[str] = []
+
+
 class PipelineState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -32,7 +43,16 @@ class PipelineState(BaseModel):
     # Step name to the commit it passed at; any other commit has to pass it again.
     passed_at: dict[str, str] = {}
     rounds: list[ReviewRound] = []
+    merge_checks: list[MergeCheck] = []
     tests_failing_on_base: list[str] = []
+
+    def last_reviewed_commit(self) -> str:
+        """What was committed after it, no reviewer has seen."""
+        if self.merge_checks and self.merge_checks[-1].rounds_before == len(
+            self.rounds
+        ):
+            return self.merge_checks[-1].commit
+        return self.rounds[-1].commit if self.rounds else self.review_since
 
     @classmethod
     def load(cls, *, directory: Path) -> Self:

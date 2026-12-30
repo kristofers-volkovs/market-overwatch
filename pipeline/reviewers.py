@@ -22,7 +22,12 @@ class AskReviewer(Protocol):
     """Runs one session, which leaves its answer in `answer_path`."""
 
     def __call__(
-        self, *, prompt: str, directory: Path, answer_path: Path
+        self,
+        *,
+        prompt: str,
+        answer_model: type[Review],
+        directory: Path,
+        answer_path: Path,
     ) -> CommandResult: ...
 
 
@@ -33,7 +38,9 @@ class Reviewer:
     ask: AskReviewer
 
 
-def ask_claude(*, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
+def ask_claude(
+    *, prompt: str, answer_model: type[Review], directory: Path, answer_path: Path
+) -> CommandResult:
     result = run_command(
         [
             "claude",
@@ -45,7 +52,7 @@ def ask_claude(*, prompt: str, directory: Path, answer_path: Path) -> CommandRes
             f"--model={CLAUDE_MODEL}",
             f"--effort={EFFORT}",
             "--output-format=json",
-            f"--json-schema={json.dumps(Review.model_json_schema())}",
+            f"--json-schema={json.dumps(answer_model.model_json_schema())}",
         ],
         directory=directory,
         # Claude Code does not start inside itself while this is set.
@@ -63,9 +70,13 @@ def ask_claude(*, prompt: str, directory: Path, answer_path: Path) -> CommandRes
     return result
 
 
-def ask_codex(*, prompt: str, directory: Path, answer_path: Path) -> CommandResult:
+def ask_codex(
+    *, prompt: str, answer_model: type[Review], directory: Path, answer_path: Path
+) -> CommandResult:
     schema_path = answer_path.with_suffix(".schema")
-    schema_path.write_text(json.dumps(Review.model_json_schema()), encoding="utf-8")
+    schema_path.write_text(
+        json.dumps(answer_model.model_json_schema()), encoding="utf-8"
+    )
     return run_command(
         [
             "codex",
@@ -90,22 +101,32 @@ REVIEWERS = (
 )
 
 
-def review_with(
-    reviewer: Reviewer, *, prompt: str, directory: Path, files_stem: Path
-) -> Review | None:
-    """The reviewer's findings; None, never a clean review, when it is not available."""
+def review_with[Answer: Review](
+    reviewer: Reviewer,
+    *,
+    prompt: str,
+    answer_model: type[Answer],
+    directory: Path,
+    files_stem: Path,
+) -> Answer | None:
+    """The reviewer's answer; None, never a clean review, when it is not available."""
     log_path = files_stem.with_suffix(".log")
     answer_path = files_stem.with_suffix(".answer")
     for _ in range(ATTEMPTS):
         answer_path.unlink(missing_ok=True)
         result = reviewer.ask(
-            prompt=prompt, directory=directory, answer_path=answer_path
+            prompt=prompt,
+            answer_model=answer_model,
+            directory=directory,
+            answer_path=answer_path,
         )
         log_path.write_text(result.everything_printed, encoding="utf-8")
         if not result.succeeded or not answer_path.exists():
             continue
         try:
-            return Review.model_validate_json(answer_path.read_text(encoding="utf-8"))
+            return answer_model.model_validate_json(
+                answer_path.read_text(encoding="utf-8")
+            )
         except ValidationError:
             continue
     return None

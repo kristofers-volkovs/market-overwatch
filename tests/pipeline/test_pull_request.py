@@ -6,15 +6,27 @@ import pytest
 from pipeline import pull_request
 from pipeline.commands import CommandResult
 from pipeline.errors import ActionNeededError
-from pipeline.findings import Area, Decision, RoundResult, Verdict
+from pipeline.findings import (
+    Area,
+    Decision,
+    Finding,
+    Origin,
+    Risk,
+    RoundResult,
+    Severity,
+    Verdict,
+)
+from pipeline.merge_check import MergeCheckResult, ReviewerAssessment
 from pipeline.pull_request import (
+    MergeVerdict,
     PullRequestPublisher,
     ReviewSummary,
+    merge_check_section,
     pre_existing_section,
     read_description,
     review_section,
 )
-from tests.pipeline.builders import make_finding, number_finding
+from tests.pipeline.builders import make_finding, make_risk, number_finding
 from tests.pipeline.conftest import ThrowawayRepository
 
 DESCRIPTION = """# Watch targets
@@ -26,11 +38,11 @@ A scan.
 Run it.
 """
 URL = "https://github.com/owner/project/pull/7"
+REJECTED = Decision(verdict=Verdict.REJECTED, reason="it is right")
 
 
 def summary_of(
     *decided: tuple[str, Area, Decision],
-    has_unreviewed_commits: bool = False,
     missing_reviews: Sequence[str] = (),
 ) -> ReviewSummary:
     """One round with a finding per title, area and decision."""
@@ -43,11 +55,124 @@ def summary_of(
     }
     return ReviewSummary(
         rounds=[RoundResult(number=1, findings=findings, decisions=decisions)],
-        has_unreviewed_commits=has_unreviewed_commits,
         tests_failing_on_base=["test_old"],
         reviewer_models=["fake-model"],
         missing_reviews=missing_reviews,
     )
+
+
+def check_of(
+    *findings: Finding,
+    decision: Decision | None = None,
+    risks: Sequence[Risk] = (),
+    number: int = 1,
+) -> MergeCheckResult:
+    """One reviewer's merge check at commit "checked"."""
+    numbered = [
+        number_finding(finding, finding_id=f"M{number}-{position}")
+        for position, finding in enumerate(findings)
+    ]
+    blockers = [finding for finding in numbered if finding.blocks_merge]
+    return MergeCheckResult(
+        commit="checked",
+        assessments=[
+            ReviewerAssessment(
+                model="fake-model",
+                summary="Because of this.",
+                risks=list(risks),
+                findings=numbered,
+            )
+        ],
+        blockers=RoundResult(
+            number=number,
+            findings=blockers,
+            decisions={finding.id: decision or REJECTED for finding in blockers},
+        ),
+    )
+
+
+def verdict_of(
+    *checks: MergeCheckResult,
+    commit: str = "checked",
+    missing_reviews: Sequence[str] = (),
+) -> MergeVerdict:
+    return MergeVerdict(checks=checks, commit=commit, missing_reviews=missing_reviews)
+
+
+class TestMergeCheckSection:
+    def test_ready(self) -> None:
+        section = merge_check_section(verdict_of(check_of()))
+        assert "**Ready to merge.**" in section
+        assert "- `fake-model`: ready. Because of this." in section
+        assert "### Risks\n\nNone named." in section
+        assert "<details>" not in section
+        assert "Missing" not in section
+
+    def test_a_blocker_comes_with_both_arguments(self) -> None:
+        section = merge_check_section(verdict_of(check_of(make_finding())))
+        assert "**Not ready, needs your decision.**" in section
+        assert "- `fake-model`: not ready." in section
+        assert "`code.py:1` wrong value (opus). the value is wrong" in section
+        assert "*Builder, rejected:* it is right" in section
+        assert "no reviewer has seen it" not in section
+
+    def test_a_fix_after_the_last_check_is_said_to_be_unseen(self) -> None:
+        blocked = check_of(make_finding(), decision=Decision(verdict=Verdict.FIXED))
+        section = merge_check_section(verdict_of(blocked, commit="later"))
+        assert "no reviewer has seen it" in section
+
+    def test_a_settled_blocker_is_kept_apart(self) -> None:
+        verdict = verdict_of(check_of(make_finding()), check_of(number=2))
+        section = merge_check_section(verdict)
+        assert "**Ready to merge.**" in section
+        assert "Still blocks it" not in section
+        _, settled = section.split("Blocked an earlier merge check")
+        assert "wrong value" in settled
+
+    @pytest.mark.parametrize(
+        "note",
+        [
+            make_finding(title="a name", severity=Severity.MINOR),
+            make_finding(title="a name", origin=Origin.PRE_EXISTING),
+        ],
+    )
+    def test_what_does_not_block_is_a_note(self, note: Finding) -> None:
+        section = merge_check_section(verdict_of(check_of(note)))
+        assert "**Ready to merge.**" in section
+        _, notes = section.split("Does not block, left as it is")
+        assert "a name" in notes
+
+    def test_risks(self) -> None:
+        section = merge_check_section(verdict_of(check_of(risks=[make_risk()])))
+        assert (
+            "- **high** old rows. They are gone. Precaution: back up first" in section
+        )
+        assert "None named" not in section
+
+    def test_security_is_only_counted(self) -> None:
+        blocker = make_finding(title="open door", area=Area.SECURITY)
+        note = make_finding(
+            title="open window", area=Area.SECURITY, severity=Severity.MINOR
+        )
+        risk = make_risk(title="open gate", area=Area.SECURITY)
+        verdict = verdict_of(
+            check_of(blocker, note, risks=[risk]),
+            check_of(blocker, note, risks=[risk], number=2),
+        )
+        section = merge_check_section(verdict)
+        assert "open" not in section
+        assert "1 security risk(s), told to the owner only" in section
+        assert "1 security finding(s), told to the owner only" in section
+        assert [finding.id for finding in verdict.for_the_owner_only()] == [
+            "M1-0",
+            "M2-0",
+            "M2-1",
+        ]
+
+    def test_a_missing_reviewer_is_said(self) -> None:
+        verdict = verdict_of(check_of(), missing_reviews=["merge by `other-model`"])
+        section = merge_check_section(verdict)
+        assert "**Missing:** merge by `other-model`." in section
 
 
 class TestReadDescription:
@@ -81,11 +206,6 @@ class TestReviewSection:
         assert "two (opus, major): it is right" in section
         assert "open door" not in section
         assert "1 security finding(s)" in section
-        assert "Needs your decision" not in section
-
-    def test_unreviewed_fixes_are_said(self) -> None:
-        section = review_section(summary_of(has_unreviewed_commits=True))
-        assert "Needs your decision" in section
 
     def test_missing_reviews_are_said(self) -> None:
         assert "Missing" not in review_section(summary_of())
@@ -201,7 +321,7 @@ class TestPublish:
         assert "- `output/feature-ping.webm`" in body
         assert str(repository.directory) not in body
 
-    def test_unreviewed_fixes_open_a_draft(
+    def test_a_branch_that_is_not_ready_opens_a_draft(
         self, repository: ThrowawayRepository, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         github = FakeGitHub(is_open=False)

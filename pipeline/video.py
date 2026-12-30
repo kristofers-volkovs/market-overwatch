@@ -1,4 +1,4 @@
-"""Step 5: a video of the scenario that shows the change."""
+"""Step 6: a video of the scenario that shows the change."""
 
 import re
 from pathlib import Path

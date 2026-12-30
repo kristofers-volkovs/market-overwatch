@@ -12,7 +12,7 @@ uv run python -m pipeline start --video scenarios/test_overwatch.py::test_overwa
 
 `--video` is the scenario that shows the change; write or extend one if none does. A bug fix adds `--fixes-bug`: the same scenario is also recorded on the base, where it has to fail. A change with nothing to see takes `--no-video '<reason>'` instead. To review code that is on the base already, give `--review-since <commit>` and, for each part of it, `--review-path <path>`.
 
-Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of reviews takes 5 to 20 minutes: run it in the background. Leave the files alone until it ends: a change while it runs voids the results. Do not run `make test` or `make scenarios` beside it.
+Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of reviews or a merge check takes 5 to 20 minutes: run it in the background. Leave the files alone until it ends: a change while it runs voids the results. Do not run `make test` or `make scenarios` beside it.
 
 ## Steps
 
@@ -22,12 +22,13 @@ Then run `make ship`, do what `NEXT:` says, and repeat until `DONE:`. A round of
 | 2. Unit tests | `tests/`, beside step 3 |
 | 3. Scenarios | `tests/scenarios/` and `scenarios/` |
 | 4. Reviews | Claude Opus and GPT Astra, in fresh sessions that see neither each other nor you |
-| 5. Video | the scenario, slowed down, with titles |
-| 6. Pull request | pushed and opened, or updated |
+| 5. Merge check | the same two, fresh again: does anything block the merge, and what are its risks? |
+| 6. Video | the scenario, slowed down, with titles |
+| 7. Pull request | pushed and opened, or updated |
 
-A test that fails on the base with the same message does not stop the pipeline; the pull request lists it. Results belong to one commit: after any commit steps 1 to 3 run again and a new round reviews what changed. In round 1 each reviewer has a session for bugs and one for code quality; a later round has one session each, for the fixes only. After round 3 there is no further review: the pull request is a draft and says that its last fixes are unreviewed.
+A test that fails on the base with the same message does not stop the pipeline; the pull request lists it. Results belong to one commit: after any commit steps 1 to 3 run again and a new round reviews what changed. In round 1 each reviewer has a session for bugs and one for code quality; a later round has one session each, for the fixes only. After round 3 there are no more rounds; the merge check sees its fixes.
 
-A reviewer that gives no usable review in two attempts, for example because its usage limit is reached, is skipped for that round: the pipeline prints `SKIPPED:` and goes on with the other one. The pull request names the missing review; tell the owner too. The next round asks both again, about what changed since. Only when neither reviewer did a part of the round does the pipeline stop: a change nobody reviewed gets no pull request. Run `make ship` again later; reviews that were given are kept.
+A reviewer that gives no usable review in two attempts, for example because its usage limit is reached, is skipped for that round: the pipeline prints `SKIPPED:` and goes on with the other one, in a merge check too. The pull request names the missing review; tell the owner too. The next round asks both again, about what changed since. Only when neither reviewer did a part of the round does the pipeline stop: a change nobody reviewed gets no pull request. Run `make ship` again later; reviews that were given are kept.
 
 ## Deciding on findings
 
@@ -43,6 +44,19 @@ A reviewer that gives no usable review in two attempts, for example because its 
 Do not fix a pre-existing issue; the pull request lists it. Ask the owner instead when it blocks the change. A security finding that is not fixed, pre-existing or rejected, is only counted there, as the repository is public: `make ship` prints it at the end, and you tell the owner.
 
 A behaviour that was wrong gets a test that fails without the fix.
+
+## Merge check
+
+Once the rounds are settled, both reviewers get the whole change, apart from it the part nobody has reviewed yet, and every earlier finding with your decision. Each gives a summary, findings and risks.
+
+- **Blocker:** a `critical` or `major` finding that the change introduced. Any other finding is a note in the pull request: do not fix it, a new commit needs a new check.
+- **Ready:** no reviewer named a blocker. The pull request is opened as ready, or made ready.
+- **Blocked:** decide on the blockers in `merge-check-<n>/decisions.json` with the verdicts above, commit the fixes and nothing else, and run `make ship`. The checks run again and the reviewers judge your fix or your reason; no round of reviews runs for it. You cannot overrule a blocker yourself.
+- **Blocked twice in a row:** the pull request is a draft with each blocker, your answer to it, and whether a fix came after the last check. The owner decides.
+
+A commit after a check that passed is new work: it gets a round, if one is left, and a new merge check.
+
+**Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. The pull request lists them at the top and `make ship` prints them: tell the owner the verdict and the risks. Security risks are handled as security findings are.
 
 ## Issue classes
 
@@ -70,6 +84,6 @@ What the reviewers look for is in `pipeline/checklists/`. Only they read it.
 
 ## Output
 
-`pipeline_output/<branch>/`, ignored by git: `state.json`, `logs/`, `round-<n>/`, `video/` and `pull_request.md`, which you write. Remove the directory to start over.
+`pipeline_output/<branch>/`, ignored by git: `state.json`, `logs/`, `round-<n>/`, `merge-check-<n>/`, `video/` and `pull_request.md`, which you write. Remove the directory to start over.
 
 The video is named after the branch and the scenario, `review-pipeline-overwatch-target.webm`; that of a bug before its fix ends in `-before-fix`. Give the branch a name that says what it changes. The video is attached to the pull request when `gh` may upload files, and stays in `video/` in any case. `gh` needs version 2.99 or later and a login, or `GH_TOKEN` in the environment.
