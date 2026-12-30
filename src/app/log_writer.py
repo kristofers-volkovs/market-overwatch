@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import threading
 from collections import deque
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
@@ -54,16 +53,17 @@ def to_stored_log_record(
 
 
 class LogQueueHandler(logging.Handler):
-    """Keeps the records from INFO up in memory; a full queue loses its oldest."""
+    """Keeps the records from INFO up in memory; a full queue loses its oldest.
+
+    discord.py's heartbeat logs from a thread of its own, so what takes records off holds
+    the handler's lock, as `logging` does around `emit`.
+    """
 
     def __init__(self) -> None:
         super().__init__(level=logging.INFO)
         self.addFilter(should_save)
         self.__queue: deque[StoredLogRecord] = deque(maxlen=MAX_QUEUED_RECORDS)
         self.__dropped_count = 0
-        # discord.py's heartbeat logs from a thread of its own. Reentrant: the garbage
-        # collector can make something log while the lock is held.
-        self.__queue_lock = threading.RLock()
 
     def emit(self, record: logging.LogRecord) -> None:
         # As every handler of the standard library: logging never raises.
@@ -72,23 +72,28 @@ class LogQueueHandler(logging.Handler):
         except Exception:
             self.handleError(record)
             return
-        with self.__queue_lock:
-            if len(self.__queue) == MAX_QUEUED_RECORDS:
-                self.__dropped_count += 1
-            self.__queue.append(stored)
+        if len(self.__queue) == MAX_QUEUED_RECORDS:
+            self.__dropped_count += 1
+        self.__queue.append(stored)
 
     def take_batch(self) -> list[StoredLogRecord]:
         """The oldest records, off the queue."""
-        with self.__queue_lock:
+        self.acquire()
+        try:
             batch_size = min(len(self.__queue), MAX_RECORDS_PER_WRITE)
             return [self.__queue.popleft() for _ in range(batch_size)]
+        finally:
+            self.release()
 
     def take_dropped_count(self) -> int:
         """How many were lost since this was last asked."""
-        with self.__queue_lock:
+        self.acquire()
+        try:
             dropped_count = self.__dropped_count
             self.__dropped_count = 0
-        return dropped_count
+            return dropped_count
+        finally:
+            self.release()
 
 
 class LogWriter:
@@ -123,7 +128,7 @@ class LogWriter:
                     await writing
             except TimeoutError:
                 console_only_logger.error(
-                    "The last log records are not saved: it took over %g seconds",
+                    "The last log records may be missing: saving them took over %g seconds",
                     SECONDS_FOR_LAST_WRITES,
                 )
             finally:
@@ -149,7 +154,7 @@ class LogWriter:
                     len(batch),
                     describe_exception(collect_chain(error)[-1]),
                 )
-            # Only now is there room in the queue for this line itself.
+            # Not before: the batch has made room in the queue for this line itself.
             if dropped_count := handler.take_dropped_count():
                 logger.warning(
                     "Log queue was full: %d records only in the console", dropped_count

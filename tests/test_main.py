@@ -94,8 +94,10 @@ def test_a_stop_lets_the_application_end_what_it_does_in_the_background(
             ended_in_order.append("application")
 
     monkeypatch.setattr("src.__main__.run", run_until_stopped)
-    # As a shell leaves it for a background job.
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    # As a shell leaves SIGINT for a background job; SIGTERM would end the test run if
+    # main() did not handle it.
+    for ignored_signal in STOP_SIGNALS:
+        signal.signal(ignored_signal, signal.SIG_IGN)
 
     main()
 

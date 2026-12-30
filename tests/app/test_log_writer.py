@@ -192,8 +192,7 @@ class ObservedLogRepository(LogRepository):
         super().add_all(session=session, records=records)
 
     async def next_batch_sizes(self, number: int) -> list[int]:
-        async with asyncio.timeout(1):
-            return [await self.batch_sizes.get() for _ in range(number)]
+        return [await self.batch_sizes.get() for _ in range(number)]
 
 
 @pytest.fixture
@@ -224,10 +223,11 @@ class TestWrites:
         async with log_writer.running():
             for message in messages:
                 logger.info(message)
-            assert await repository.next_batch_sizes(3) == [100, 100, 50]
-            # Its turn comes once the last batch is committed.
-            async with session_factory() as reader:
-                assert await read_log_messages(reader) == messages
+            async with asyncio.timeout(1):
+                assert await repository.next_batch_sizes(3) == [100, 100, 50]
+                # Its turn comes once the last batch is committed.
+                async with session_factory() as reader:
+                    assert await read_log_messages(reader) == messages
 
     async def test_a_failed_write_loses_only_its_batch_and_is_told_in_the_console_only(
         self,
@@ -261,7 +261,7 @@ class TestWrites:
             await stalled_commit.wait()
 
         assert caplog.messages[-1] == (
-            "The last log records are not saved: it took over 0.01 seconds"
+            "The last log records may be missing: saving them took over 0.01 seconds"
         )
 
     async def test_a_stop_that_is_cut_off_leaves_nothing_behind(
@@ -282,38 +282,22 @@ class TestWrites:
         assert logging.getLogger().handlers == handlers_before
         assert "log-writer" not in {task.get_name() for task in asyncio.all_tasks()}
 
+    @pytest.mark.parametrize(
+        ("fail_first_batch", "saved_lines"),
+        [(False, ["line 2", "line 3", "line 4"]), (True, [])],
+    )
     async def test_a_full_queue_loses_its_oldest_and_says_how_many(
         self,
         session_factory: async_sessionmaker[AsyncSession],
         session: AsyncSession,
         monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.setattr("src.app.log_writer.MAX_QUEUED_RECORDS", 3)
-        log_writer = LogWriter(
-            session_factory=session_factory, log_repository=LogRepository()
-        )
-
-        async with log_writer.running():
-            for number in range(5):
-                logger.info("line %d", number)
-
-        assert await read_log_messages(session) == [
-            "line 2",
-            "line 3",
-            "line 4",
-            "Log queue was full: 2 records only in the console",
-        ]
-
-    async def test_what_a_full_queue_lost_is_told_also_when_the_write_fails(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        session: AsyncSession,
-        monkeypatch: pytest.MonkeyPatch,
+        fail_first_batch: bool,
+        saved_lines: list[str],
     ) -> None:
         monkeypatch.setattr("src.app.log_writer.MAX_QUEUED_RECORDS", 3)
         log_writer = LogWriter(
             session_factory=session_factory,
-            log_repository=ObservedLogRepository(fail_first_batch=True),
+            log_repository=ObservedLogRepository(fail_first_batch=fail_first_batch),
         )
 
         async with log_writer.running():
@@ -321,5 +305,6 @@ class TestWrites:
                 logger.info("line %d", number)
 
         assert await read_log_messages(session) == [
-            "Log queue was full: 2 records only in the console"
+            *saved_lines,
+            "Log queue was full: 2 records only in the console",
         ]
