@@ -171,6 +171,16 @@ class TestAdvance:
         assert "+older = True" in branch.written("change.diff")
         assert "+value = 7" in branch.written("change.diff")
 
+    def test_a_last_fix_that_undoes_a_change_is_shown(
+        self, branch: CheckedBranch
+    ) -> None:
+        """Compared with the base alone, nothing would show."""
+        branch.state.review_paths = ["code.py"]
+        branch.repository.commit_file("other.py", text="other = True\n")
+        branch.repository.commit_file("code.py", text="value = 1\n")
+        branch.advance()
+        assert "-value = 2\n+value = 1" in branch.written("unreviewed.diff")
+
     def test_what_was_merged_from_the_base_is_not_under_review(
         self, branch: CheckedBranch
     ) -> None:

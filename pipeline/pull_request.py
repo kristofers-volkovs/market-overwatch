@@ -9,6 +9,7 @@ from pipeline.commands import run_command
 from pipeline.errors import ActionNeededError
 from pipeline.findings import (
     Area,
+    Decision,
     NumberedFinding,
     Risk,
     RoundResult,
@@ -56,20 +57,6 @@ class ReviewSummary:
             if finding.id in result.decisions
         ]
         return reason
-
-    def for_the_owner_only(self) -> list[NumberedFinding]:
-        return unfixed_security_findings(self.rounds)
-
-
-def unfixed_security_findings(rounds: Sequence[RoundResult]) -> list[NumberedFinding]:
-    """What only the owner is told: the repository is public."""
-    return [
-        finding
-        for verdict in (Verdict.PRE_EXISTING, Verdict.REJECTED)
-        for result in rounds
-        for finding in result.decided(verdict)
-        if finding.area is Area.SECURITY
-    ]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -119,17 +106,19 @@ class MergeVerdict:
 
     @property
     def has_security_matter(self) -> bool:
-        """Then only the verdict is public: anything else may describe the same problem."""
-        standing_findings = [
-            *unfixed_security_findings(self.rounds),
-            *self.standing_blockers(),
-            *self.notes,
+        """Then the public text has no finding at all: any may be the same problem."""
+        decided_areas = [
+            finding.area
+            for result in [*self.rounds, *(check.blockers for check in self.checks)]
+            for finding in result.findings
+            if self.answer_to(finding.id).verdict is not Verdict.FIXED
         ]
-        areas = [
-            *(finding.area for finding in standing_findings),
+        undecided_areas = [
+            *(finding.area for finding in self.last_check.blockers.findings),
+            *(note.area for note in self.notes),
             *(risk.area for risk in self.risks),
         ]
-        return Area.SECURITY in areas
+        return Area.SECURITY in [*decided_areas, *undecided_areas]
 
     def standing_blockers(self) -> list[NumberedFinding]:
         """Those not settled by a fix that a later check has seen."""
@@ -141,19 +130,17 @@ class MergeVerdict:
             or check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
         ]
 
-    def builder_answer(self, finding: NumberedFinding) -> str:
+    def answer_to(self, finding_id: str) -> Decision:
+        """The builder's decision; for a duplicate the one on its original."""
         decisions = {
-            finding_id: decision
+            decided_id: decision
             for result in [*self.rounds, *(check.blockers for check in self.checks)]
-            for finding_id, decision in result.decisions.items()
+            for decided_id, decision in result.decisions.items()
         }
-        decision = decisions[finding.id]
-        prefix = ""
+        decision = decisions[finding_id]
         if decision.verdict is Verdict.DUPLICATE:
-            original_id = decision.reason.strip()
-            prefix = f"the same as {original_id}, "
-            decision = decisions[original_id]
-        return f"*Builder, {prefix}{decision.verdict}:* {decision.reason}".strip()
+            return decisions[decision.reason.strip()]
+        return decision
 
     def source_of(self, check: MergeCheckResult) -> str:
         """Words to add to what an earlier check said: a fix may have settled it."""
@@ -189,8 +176,8 @@ def pull_request_body(
     sections = [
         merge_check_section(verdict),
         description.text,
-        pre_existing_section(reviews),
-        review_section(reviews),
+        pre_existing_section(reviews, is_public=not verdict.has_security_matter),
+        review_section(reviews, is_public=not verdict.has_security_matter),
     ]
     if no_video_reason is not None:
         sections.append(f"## Video\n\nNone: {no_video_reason}")
@@ -221,7 +208,8 @@ def merge_check_section(verdict: MergeVerdict) -> str:
             "",
             f"Told to the owner only: {len(verdict.standing_blockers())} blocker(s),"
             f" {len(verdict.risks)} risk(s) and {len(verdict.notes)} small finding(s)."
-            " At least one matter is about security, and this text is public.",
+            " At least one matter is about security and this text is public, so it"
+            " describes no finding.",
         ]
     return "\n".join(lines)
 
@@ -260,10 +248,14 @@ def blocker_lines(verdict: MergeVerdict, *, check: MergeCheckResult) -> list[str
     return [
         f"- {finding.id} **{finding.severity} {finding.area}**"
         f" `{finding.file}:{finding.line}` {finding.title} ({finding.reviewer})."
-        f" {finding.problem} {verdict.builder_answer(finding)}"
+        f" {finding.problem} {builder_answer(verdict.answer_to(finding.id))}"
         for finding in check.blockers.findings
         if finding.area is not Area.SECURITY
     ]
+
+
+def builder_answer(decision: Decision) -> str:
+    return f"*Builder, {decision.verdict}:* {decision.reason}".strip()
 
 
 def details(title: str, *, lines: Sequence[str]) -> list[str]:
@@ -278,7 +270,7 @@ def missing_line(missing_reviews: Sequence[str]) -> str:
     )
 
 
-def review_section(reviews: ReviewSummary) -> str:
+def review_section(reviews: ReviewSummary, *, is_public: bool) -> str:
     models = " and ".join(f"`{model}`" for model in reviews.reviewer_models)
     headings = ["Round", "Findings", *(verdict.capitalize() for verdict in Verdict)]
     lines = [
@@ -294,51 +286,34 @@ def review_section(reviews: ReviewSummary) -> str:
         lines.append(table_row([result.number, len(result.findings), *counts]))
     if reviews.missing_reviews:
         lines += ["", missing_line(reviews.missing_reviews)]
-    rejected = public_lines(
-        [
-            (
-                finding,
-                f"- `{finding.file}` {finding.title} ({finding.reviewer},"
-                f" {finding.severity}): {reviews.reason(finding)}",
-            )
-            for finding in reviews.decided(Verdict.REJECTED)
-        ]
-    )
-    if rejected:
+    rejected = [
+        f"- `{finding.file}` {finding.title} ({finding.reviewer},"
+        f" {finding.severity}): {reviews.reason(finding)}"
+        for finding in reviews.decided(Verdict.REJECTED)
+    ]
+    if rejected and is_public:
         lines += ["", *details("Rejected findings, with the reason", lines=rejected)]
     return "\n".join(lines)
 
 
-def pre_existing_section(reviews: ReviewSummary) -> str:
+def pre_existing_section(reviews: ReviewSummary, *, is_public: bool) -> str:
+    findings = [
+        f"- **{finding.severity} {finding.area}** `{finding.file}:{finding.line}`"
+        f" {finding.title}. {finding.problem}"
+        for finding in reviews.decided(Verdict.PRE_EXISTING)
+    ]
+    if findings and not is_public:
+        findings = [f"- {len(findings)} finding(s), told to the owner only"]
     issues = [
         *(
             f"- **test** `{test}` fails on the base too"
             for test in reviews.tests_failing_on_base
         ),
-        *public_lines(
-            [
-                (
-                    finding,
-                    f"- **{finding.severity} {finding.area}**"
-                    f" `{finding.file}:{finding.line}` {finding.title}."
-                    f" {finding.problem}",
-                )
-                for finding in reviews.decided(Verdict.PRE_EXISTING)
-            ]
-        ),
+        *findings,
     ]
     return "\n".join(
         ["## Pre-existing issues, not fixed here", "", *(issues or ["None found."])]
     )
-
-
-def public_lines(described: Sequence[tuple[NumberedFinding, str]]) -> list[str]:
-    """The lines, without those of security findings, which are only counted."""
-    public = [line for finding, line in described if finding.area is not Area.SECURITY]
-    withheld_count = len(described) - len(public)
-    if withheld_count:
-        public.append(f"- {withheld_count} security finding(s), told to the owner only")
-    return public
 
 
 def table_row(cells: Sequence[object]) -> str:

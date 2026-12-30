@@ -1,7 +1,7 @@
 """What reviewers report, in fixed classes, and what became of each finding."""
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -116,40 +116,6 @@ class RoundResult:
             for finding in self.findings
             if self.decisions[finding.id].verdict is verdict
         ]
-
-
-def share_security_area(results: Sequence[RoundResult]) -> list[RoundResult]:
-    """The same results, where a finding is about security if a duplicate of it is.
-
-    Two reviewers may put one problem in different areas; it is kept private then.
-    """
-    original_ids = {
-        finding_id: (
-            decision.reason.strip()
-            if decision.verdict is Verdict.DUPLICATE
-            else finding_id
-        )
-        for result in results
-        for finding_id, decision in result.decisions.items()
-    }
-    private_ids = {
-        original_ids[finding.id]
-        for result in results
-        for finding in result.findings
-        if finding.area is Area.SECURITY
-    }
-    return [
-        replace(
-            result,
-            findings=[
-                finding.model_copy(update={"area": Area.SECURITY})
-                if original_ids[finding.id] in private_ids
-                else finding
-                for finding in result.findings
-            ],
-        )
-        for result in results
-    ]
 
 
 def describe_risk(risk: Risk) -> str:

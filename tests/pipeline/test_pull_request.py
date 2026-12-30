@@ -38,6 +38,7 @@ A scan.
 Run it.
 """
 URL = "https://github.com/owner/project/pull/7"
+PRE_EXISTING = Decision(verdict=Verdict.PRE_EXISTING, reason="older")
 REJECTED = Decision(verdict=Verdict.REJECTED, reason="it is right")
 
 
@@ -159,7 +160,7 @@ class TestMergeCheckSection:
             check_of(make_finding(), decision=duplicate), rounds=rounds
         )
         section = merge_check_section(verdict)
-        assert "*Builder, the same as 1-0, rejected:* it is right" in section
+        assert "*Builder, rejected:* it is right" in section
 
     def test_a_fixed_security_blocker_leaves_nothing_to_tell(self) -> None:
         blocked = check_of(
@@ -182,6 +183,19 @@ class TestMergeCheckSection:
             ([make_finding(area=Area.SECURITY, severity=Severity.MINOR)], [], []),
             ([], [make_risk(area=Area.SECURITY)], []),
             ([], [], summary_of(("left", Area.SECURITY, REJECTED)).rounds),
+            ([], [], summary_of(("left", Area.SECURITY, PRE_EXISTING)).rounds),
+            (
+                [],
+                [],
+                summary_of(
+                    ("left", Area.DATA, REJECTED),
+                    (
+                        "same",
+                        Area.SECURITY,
+                        Decision(verdict=Verdict.DUPLICATE, reason="1-0"),
+                    ),
+                ).rounds,
+            ),
         ],
     )
     def test_only_the_verdict_is_public_beside_a_security_matter(
@@ -212,6 +226,13 @@ class TestMergeCheckSection:
         )
         for private in ("Because of this", "open door", "wrong value", "old rows"):
             assert private not in section
+
+    def test_a_security_finding_that_was_fixed_hides_nothing(self) -> None:
+        rounds = summary_of(
+            ("open door", Area.SECURITY, Decision(verdict=Verdict.FIXED)),
+            ("same", Area.SECURITY, Decision(verdict=Verdict.DUPLICATE, reason="1-0")),
+        ).rounds
+        assert not verdict_of(check_of(), rounds=rounds).has_security_matter
 
     def test_what_a_blocked_check_noted_outlives_it(self) -> None:
         note = make_finding(title="a name", severity=Severity.MINOR)
@@ -263,37 +284,40 @@ class TestReviewSection:
             summary_of(
                 ("one", Area.NAMING, Decision(verdict=Verdict.FIXED)),
                 ("two", Area.NAMING, rejected),
-                ("open door", Area.SECURITY, rejected),
-            )
+            ),
+            is_public=True,
         )
-        assert "| 1 | 3 | 1 | 2 | 0 | 0 |" in section
+        assert "| 1 | 2 | 1 | 1 | 0 | 0 |" in section
         assert "two (opus, major): it is right" in section
-        assert "open door" not in section
-        assert "1 security finding(s)" in section
+
+    def test_describes_nothing_that_is_private(self) -> None:
+        reviews = summary_of(("two", Area.NAMING, REJECTED))
+        section = review_section(reviews, is_public=False)
+        assert "| 1 | 1 | 0 | 1 | 0 | 0 |" in section
+        assert "two" not in section
 
     def test_missing_reviews_are_said(self) -> None:
-        assert "Missing" not in review_section(summary_of())
+        assert "Missing" not in review_section(summary_of(), is_public=True)
         section = review_section(
-            summary_of(missing_reviews=["round 2, fixes by `other-model`"])
+            summary_of(missing_reviews=["round 2, fixes by `other-model`"]),
+            is_public=True,
         )
         assert "**Missing:** round 2, fixes by `other-model`." in section
 
 
 class TestPreExistingSection:
-    def test_a_security_finding_is_only_counted(self) -> None:
-        pre_existing = Decision(verdict=Verdict.PRE_EXISTING, reason="older")
-        reviews = summary_of(
-            ("slow", Area.PERFORMANCE, pre_existing),
-            ("open door", Area.SECURITY, pre_existing),
-        )
-        section = pre_existing_section(reviews)
+    def test_findings_and_tests(self) -> None:
+        reviews = summary_of(("slow", Area.PERFORMANCE, PRE_EXISTING))
+        section = pre_existing_section(reviews, is_public=True)
         assert "slow" in section
         assert "test_old" in section
-        assert "open door" not in section
-        assert "1 security finding(s)" in section
-        assert [finding.title for finding in reviews.for_the_owner_only()] == [
-            "open door"
-        ]
+
+    def test_private_findings_are_only_counted(self) -> None:
+        reviews = summary_of(("slow", Area.PERFORMANCE, PRE_EXISTING))
+        section = pre_existing_section(reviews, is_public=False)
+        assert "slow" not in section
+        assert "1 finding(s), told to the owner only" in section
+        assert "test_old" in section
 
 
 class FakeGitHub:

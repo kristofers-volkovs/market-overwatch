@@ -1,15 +1,14 @@
 """The steps in order: each result belongs to one commit."""
 
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 
 from pipeline.checks import CHECK_NAMES, CheckRunner
 from pipeline.errors import ActionNeededError
 from pipeline.findings import (
+    Verdict,
     describe_finding,
     describe_risk,
-    share_security_area,
 )
 from pipeline.git_repository import GitRepository
 from pipeline.merge_check import MergeCheckStep
@@ -17,6 +16,7 @@ from pipeline.pull_request import (
     MergeVerdict,
     PullRequestPublisher,
     ReviewSummary,
+    builder_answer,
     pull_request_body,
     read_description,
 )
@@ -64,16 +64,8 @@ def run_pipeline(
         merge_check_step.advance(commit=commit, rounds=rounds)
     finally:
         state.save(directory=directory)
-    checks = merge_check_step.results(rounds=rounds)
-    shared = share_security_area([*rounds, *(check.blockers for check in checks)])
-    rounds = shared[: len(rounds)]
     verdict = MergeVerdict(
-        rounds=rounds,
-        checks=[
-            replace(check, blockers=blockers)
-            for check, blockers in zip(checks, shared[len(rounds) :], strict=True)
-        ],
-        commit=commit,
+        rounds=rounds, checks=merge_check_step.results(rounds=rounds), commit=commit
     )
     print(f"merge check: {verdict.headline}", flush=True)
     videos = record_videos(
@@ -178,18 +170,21 @@ def tell_the_owner(*, reviews: ReviewSummary, verdict: MergeVerdict) -> None:
             print(f"{describe_risk(risk)}{verdict.source_of(check)}")
     if not verdict.risks:
         print("none named")
-    private_findings = reviews.for_the_owner_only()
-    if verdict.has_security_matter:
-        print(
-            "\nthe pull request is public, so it has no more than the verdict; tell the"
-            " owner the risks above and what follows:"
-        )
-        private_findings += verdict.notes
-        for blocker in verdict.standing_blockers():
-            answer = verdict.builder_answer(blocker)
-            print(f"\n{describe_finding(blocker)}\n- {answer}")
-    for finding in private_findings:
-        print(f"\n{describe_finding(finding)}")
+    if not verdict.has_security_matter:
+        return
+    print(
+        "\nthe pull request is public and something is about security, so it describes"
+        " no finding; tell the owner the risks above and what follows:"
+    )
+    for finding in [
+        *verdict.standing_blockers(),
+        *reviews.decided(Verdict.PRE_EXISTING),
+        *reviews.decided(Verdict.REJECTED),
+    ]:
+        answer = builder_answer(verdict.answer_to(finding.id))
+        print(f"\n{describe_finding(finding)}\n- {answer}")
+    for note in verdict.notes:
+        print(f"\n{describe_finding(note)}")
 
 
 def require_committed(repository: GitRepository) -> None:

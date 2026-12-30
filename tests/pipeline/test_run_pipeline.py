@@ -8,7 +8,14 @@ import pytest
 from pipeline import checks, pull_request, video
 from pipeline.commands import CommandResult
 from pipeline.errors import ActionNeededError
-from pipeline.findings import Area, MergeAssessment, Review, Severity, Verdict
+from pipeline.findings import (
+    Area,
+    MergeAssessment,
+    Origin,
+    Review,
+    Severity,
+    Verdict,
+)
 from pipeline.pytest_run import PytestResult
 from pipeline.review import MAXIMUM_ROUNDS
 from pipeline.reviewers import Reviewer
@@ -276,6 +283,12 @@ class TestRunPipeline:
         directory: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
+        programs.reviewer.findings = [
+            make_finding(title="open gate", area=Area.DATA, origin=Origin.PRE_EXISTING)
+        ]
+        with pytest.raises(ActionNeededError, match="has findings"):
+            run(programs=programs, repository=repository, directory=directory)
+        decide_all(directory / "round-1", verdict=Verdict.PRE_EXISTING)
         programs.merge_reviewer.findings = [
             make_finding(
                 title="open window", area=Area.SECURITY, severity=Severity.MINOR
@@ -296,10 +309,12 @@ class TestRunPipeline:
         assert "**high security** open door" in printed
         _, private = printed.split("tell the owner the risks above")
         assert "open window" in private
+        assert "open gate" in private
         body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
         assert "2 risk(s) and 1 small finding(s)" in body
         assert "open door" not in body
         assert "open window" not in body
+        assert "open gate" not in body
 
     @pytest.mark.parametrize(
         "failed_on_base", ["", "scenarios/test_ping.py::test_other"]

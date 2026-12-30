@@ -41,7 +41,7 @@ A reviewer that gives no usable review in two attempts, for example because its 
 | `duplicate` | another finding says the same, of this round or an earlier one | that finding's id; it is not a duplicate itself |
 | `pre-existing` | right, but there before this change | needed if the reviewer said `introduced` |
 
-Do not fix a pre-existing issue; the pull request lists it. Ask the owner instead when it blocks the change. A security finding that is not fixed, pre-existing or rejected, is only counted there, as the repository is public: `make ship` prints it at the end, and you tell the owner.
+Do not fix a pre-existing issue; the pull request lists it. Ask the owner instead when it blocks the change. What becomes of a security finding is under "Merge check".
 
 A behaviour that was wrong gets a test that fails without the fix.
 
@@ -56,7 +56,9 @@ Once the rounds are settled, both reviewers get the whole change, apart from it 
 
 A commit after a check that passed is new work: it gets a round, if one is left, and a new merge check.
 
-**Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. What a blocked check noted, risks and small findings, is kept beside the answers of the next one, which is told not to repeat it. The pull request lists the risks at the top and `make ship` prints them: tell the owner the verdict and the risks. A finding that duplicates a security finding is kept private with it, whatever area its reviewer named. When any of it is about security, or a security finding of the rounds was left unfixed, the pull request has only the verdict of the merge check and counts: a risk or a small finding may describe the same problem in other words. `make ship` prints everything; tell the owner.
+**Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. What a blocked check noted, risks and small findings, is kept beside the answers of the next one, which is told not to repeat it. The pull request lists the risks at the top and `make ship` prints them: tell the owner the verdict and the risks.
+
+**Security:** the repository is public. When any finding or risk that still stands is about security, the pull request has only the verdict and counts and describes no finding at all, as another one may be the same problem in other words. `make ship` prints everything: tell the owner.
 
 ## Issue classes
 

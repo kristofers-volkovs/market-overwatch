@@ -231,16 +231,15 @@ class MergeCheckStep:
     def __write_unreviewed_change(self, directory: Path) -> Path | None:
         """None when a reviewer has seen everything."""
         state = self.__state
-        # The first round was not shown all of the branch then.
-        was_limited = state.reviews_older_code or bool(state.review_paths)
-        unreviewed = self.__repository.difference(
-            since=(
-                self.__branch_start()
-                if was_limited and not state.merge_checks
-                else state.last_reviewed_commit()
-            ),
-            paths=[],
-        )
+        commits = [state.last_reviewed_commit()]
+        is_limited = state.reviews_older_code or bool(state.review_paths)
+        if is_limited and not state.merge_checks:
+            # The first round was not shown all of the branch.
+            commits.append(self.__branch_start())
+        differences = [
+            self.__repository.difference(since=commit, paths=[]) for commit in commits
+        ]
+        unreviewed = "\n\n".join(each for each in differences if each)
         if not unreviewed:
             return None
         path = directory / "unreviewed.diff"
