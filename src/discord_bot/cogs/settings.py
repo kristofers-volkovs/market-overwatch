@@ -16,7 +16,7 @@ class SettingsCog(commands.Cog):
         self.__error_service = error_service
 
     @app_commands.command(
-        name="settings", description="See and change how often the targets are scanned."
+        name="settings", description="See and change the bot's settings."
     )
     async def show_settings(
         self, interaction: discord.Interaction[discord.Client]
