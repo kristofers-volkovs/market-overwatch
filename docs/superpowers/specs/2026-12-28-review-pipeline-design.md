@@ -69,7 +69,7 @@ The fixes of round 3 were never reviewed, so a branch whose third round found an
 - The builder cannot overrule a blocker. One that a reviewer keeps up after reading the reason goes to the owner.
 - One available reviewer is enough, as in the rounds, and the pull request names the missing one. With none, the pipeline stops.
 - The check always gets everything the branch changed. Older code under review (`--review-since`, `--review-path`) comes on top of it.
-- Security findings and risks stay out of the public text, as before. With one of them around the summaries do too.
+- Security findings and risks stay out of the public text, as before. With one of them around, the pull request has only the verdict of the merge check and counts, as anything else may describe the same problem in other words. The owner is told all of it.
 
 ### Tried on real branches
 

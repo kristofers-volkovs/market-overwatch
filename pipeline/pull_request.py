@@ -26,7 +26,6 @@ REQUIRED_HEADINGS = (
 )
 # A duplicate goes the way of the finding it names.
 SETTLED_VERDICTS = (Verdict.FIXED, Verdict.DUPLICATE)
-SUMMARY_WITHHELD = "Its summary is told to the owner only."
 PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 
 
@@ -95,6 +94,10 @@ class MergeVerdict:
         return not self.last_check.is_blocked
 
     @property
+    def has_unseen_commits(self) -> bool:
+        return self.last_check.commit != self.commit
+
+    @property
     def headline(self) -> str:
         return "ready to merge" if self.is_ready else "not ready, needs your decision"
 
@@ -116,7 +119,7 @@ class MergeVerdict:
 
     @property
     def has_security_matter(self) -> bool:
-        """Then no summary or note is public: nobody says whether it repeats it."""
+        """Then only the verdict is public: anything else may describe the same problem."""
         standing_findings = [
             *unfixed_security_findings(self.rounds),
             *self.standing_blockers(),
@@ -137,16 +140,6 @@ class MergeVerdict:
             if check is self.last_check
             or check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
         ]
-
-    def private_blockers(self) -> list[NumberedFinding]:
-        return [
-            finding
-            for finding in self.standing_blockers()
-            if finding.area is Area.SECURITY
-        ]
-
-    def private_notes(self) -> list[NumberedFinding]:
-        return self.notes if self.has_security_matter else []
 
     def builder_answer(self, finding: NumberedFinding) -> str:
         decisions = {
@@ -206,34 +199,48 @@ def pull_request_body(
 
 def merge_check_section(verdict: MergeVerdict) -> str:
     """The verdict, what blocks and the risks: what the owner reads first."""
-    last = verdict.last_check
     is_public = not verdict.has_security_matter
     lines = ["## Merge check", "", f"**{verdict.headline.capitalize()}.**", ""]
     lines += [
         f"- `{assessment.model}`: {'not ready' if assessment.blockers else 'ready'}."
-        f" {assessment.summary if is_public else SUMMARY_WITHHELD}"
-        for assessment in last.assessments
+        + (f" {assessment.summary}" if is_public else "")
+        for assessment in verdict.last_check.assessments
     ]
     if verdict.missing_reviews:
         lines += ["", missing_line(verdict.missing_reviews)]
-    if last.is_blocked:
+    if verdict.has_unseen_commits:
         lines += [
             "",
-            "**Still blocks it:**",
-            "",
-            *blocker_lines(verdict, findings=last.blockers.findings),
+            "What was committed after this last check passed the tests, but no reviewer"
+            " has seen it.",
         ]
-        if last.commit != verdict.commit:
-            lines += [
-                "",
-                "What was committed after this last check passed the tests, but no"
-                " reviewer has seen it.",
-            ]
-    lines += ["", "### Risks", "", *(risk_lines(verdict) or ["None named."])]
+    if is_public:
+        lines += merge_check_details(verdict)
+    else:
+        lines += [
+            "",
+            f"Told to the owner only: {len(verdict.standing_blockers())} blocker(s),"
+            f" {len(verdict.risks)} risk(s) and {len(verdict.notes)} small finding(s)."
+            " At least one matter is about security, and this text is public.",
+        ]
+    return "\n".join(lines)
+
+
+def merge_check_details(verdict: MergeVerdict) -> list[str]:
+    lines: list[str] = []
+    if verdict.last_check.is_blocked:
+        blockers = blocker_lines(verdict, check=verdict.last_check)
+        lines += ["", "**Still blocks it:**", "", *blockers]
+    risks = [
+        f"{describe_risk(risk)}{verdict.source_of(check)}"
+        for check in verdict.standing_checks
+        for risk in check.risks
+    ]
+    lines += ["", "### Risks", "", *(risks or ["None named."])]
     settled = [
         line
         for check in verdict.checks[:-1]
-        for line in blocker_lines(verdict, findings=settled_blockers(check))
+        for line in blocker_lines(verdict, check=check)
     ]
     if settled:
         lines += ["", *details("Blocked an earlier merge check", lines=settled)]
@@ -243,52 +250,20 @@ def merge_check_section(verdict: MergeVerdict) -> str:
         for check in verdict.standing_checks
         for finding in check.notes
     ]
-    if notes and not is_public:
-        notes = [f"- {len(notes)} finding(s), told to the owner only"]
     if notes:
         lines += ["", *details("Does not block, left as it is", lines=notes)]
-    return "\n".join(lines)
+    return lines
 
 
-def settled_blockers(check: MergeCheckResult) -> list[NumberedFinding]:
-    """Without the security findings that were fixed: there is nothing left to tell."""
+def blocker_lines(verdict: MergeVerdict, *, check: MergeCheckResult) -> list[str]:
+    """Each blocker with both sides' arguments; a fixed security one is left out."""
     return [
-        finding
+        f"- {finding.id} **{finding.severity} {finding.area}**"
+        f" `{finding.file}:{finding.line}` {finding.title} ({finding.reviewer})."
+        f" {finding.problem} {verdict.builder_answer(finding)}"
         for finding in check.blockers.findings
         if finding.area is not Area.SECURITY
-        or check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
     ]
-
-
-def blocker_lines(
-    verdict: MergeVerdict, *, findings: Sequence[NumberedFinding]
-) -> list[str]:
-    """Each blocker with both sides' arguments."""
-    return public_lines(
-        [
-            (
-                finding,
-                f"- {finding.id} **{finding.severity} {finding.area}**"
-                f" `{finding.file}:{finding.line}` {finding.title}"
-                f" ({finding.reviewer}). {finding.problem}"
-                f" {verdict.builder_answer(finding)}",
-            )
-            for finding in findings
-        ]
-    )
-
-
-def risk_lines(verdict: MergeVerdict) -> list[str]:
-    lines = [
-        f"{describe_risk(risk)}{verdict.source_of(check)}"
-        for check in verdict.standing_checks
-        for risk in check.risks
-        if risk.area is not Area.SECURITY
-    ]
-    withheld_count = len(verdict.risks) - len(lines)
-    if withheld_count:
-        lines.append(f"- {withheld_count} security risk(s), told to the owner only")
-    return lines
 
 
 def details(title: str, *, lines: Sequence[str]) -> list[str]:

@@ -7,7 +7,6 @@ from pathlib import Path
 from pipeline.checks import CHECK_NAMES, CheckRunner
 from pipeline.errors import ActionNeededError
 from pipeline.findings import (
-    Area,
     describe_finding,
     describe_risk,
     share_security_area,
@@ -179,16 +178,18 @@ def tell_the_owner(*, reviews: ReviewSummary, verdict: MergeVerdict) -> None:
             print(f"{describe_risk(risk)}{verdict.source_of(check)}")
     if not verdict.risks:
         print("none named")
-    private_risks = [risk for risk in verdict.risks if risk.area is Area.SECURITY]
-    private_findings = [*reviews.for_the_owner_only(), *verdict.private_notes()]
-    if private_risks or private_findings or verdict.private_blockers():
-        print("\nnot in the pull request, which is public; tell the owner:")
-    for private_risk in private_risks:
-        print(f"- the risk: {private_risk.title}")
+    private_findings = reviews.for_the_owner_only()
+    if verdict.has_security_matter:
+        print(
+            "\nthe pull request is public, so it has no more than the verdict; tell the"
+            " owner the risks above and what follows:"
+        )
+        private_findings += verdict.notes
+        for blocker in verdict.standing_blockers():
+            answer = verdict.builder_answer(blocker)
+            print(f"\n{describe_finding(blocker)}\n- {answer}")
     for finding in private_findings:
         print(f"\n{describe_finding(finding)}")
-    for blocker in verdict.private_blockers():
-        print(f"\n{describe_finding(blocker)}\n- {verdict.builder_answer(blocker)}")
 
 
 def require_committed(repository: GitRepository) -> None:

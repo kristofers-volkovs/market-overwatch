@@ -154,7 +154,7 @@ def share_security_area(results: Sequence[RoundResult]) -> list[RoundResult]:
 
 def describe_risk(risk: Risk) -> str:
     return (
-        f"- **{risk.level}** {risk.title}. {risk.consequence}"
+        f"- **{risk.level} {risk.area}** {risk.title}. {risk.consequence}"
         f" Precaution: {risk.precaution}"
     )
 

@@ -147,26 +147,10 @@ class TestMergeCheckSection:
     def test_risks(self) -> None:
         section = merge_check_section(verdict_of(check_of(risks=[make_risk()])))
         assert (
-            "- **high** old rows. They are gone. Precaution: back up first" in section
+            "- **high data** old rows. They are gone. Precaution: back up first"
+            in section
         )
         assert "None named" not in section
-
-    def test_security_is_only_counted(self) -> None:
-        blocker = make_finding(title="open door", area=Area.SECURITY)
-        note = make_finding(
-            title="open window", area=Area.SECURITY, severity=Severity.MINOR
-        )
-        risk = make_risk(title="open gate", area=Area.SECURITY)
-        verdict = verdict_of(
-            check_of(blocker, note, risks=[risk]),
-            check_of(blocker, note, risks=[risk], number=2),
-        )
-        section = merge_check_section(verdict)
-        assert "open" not in section
-        assert "2 security risk(s), told to the owner only" in section
-        assert "1 security finding(s), told to the owner only" in section
-        assert [each.id for each in verdict.private_blockers()] == ["M1-0", "M2-0"]
-        assert [each.id for each in verdict.private_notes()] == ["M1-1", "M2-1"]
 
     def test_a_duplicate_shows_the_answer_to_its_original(self) -> None:
         rounds = summary_of(("same", Area.DATA, REJECTED)).rounds
@@ -184,11 +168,12 @@ class TestMergeCheckSection:
         )
         verdict = verdict_of(blocked, check_of(number=2))
         section = merge_check_section(verdict)
-        assert "told to the owner only" not in section
-        assert verdict.private_blockers() == []
+        assert "open door" not in section
+        assert "Because of this." in section
+        assert verdict.standing_blockers() == []
         assert not verdict.has_security_matter
         # Not fixed for certain before a check has seen it.
-        assert verdict_of(blocked).private_blockers() != []
+        assert verdict_of(blocked).has_security_matter
 
     @pytest.mark.parametrize(
         ("findings", "risks", "rounds"),
@@ -199,23 +184,34 @@ class TestMergeCheckSection:
             ([], [], summary_of(("left", Area.SECURITY, REJECTED)).rounds),
         ],
     )
-    def test_free_text_beside_a_security_matter_is_withheld(
+    def test_only_the_verdict_is_public_beside_a_security_matter(
         self,
         findings: list[Finding],
         risks: list[Risk],
         rounds: Sequence[RoundResult],
     ) -> None:
-        """The note may be the same problem, which its reviewer called data."""
-        note = make_finding(
-            title="unlocked door", area=Area.DATA, severity=Severity.MINOR
+        """Anything may be the same problem, which its reviewer called data."""
+        same_problem = [
+            make_finding(title="open door", area=Area.DATA),
+            make_finding(title="open door", area=Area.DATA, severity=Severity.MINOR),
+        ]
+        check = check_of(
+            *findings,
+            *same_problem,
+            risks=[*risks, make_risk(title="open door")],
+            missing_reviews=["merge by `other-model`"],
         )
-        verdict = verdict_of(check_of(*findings, note, risks=risks), rounds=rounds)
+        verdict = verdict_of(check, commit="later", rounds=rounds)
         section = merge_check_section(verdict)
-        assert "Because of this." not in section
-        assert "Its summary is told to the owner only." in section
-        assert "unlocked door" not in section
-        assert "finding(s), told to the owner only" in section
-        assert "unlocked door" in [each.title for each in verdict.private_notes()]
+        assert "- `fake-model`: not ready." in section
+        assert "`other-model`" in section
+        assert "no reviewer has seen it" in section
+        assert (
+            f"Told to the owner only: {len(verdict.standing_blockers())} blocker(s),"
+            f" {1 + len(risks)} risk(s)" in section
+        )
+        for private in ("Because of this", "open door", "wrong value", "old rows"):
+            assert private not in section
 
     def test_what_a_blocked_check_noted_outlives_it(self) -> None:
         note = make_finding(title="a name", severity=Severity.MINOR)

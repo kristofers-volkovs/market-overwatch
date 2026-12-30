@@ -289,12 +289,15 @@ class TestRunPipeline:
 
         printed = capsys.readouterr().out
         assert "merge check: ready to merge\n- `fake-model`: as found" in printed
-        assert "**high** old rows. They are gone. Precaution: back up first" in printed
-        _, private = printed.split("tell the owner:")
-        assert "open door" in private
+        assert (
+            "**high data** old rows. They are gone. Precaution: back up first"
+            in printed
+        )
+        assert "**high security** open door" in printed
+        _, private = printed.split("tell the owner the risks above")
         assert "open window" in private
         body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
-        assert "old rows" in body
+        assert "2 risk(s) and 1 small finding(s)" in body
         assert "open door" not in body
         assert "open window" not in body
 

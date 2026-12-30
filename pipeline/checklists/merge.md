@@ -20,4 +20,4 @@ Look at:
 - `consequence`: what the owner would see.
 - `precaution`: what to do before or after the merge, concrete enough to do it.
 
-**`summary`:** one sentence with the reason for the verdict: what blocks, or why nothing does. It is published: say nothing of a security problem in it. Security findings and risks have the area `security`, which keeps them out of the public text.
+**`summary`:** one sentence with the reason for the verdict: what blocks, or why nothing does. It is published unless something has the area `security`, so give that area to every finding and risk that is about security.
