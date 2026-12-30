@@ -311,4 +311,6 @@ class TestRunning:
         ):
             await asyncio.wait_for(first_scan.wait(), timeout=1)
 
-        assert "scan-scheduler" not in {task.get_name() for task in asyncio.all_tasks()}
+        assert "queueing the due scans" not in {
+            task.get_name() for task in asyncio.all_tasks()
+        }

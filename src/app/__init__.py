@@ -39,6 +39,8 @@ from src.app.filter_input import (
     filter_line,
 )
 from src.app.listing import MAX_PAGES, SKIP_DUPLICATE
+from src.app.log_cleaner import LogCleaner
+from src.app.log_writer import LogWriter
 from src.app.overwatch_service import OverwatchService
 from src.app.scan_pool import (
     MAX_RUNNING_SCANS,
@@ -75,6 +77,8 @@ __all__ = [
     "FilterFormError",
     "FilterInputError",
     "InvalidScrapeTargetError",
+    "LogCleaner",
+    "LogWriter",
     "OverwatchService",
     "OverwatchTargetAdded",
     "OverwatchTargetPage",

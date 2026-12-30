@@ -11,6 +11,7 @@ MINUTES_PER_HOUR = 60
 MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 MINUTES_BY_UNIT = {"": 1, "m": 1, "h": MINUTES_PER_HOUR, "d": MINUTES_PER_DAY}
 DURATION_INPUT = re.compile(r"([0-9]+) ?([mhd]?)")
+DAYS_INPUT = re.compile(r"([0-9]+) ?d?")
 
 
 class SettingKey(StrEnum):
@@ -18,6 +19,7 @@ class SettingKey(StrEnum):
 
     SHALLOW_SCAN_INTERVAL = "shallow_scan_interval_minutes"
     DEEP_SCAN_INTERVAL = "deep_scan_interval_minutes"
+    LOG_RETENTION = "log_retention_days"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -54,11 +56,24 @@ def show_duration(minutes: int) -> str:
     return f"{minutes}m" if minutes_left else f"{hours}h"
 
 
+def parse_days(text: str) -> int:
+    """Days from `90d` or a bare number of days."""
+    match = DAYS_INPUT.fullmatch(text.strip().lower())
+    if match is None:
+        raise SettingInputError("give a number of days such as 90d")
+    return int(match[1])
+
+
+def show_days(days: int) -> str:
+    return f"{days}d"
+
+
 DURATION = SettingKind(
     parse=parse_duration,
     show=show_duration,
     input_hint="90m, 2h, 1d or a number of minutes",
 )
+DAYS = SettingKind(parse=parse_days, show=show_days, input_hint="90d or 90")
 
 SETTING_DECLARATIONS = {
     declaration.key: declaration
@@ -78,6 +93,14 @@ SETTING_DECLARATIONS = {
             default=MINUTES_PER_DAY,
             minimum=1,
             maximum=365 * MINUTES_PER_DAY,
+        ),
+        SettingDeclaration(
+            key=SettingKey.LOG_RETENTION,
+            name="Log retention",
+            kind=DAYS,
+            default=90,
+            minimum=1,
+            maximum=3650,
         ),
     )
 }

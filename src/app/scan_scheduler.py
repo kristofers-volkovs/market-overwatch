@@ -1,9 +1,8 @@
 """Queues the shallow and deep scans of the watched targets when they are due."""
 
-import asyncio
 import logging
-from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -11,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.app.clock import utc_now
 from src.app.error_service import ErrorService
 from src.app.exceptions import ScanAlreadyQueuedError
+from src.app.repeated_action import repeated_action
 from src.app.scan_pool import ScanPool
 from src.app.scan_schedule import ScanIntervals, due_scan_kind
 from src.app.settings_service import SettingsService
@@ -58,24 +58,14 @@ class ScanScheduler:
         # A scan that was not queued has no row, so its target stays due.
         self.__failed_to_queue_at: dict[int, datetime] = {}
 
-    @asynccontextmanager
-    async def running(self) -> AsyncGenerator[None]:
+    def running(self) -> AbstractAsyncContextManager[None]:
         """Queue due scans in the background until the block ends."""
-        task = asyncio.create_task(self.__wake_forever(), name="scan-scheduler")
-        try:
-            yield
-        finally:
-            task.cancel()
-            await asyncio.wait({task})
-
-    async def __wake_forever(self) -> None:
-        while True:
-            try:
-                with error_context("queueing the due scans"):
-                    await self.queue_due_scans()
-            except Exception as error:
-                await self.__error_service.save(error=error)
-            await asyncio.sleep(self.__seconds_between_wakes)
+        return repeated_action(
+            action=self.queue_due_scans,
+            description="queueing the due scans",
+            seconds_between=self.__seconds_between_wakes,
+            error_service=self.__error_service,
+        )
 
     async def queue_due_scans(self) -> None:
         """One wake: at most one scan for every target that has none waiting or running."""

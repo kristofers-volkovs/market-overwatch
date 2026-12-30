@@ -76,3 +76,16 @@ The console output stays as it is.
 ## Left to the builder
 
 Batch sizes within the limits above, the exact shutdown order in `build_app`, whether the id shown in `/workers history` needs to be added there for step 1.
+
+## As built (2026-12-30)
+
+The code is described in `agent_docs/architecture.md`. What was left open, or differs from the text above (all calls):
+
+- The queue is written every 2 seconds, up to 100 records in one commit, one commit after another until it is empty. Reaching 100 does not start a write by itself: at two seconds the queue would need 5,000 records a second to overflow.
+- After a failed write the records still queued wait for the next one, 2 seconds later, so a short database outage loses at most 100 records for each try.
+- The handler turns the record into its row at once, as the console handler formats it at once: what a message was given may have changed by the time it is written.
+- The line about a failed write names only the root cause; it has a logger of its own, which is never saved.
+- The writer starts once the database is migrated and ends after the scans and the HTTP client are closed. `Database is reachable` and the migration's lines come before it, an error that ends the application after it: those are in the console only.
+- The retention may be 1 to 3650 days, typed as `90` or `90d`. A changed one applies at the next cleaning, at the latest a day later.
+- The scheduler's loop became `repeated_action`, which the cleaner uses too.
+- `/workers history` still shows no scan ids. The owner's check takes them from the `Scan started` lines, which are in `logs` as well.

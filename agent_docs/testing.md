@@ -175,7 +175,7 @@ Mirrors `src/`:
 | `tests/db/` | migrations, session isolation, models, repositories |
 | `tests/products/` | product models |
 | `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
-| `tests/app/` | services, scan pool, recorder and scheduler, settings, saved errors, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
+| `tests/app/` | services, scan pool, recorder and scheduler, settings, saved errors, saved log records and their cleaning, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
 | `tests/discord_bot/` | cog callbacks, filter view, list views, error views, settings, notifier |
 | `tests/pipeline/` | the review pipeline on a throwaway git repository, reviewers and `gh` faked |
 | `tests/scenarios/` | the scenario harness without a browser: boot, steps and ss.lv fake (`test_harness.py`), fake Discord (`test_fake_discord.py`), its rules (`test_discord_rules.py`), `make discord-contract` against a mock (`test_discord_contract.py`) |

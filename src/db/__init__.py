@@ -15,12 +15,14 @@ from src.db.models import (
     ScanStatus,
     Snapshot,
     StoredError,
+    StoredLogRecord,
     StoredProduct,
     StoredSetting,
 )
 from src.db.repositories import (
     ErrorRepository,
     LatestScanStarts,
+    LogRepository,
     OverwatchTargetRepository,
     ProductRepository,
     ReadRepository,
@@ -32,6 +34,7 @@ from src.db.repositories import (
 __all__ = [
     "ErrorRepository",
     "LatestScanStarts",
+    "LogRepository",
     "MigrationError",
     "OverwatchTarget",
     "OverwatchTargetRepository",
@@ -47,6 +50,7 @@ __all__ = [
     "SnapshotRepository",
     "StorageError",
     "StoredError",
+    "StoredLogRecord",
     "StoredProduct",
     "StoredSetting",
     "build_engine",

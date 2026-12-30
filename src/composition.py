@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.app import (
     SECONDS_BETWEEN_SCHEDULER_WAKES,
     ErrorService,
+    LogCleaner,
+    LogWriter,
     OverwatchService,
     ScanPool,
     ScanRecorder,
@@ -26,6 +28,7 @@ from src.app import (
 from src.configs import Settings, error_context
 from src.db import (
     ErrorRepository,
+    LogRepository,
     OverwatchTargetRepository,
     ProductRepository,
     ReadRepository,
@@ -87,16 +90,10 @@ async def load_settings_service(
 
 
 @asynccontextmanager
-async def build_app(
-    *,
-    settings: Settings,
-    sslv_transport: httpx.AsyncBaseTransport | None = None,
-    seconds_between_scheduler_wakes: float = SECONDS_BETWEEN_SCHEDULER_WAKES,
-) -> AsyncGenerator[App]:
-    """Wire the whole application; close the HTTP client and dispose the engine on exit.
-
-    Scenarios replace the network under ss.lv, and make the scheduler wake sooner.
-    """
+async def open_database(
+    *, settings: Settings
+) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
+    """Sessions on the migrated database; the engine is disposed on exit."""
     with error_context("building database engine"):
         engine = build_engine(settings=settings)
     try:
@@ -106,9 +103,32 @@ async def build_app(
             await run_migrations(engine=engine)
         with error_context("building session factory"):
             session_factory = build_session_factory(engine=engine)
+        yield session_factory
+    finally:
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def build_app(
+    *,
+    settings: Settings,
+    sslv_transport: httpx.AsyncBaseTransport | None = None,
+    seconds_between_scheduler_wakes: float = SECONDS_BETWEEN_SCHEDULER_WAKES,
+) -> AsyncGenerator[App]:
+    """Wire the whole application; close the HTTP client, save the last log lines and
+    dispose the engine on exit.
+
+    Scenarios replace the network under ss.lv, and make the scheduler wake sooner.
+    """
+    async with open_database(settings=settings) as session_factory:
+        log_repository = LogRepository()
+        log_writer = LogWriter(
+            session_factory=session_factory, log_repository=log_repository
+        )
         with error_context("building ss.lv HTTP client"):
             http_client = build_http_client(settings=settings, transport=sslv_transport)
-        async with http_client:
+        # The log is written last, when nothing is left that could add to it.
+        async with log_writer.running(), http_client:
             with error_context("building ss.lv client"):
                 sslv_client = SslvClient(
                     http_client=http_client,
@@ -186,6 +206,12 @@ async def build_app(
                     error_service=error_service,
                     seconds_between_wakes=seconds_between_scheduler_wakes,
                 )
+                log_cleaner = LogCleaner(
+                    session_factory=session_factory,
+                    settings_service=settings_service,
+                    log_repository=log_repository,
+                    error_service=error_service,
+                )
             try:
                 with error_context("building Discord bot"):
                     bot = build_bot(
@@ -200,10 +226,8 @@ async def build_app(
                     )
                 logger.info("Application wired")
                 # Inside the pool's lifetime: a closed pool takes no scan.
-                async with scan_scheduler.running():
+                async with scan_scheduler.running(), log_cleaner.running():
                     yield App(bot=bot, settings=settings, sslv_client=sslv_client)
             finally:
                 # Running scans still use the HTTP client closed right after.
                 await scan_pool.close()
-    finally:
-        await engine.dispose()

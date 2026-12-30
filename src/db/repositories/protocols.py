@@ -16,6 +16,7 @@ from src.db.models import (
     ScanStatus,
     Snapshot,
     StoredError,
+    StoredLogRecord,
     StoredProduct,
     StoredSetting,
 )
@@ -145,3 +146,13 @@ class ErrorRepositoryProtocol(RepositoryProtocol[StoredError, UUID], Protocol):
     async def list_for_scan(
         self, *, session: AsyncSession, scan_id: int, offset: int, limit: int
     ) -> list[StoredError]: ...
+
+
+class LogRepositoryProtocol(RepositoryProtocol[StoredLogRecord], Protocol):
+    def add_all(
+        self, *, session: AsyncSession, records: Sequence[StoredLogRecord]
+    ) -> None: ...
+
+    async def delete_older_than(
+        self, *, session: AsyncSession, created_before: datetime
+    ) -> int: ...
