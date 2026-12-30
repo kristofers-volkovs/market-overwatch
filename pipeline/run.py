@@ -1,11 +1,17 @@
 """The steps in order: each result belongs to one commit."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from pipeline.checks import CHECK_NAMES, CheckRunner
 from pipeline.errors import ActionNeededError
-from pipeline.findings import Area, describe_finding, describe_risk
+from pipeline.findings import (
+    Area,
+    describe_finding,
+    describe_risk,
+    share_security_area,
+)
 from pipeline.git_repository import GitRepository
 from pipeline.merge_check import MergeCheckStep
 from pipeline.pull_request import (
@@ -59,8 +65,15 @@ def run_pipeline(
         merge_check_step.advance(commit=commit, rounds=rounds)
     finally:
         state.save(directory=directory)
+    checks = merge_check_step.results(rounds=rounds)
+    shared = share_security_area([*rounds, *(check.blockers for check in checks)])
+    rounds = shared[: len(rounds)]
     verdict = MergeVerdict(
-        checks=merge_check_step.results(rounds=rounds),
+        rounds=rounds,
+        checks=[
+            replace(check, blockers=blockers)
+            for check, blockers in zip(checks, shared[len(rounds) :], strict=True)
+        ],
         commit=commit,
     )
     print(f"merge check: {verdict.headline}", flush=True)

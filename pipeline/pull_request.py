@@ -24,6 +24,8 @@ REQUIRED_HEADINGS = (
     "## How it works",
     "## How to test it by hand",
 )
+# A duplicate goes the way of the finding it names.
+SETTLED_VERDICTS = (Verdict.FIXED, Verdict.DUPLICATE)
 SUMMARY_WITHHELD = "Its summary is told to the owner only."
 PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 
@@ -69,6 +71,7 @@ class ReviewSummary:
 class MergeVerdict:
     """What the merge checks say about `commit`; the last one counts."""
 
+    rounds: Sequence[RoundResult]
     checks: Sequence[MergeCheckResult]
     commit: str
 
@@ -111,7 +114,7 @@ class MergeVerdict:
             finding
             for check in self.checks
             for finding in check.blockers.findings
-            if check.blockers.decisions[finding.id].verdict is not Verdict.FIXED
+            if check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
         ]
         still_blocking = self.last_check.blockers.findings
         standing = {
@@ -121,6 +124,20 @@ class MergeVerdict:
         return [
             finding for finding in standing.values() if finding.area is Area.SECURITY
         ]
+
+    def builder_answer(self, finding: NumberedFinding) -> str:
+        decisions = {
+            finding_id: decision
+            for result in [*self.rounds, *(check.blockers for check in self.checks)]
+            for finding_id, decision in result.decisions.items()
+        }
+        decision = decisions[finding.id]
+        prefix = ""
+        if decision.verdict is Verdict.DUPLICATE:
+            original_id = decision.reason.strip()
+            prefix = f"the same as {original_id}, "
+            decision = decisions[original_id]
+        return f"*Builder, {prefix}{decision.verdict}:* {decision.reason}".strip()
 
     def source_of(self, check: MergeCheckResult) -> str:
         """Words to add to what an earlier check said: a fix may have settled it."""
@@ -188,7 +205,7 @@ def merge_check_section(verdict: MergeVerdict, *, summaries_are_public: bool) ->
             "",
             "**Still blocks it:**",
             "",
-            *blocker_lines(last, findings=last.blockers.findings),
+            *blocker_lines(verdict, findings=last.blockers.findings),
         ]
         if last.commit != verdict.commit:
             lines += [
@@ -200,7 +217,7 @@ def merge_check_section(verdict: MergeVerdict, *, summaries_are_public: bool) ->
     settled = [
         line
         for check in verdict.checks[:-1]
-        for line in blocker_lines(check, findings=settled_blockers(check))
+        for line in blocker_lines(verdict, findings=settled_blockers(check))
     ]
     if settled:
         lines += ["", *details("Blocked an earlier merge check", lines=settled)]
@@ -227,28 +244,26 @@ def settled_blockers(check: MergeCheckResult) -> list[NumberedFinding]:
         finding
         for finding in check.blockers.findings
         if finding.area is not Area.SECURITY
-        or check.blockers.decisions[finding.id].verdict is not Verdict.FIXED
+        or check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
     ]
 
 
 def blocker_lines(
-    check: MergeCheckResult, *, findings: Sequence[NumberedFinding]
+    verdict: MergeVerdict, *, findings: Sequence[NumberedFinding]
 ) -> list[str]:
     """Each blocker with both sides' arguments."""
-    lines: list[tuple[NumberedFinding, str]] = []
-    for finding in findings:
-        decision = check.blockers.decisions[finding.id]
-        answer = f" {decision.reason}" if decision.reason else ""
-        lines.append(
+    return public_lines(
+        [
             (
                 finding,
                 f"- {finding.id} **{finding.severity} {finding.area}**"
                 f" `{finding.file}:{finding.line}` {finding.title}"
                 f" ({finding.reviewer}). {finding.problem}"
-                f" *Builder, {decision.verdict}:*{answer}",
+                f" {verdict.builder_answer(finding)}",
             )
-        )
-    return public_lines(lines)
+            for finding in findings
+        ]
+    )
 
 
 def risk_lines(verdict: MergeVerdict) -> list[str]:

@@ -127,14 +127,19 @@ def run(
     )
 
 
+def write_decisions(directory: Path, *, decisions: dict[str, dict[str, str]]) -> None:
+    (directory / "decisions.json").write_text(json.dumps(decisions), encoding="utf-8")
+
+
 def decide_all(directory: Path, *, verdict: Verdict) -> None:
-    decisions_path = directory / "decisions.json"
-    finding_ids = json.loads(decisions_path.read_text(encoding="utf-8"))
-    decisions = {
-        finding_id: {"verdict": verdict, "reason": "because"}
-        for finding_id in finding_ids
-    }
-    decisions_path.write_text(json.dumps(decisions), encoding="utf-8")
+    finding_ids = json.loads((directory / "decisions.json").read_bytes())
+    write_decisions(
+        directory,
+        decisions={
+            finding_id: {"verdict": verdict, "reason": "because"}
+            for finding_id in finding_ids
+        },
+    )
 
 
 class TestRunPipeline:
@@ -233,6 +238,34 @@ class TestRunPipeline:
         assert "gh pr ready" not in programs.names
         body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
         assert "**Not ready, needs your decision.**" in body
+
+    def test_one_problem_in_two_areas_stays_private(
+        self,
+        programs: FakePrograms,
+        repository: ThrowawayRepository,
+        directory: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """One reviewer calls it security, the other one data."""
+        programs.merge_reviewer.findings = [
+            make_finding(title="open door", area=Area.SECURITY),
+            make_finding(title="unlocked door", area=Area.DATA),
+        ]
+        same = {"verdict": "duplicate", "reason": "M1-02"}
+        older = {"verdict": "pre-existing", "reason": "older"}
+        for number, answer in ((1, older), (2, same)):
+            with pytest.raises(ActionNeededError):
+                run(programs=programs, repository=repository, directory=directory)
+            write_decisions(
+                directory / f"merge-check-{number}",
+                decisions={f"M{number}-01": same, f"M{number}-02": answer},
+            )
+        capsys.readouterr()
+        run(programs=programs, repository=repository, directory=directory)
+
+        assert "unlocked door" in capsys.readouterr().out
+        body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
+        assert "door" not in body
 
     def test_the_owner_is_told_the_verdict_and_the_risks(
         self,

@@ -87,6 +87,7 @@ def start(
         base=arguments.base,
         review_since=review_since,
         review_paths=arguments.review_path,
+        reviews_older_code=arguments.review_since is not None,
         # As pytest names it.
         video_scenario=arguments.video and arguments.video.removeprefix("./"),
         no_video_reason=arguments.no_video,

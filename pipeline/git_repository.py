@@ -46,17 +46,8 @@ class GitRepository:
     def untracked_files(self) -> list[str]:
         return self.__file_names("ls-files", "--others", "--exclude-standard")
 
-    def difference(
-        self, *, since: str, paths: Sequence[str], until: str = "HEAD"
-    ) -> str:
-        return self.__git("diff", since, until, "--", *paths)
-
-    def difference_outside(
-        self, *, since: str, until: str, paths: Sequence[str]
-    ) -> str:
-        """What changed in all files but those in `paths`."""
-        excluded = [f":(exclude){path}" for path in paths]
-        return self.difference(since=since, until=until, paths=excluded)
+    def difference(self, *, since: str, paths: Sequence[str]) -> str:
+        return self.__git("diff", since, "HEAD", "--", *paths)
 
     def required_difference(self, *, since: str, paths: Sequence[str]) -> str:
         """The difference; raises when there is none, as nothing cannot be reviewed."""

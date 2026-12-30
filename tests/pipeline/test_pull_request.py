@@ -93,8 +93,12 @@ def check_of(
     )
 
 
-def verdict_of(*checks: MergeCheckResult, commit: str = "checked") -> MergeVerdict:
-    return MergeVerdict(checks=checks, commit=commit)
+def verdict_of(
+    *checks: MergeCheckResult,
+    commit: str = "checked",
+    rounds: Sequence[RoundResult] = (),
+) -> MergeVerdict:
+    return MergeVerdict(rounds=rounds, checks=checks, commit=commit)
 
 
 class TestMergeCheckSection:
@@ -175,6 +179,15 @@ class TestMergeCheckSection:
             "M1-1",
             "M2-1",
         ]
+
+    def test_a_duplicate_shows_the_answer_to_its_original(self) -> None:
+        rounds = summary_of(("same", Area.DATA, REJECTED)).rounds
+        duplicate = Decision(verdict=Verdict.DUPLICATE, reason="1-0")
+        verdict = verdict_of(
+            check_of(make_finding(), decision=duplicate), rounds=rounds
+        )
+        section = merge_check_section(verdict, summaries_are_public=True)
+        assert "*Builder, the same as 1-0, rejected:* it is right" in section
 
     def test_a_fixed_security_blocker_leaves_nothing_to_tell(self) -> None:
         blocked = check_of(

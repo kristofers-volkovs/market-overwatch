@@ -9,13 +9,15 @@ from pipeline.state import PipelineState
 from tests.pipeline.conftest import ThrowawayRepository
 
 
-def arguments_with(*, video: str) -> Namespace:
+def arguments_with(
+    *, video: str = "scenarios/test_ping.py::test_ping", review_since: str | None = None
+) -> Namespace:
     return Namespace(
         video=video,
         no_video=None,
         fixes_bug=False,
         base="main",
-        review_since=None,
+        review_since=review_since,
         review_path=[],
     )
 
@@ -42,6 +44,18 @@ class TestStart:
         )
         state = PipelineState.load(directory=tmp_path / "output")
         assert state.video_scenario == "scenarios/test_ping.py::test_ping"
+
+    @pytest.mark.parametrize("review_since", [None, "main"])
+    def test_older_code_is_under_review_only_when_asked_for(
+        self, repository: ThrowawayRepository, tmp_path: Path, review_since: str | None
+    ) -> None:
+        start(
+            arguments=arguments_with(review_since=review_since),
+            repository=repository,
+            directory=tmp_path / "output",
+        )
+        state = PipelineState.load(directory=tmp_path / "output")
+        assert state.reviews_older_code is (review_since is not None)
 
     def test_a_whole_file_is_no_scenario(
         self, repository: ThrowawayRepository, tmp_path: Path

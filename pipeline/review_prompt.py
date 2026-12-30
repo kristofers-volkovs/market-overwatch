@@ -58,7 +58,7 @@ def merge_check_prompt(
     earlier_rounds: Sequence[RoundResult],
     noted: Sequence[str],
 ) -> str:
-    """`unreviewed_path` has the part of the change no reviewer has seen, if any.
+    """`unreviewed_path` has the part of the change the reviews left out, if any.
 
     `noted` are the risks and small findings the owner is told of in any case.
     """
@@ -72,8 +72,8 @@ def merge_check_prompt(
     ]
     if unreviewed_path is not None:
         parts.append(
-            f"No reviewer has seen the part in {unreviewed_path} yet. Check it as closely"
-            " as a first review would, its callers and its tests included."
+            f"The reviews did not cover all of the part in {unreviewed_path}. Check it as"
+            " closely as a first review would, its callers and its tests included."
         )
     parts.append((CHECKLISTS_DIRECTORY / "merge.md").read_text(encoding="utf-8"))
     earlier_lines = earlier_finding_lines(earlier_rounds)

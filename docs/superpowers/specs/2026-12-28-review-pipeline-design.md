@@ -73,4 +73,4 @@ The fixes of round 3 were never reviewed, so a branch whose third round found an
 
 ### Tried on real branches
 
-On chunk 6's branch, whose third round had left fixes nobody had seen, both models said ready within two minutes and named eight risks. On the merge check's own code Astra blocked with two real mistakes: `--review-path` hid the rest of the branch, and a second check dropped the risks the first had named. The second check blocked again, as the first fix still missed a file put back to an older version.
+On chunk 6's branch, whose third round had left fixes nobody had seen, both models said ready within two minutes and named eight risks. On the merge check's own code Astra blocked with two real mistakes: `--review-path` hid the rest of the branch, and a second check dropped the risks the first had named. The second check blocked again, as the first fix still missed a file put back to an older version. A fresh check after that found that two reviewers putting one problem in different areas could make a security finding public.

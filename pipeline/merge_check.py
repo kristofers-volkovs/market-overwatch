@@ -213,7 +213,7 @@ class MergeCheckStep:
         parts = {
             "The branch": self.__repository.difference(since=branch_start, paths=[])
         }
-        if state.review_since != branch_start:
+        if state.reviews_older_code:
             parts["Also under review, compared with an older version"] = (
                 self.__repository.difference(
                     since=state.review_since, paths=state.review_paths
@@ -231,19 +231,16 @@ class MergeCheckStep:
     def __write_unreviewed_change(self, directory: Path) -> Path | None:
         """None when a reviewer has seen everything."""
         state = self.__state
-        changes = [
-            self.__repository.difference(since=state.last_reviewed_commit(), paths=[])
-        ]
-        if state.review_paths and not state.merge_checks:
-            # The first round was not shown these.
-            changes.append(
-                self.__repository.difference_outside(
-                    since=self.__branch_start(),
-                    until=state.rounds[0].commit,
-                    paths=state.review_paths,
-                )
-            )
-        unreviewed = "\n".join(change for change in changes if change)
+        # The first round was not shown all of the branch then.
+        was_limited = state.reviews_older_code or bool(state.review_paths)
+        unreviewed = self.__repository.difference(
+            since=(
+                self.__branch_start()
+                if was_limited and not state.merge_checks
+                else state.last_reviewed_commit()
+            ),
+            paths=[],
+        )
         if not unreviewed:
             return None
         path = directory / "unreviewed.diff"

@@ -37,6 +37,8 @@ class PipelineState(BaseModel):
     base: str
     review_since: str
     review_paths: list[str]
+    # `review_since` was given: code from before the branch is under review too.
+    reviews_older_code: bool = False
     video_scenario: str | None
     no_video_reason: str | None
     fixes_bug: bool

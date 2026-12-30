@@ -113,7 +113,7 @@ class TestAdvance:
         assert "+value = 2" not in branch.written("unreviewed.diff")
         assert "+fixed = True" in branch.written("unreviewed.diff")
         [prompt] = branch.reviewer.prompts
-        assert "No reviewer has seen the part in" in prompt
+        assert "The reviews did not cover all of the part in" in prompt
         assert "old one [rejected] as intended" in prompt
 
     def test_names_no_unreviewed_part_when_there_is_none(
@@ -121,7 +121,7 @@ class TestAdvance:
     ) -> None:
         branch.advance()
         [prompt] = branch.reviewer.prompts
-        assert "No reviewer has seen" not in prompt
+        assert "The reviews did not cover" not in prompt
 
     def test_limited_reviews_do_not_hide_the_rest_of_the_branch(
         self, branch: CheckedBranch
@@ -133,7 +133,6 @@ class TestAdvance:
         branch.block(verdict=Verdict.FIXED)
         assert "+value = 2" in branch.written("change.diff")
         assert "+other = True" in branch.written("change.diff")
-        assert "+value = 2" not in branch.written("unreviewed.diff")
         assert "+other = True" in branch.written("unreviewed.diff")
 
         branch.repository.commit_file("fix.py", text="fixed = True\n")
@@ -152,10 +151,12 @@ class TestAdvance:
         branch.repository.run_git("switch", "--create", "restoring")
         branch.repository.commit_file("code.py", text="value = 1\n")
         branch.state.review_since = older_commit
+        branch.state.reviews_older_code = True
         branch.state.review_paths = ["code.py"]
         branch.state.rounds[0].commit = branch.repository.head_commit()
         branch.advance()
         assert "-value = 5\n+value = 1" in branch.written("change.diff")
+        assert "-value = 5\n+value = 1" in branch.written("unreviewed.diff")
 
     def test_older_code_under_review_is_shown_too(self, branch: CheckedBranch) -> None:
         older_commit = branch.repository.commit_of("main")
@@ -164,10 +165,23 @@ class TestAdvance:
         branch.repository.run_git("switch", "--create", "later")
         branch.repository.commit_file("code.py", text="value = 7\n")
         branch.state.review_since = older_commit
+        branch.state.reviews_older_code = True
         branch.state.rounds[0].commit = branch.repository.head_commit()
         branch.advance()
         assert "+older = True" in branch.written("change.diff")
         assert "+value = 7" in branch.written("change.diff")
+
+    def test_what_was_merged_from_the_base_is_not_under_review(
+        self, branch: CheckedBranch
+    ) -> None:
+        branch.repository.run_git("switch", "main")
+        branch.repository.commit_file("theirs.py", text="theirs = True\n")
+        branch.repository.run_git("switch", "feature")
+        branch.repository.run_git("merge", "main")
+        branch.state.rounds[0].commit = branch.repository.head_commit()
+        branch.advance()
+        assert "+value = 2" in branch.written("change.diff")
+        assert "theirs" not in branch.written("change.diff")
 
     def test_a_branch_without_a_change_is_not_ready(
         self, branch: CheckedBranch
