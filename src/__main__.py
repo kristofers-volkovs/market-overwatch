@@ -25,7 +25,9 @@ async def run(*, settings: Settings) -> None:
 
 
 def main() -> None:
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    # As Ctrl+C, which asyncio turns into an orderly shutdown; a KeyboardInterrupt of
+    # our own would cancel every task at once, before the last log records are saved.
+    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     # Logging works before settings load, so a settings failure is logged too.
     configure_logging(level=BOOTSTRAP_LOGGING_LEVEL)
     try:

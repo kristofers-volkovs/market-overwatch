@@ -30,7 +30,7 @@ def upgrade() -> None:
     """Upgrade schema."""
     op.create_table(
         "logs",
-        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("id", sa.Integer(), sa.Identity(always=False), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("level", sa.Text(), nullable=False),
         sa.Column("logger", sa.Text(), nullable=False),

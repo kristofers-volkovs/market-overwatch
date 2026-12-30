@@ -44,6 +44,7 @@ from src.db import (
     ScanStatus,
     SettingRepository,
     SnapshotRepository,
+    StoredLogRecord,
 )
 from src.products import (
     FilterValue,
@@ -148,6 +149,12 @@ async def table_rows(
     """Every row of `table` by id, read by SQL past the session's identity map."""
     result = await session.execute(select(table).order_by(table.c.id))
     return [dict(row._mapping) for row in result]
+
+
+async def read_log_messages(session: AsyncSession) -> list[str]:
+    """The message of every saved log record."""
+    rows = await table_rows(session=session, table=StoredLogRecord.__table__)
+    return [row["message"] for row in rows]
 
 
 def read_csv(content: bytes) -> tuple[list[str], list[dict[str, str]]]:

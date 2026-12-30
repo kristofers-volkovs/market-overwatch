@@ -88,8 +88,8 @@ All in `src.configs.exceptions` unless noted.
 ## Logging
 
 - `src.configs.log.configure_logging(*, level)` called only from `main()`: first at bootstrap level `INFO` (so settings failures are logged), again with `LOGGING_LEVEL` once settings load. Replaces existing root handlers: one stream handler on root logger, coloured per-level formatter.
-- `LogWriter` (`app/log_writer.py`) adds a second handler while the application runs: INFO and above also goes to the `logs` table, with the scan it belongs to and its traceback. Emitting only queues the record in memory (at most `MAX_QUEUED_RECORDS`, the oldest dropped first), so logging never waits for the database. A failed write loses its batch and is told in the console only. SQLAlchemy's loggers are never saved. Nothing else may write to `logs`: log, and it is saved.
-- No page HTML in a log message.
+- `LogWriter` (`app/log_writer.py`) adds a second handler while the application runs: INFO and above also goes to the `logs` table, with the scan it belongs to and its traceback. Emitting only queues the record in memory (at most `MAX_QUEUED_RECORDS`, the oldest dropped first), so logging never waits for the database. A failed write loses its batch (at most `MAX_RECORDS_PER_WRITE`) and is told in the console only. SQLAlchemy's loggers are never saved. What the root logger's level keeps from the console never reaches this handler either. Nothing else may write to `logs`: log, and it is saved.
+- No HTML of an ss.lv page in a log message.
 - Modules: `logger = logging.getLogger(__name__)`. No `get_logger` helper, no per-logger handlers. Never name a module `logging.py`.
 - `discord` and `httpx` loggers at WARNING unless level is DEBUG.
 

@@ -33,18 +33,20 @@ def startup_settings(settings: Settings) -> Settings:
 
 @pytest.fixture
 async def startup_engine(startup_settings: Settings) -> AsyncIterator[AsyncEngine]:
-    """On a migrated database of its own, as an earlier run would have left it."""
+    """On a database of its own, as an earlier run left it."""
     await recreate_database(settings=startup_settings)
     engine = build_engine(settings=startup_settings)
     try:
         await run_migrations(engine=engine)
+        async with engine.begin() as connection:
+            await connection.execute(text(SCANS_LEFT_BEHIND))
         yield engine
     finally:
         await engine.dispose()
         await drop_database(settings=startup_settings)
 
 
-class FirstRecord(logging.Handler):
+class LoggedEventHandler(logging.Handler):
     """Tells when the logger it is put on has logged."""
 
     def __init__(self) -> None:
@@ -63,9 +65,6 @@ async def text_column(*, engine: AsyncEngine, query: str) -> list[str]:
 async def test_start_marks_the_scans_of_the_last_run_interrupted(
     startup_settings: Settings, startup_engine: AsyncEngine
 ) -> None:
-    async with startup_engine.begin() as connection:
-        await connection.execute(text(SCANS_LEFT_BEHIND))
-
     async with build_app(settings=startup_settings):
         statuses = await text_column(
             engine=startup_engine, query="SELECT status FROM scans ORDER BY id"
@@ -82,10 +81,9 @@ async def test_the_log_is_saved_to_its_last_line_and_old_records_go(
 ) -> None:
     caplog.set_level(logging.INFO)
     async with startup_engine.begin() as connection:
-        await connection.execute(text(SCANS_LEFT_BEHIND))
         await connection.execute(text(OLD_AND_YOUNG_LOG_RECORD))
 
-    cleaned = FirstRecord()
+    cleaned = LoggedEventHandler()
     monkeypatch.setattr(logging.getLogger("src.app.log_cleaner"), "handlers", [cleaned])
 
     async with build_app(settings=startup_settings):

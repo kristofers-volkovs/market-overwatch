@@ -42,8 +42,8 @@ configs      ->  (nothing inside src)
 `src.composition.build_app(*, settings, sslv_transport=None, seconds_between_scheduler_wakes=SECONDS_BETWEEN_SCHEDULER_WAKES)` — single `@asynccontextmanager` factory. Stages, in order, each wrapped in `error_context("...")`:
 
 1. `open_database`: `build_engine` → `wait_for_database` → `run_migrations` (to head, every start, host and Docker) → `build_session_factory`, an `async_sessionmaker[AsyncSession]`
-2. `LogWriter.running()`: from here on the log is saved too; what came before is in the console only
-3. `build_http_client` (`httpx.AsyncClient`: User-Agent, gzip, `follow_redirects=False`, timeout) → `SslvClient` → `SslvScraper`
+2. `build_http_client` (`httpx.AsyncClient`: User-Agent, gzip, `follow_redirects=False`, timeout)
+3. `LogWriter.running()`: from here on the log is saved too; what came before is in the console only. Then `SslvClient` → `SslvScraper`
 4. `ErrorService` → `ScanRecorder` → `ScanPool` (the one pool every service submits to), then `ScanRecorder.interrupt_unended()`: scans the last run left `queued` or `running` become `interrupted`; then `load_settings_service` (`SettingsService` with its values read)
 5. Services: `ScraperRegistry` (that one scraper), `TargetResolver`, repositories (stateless, one instance each), `TargetScanService`, `OverwatchService`, `StatusService`, `ChannelNotifier` (unbound; `OverwatchBot` binds it to itself), `ScrapeService`, `ScanReportService`, `ScanScheduler`, `LogCleaner`
 6. `build_bot` with the services, the notifier and `DISCORD_GUILD_ID`
@@ -51,7 +51,7 @@ configs      ->  (nothing inside src)
 
 `sslv_transport` replaces the network under the HTTP client, `seconds_between_scheduler_wakes` the time between the scheduler's wakes; only scenarios pass them.
 
-Yields `App` (frozen dataclass: `bot`, `settings`, `sslv_client`). On exit: the cleaner and the scheduler stop, `ScanPool.close()` (cancels the running scans and drops the waiting ones before the HTTP client goes), closes HTTP client, writes the last log records, disposes engine. An error that ends the application is logged by `main()` after that, so it is in the console only.
+Yields `App` (frozen dataclass: `bot`, `settings`, `sslv_client`). On exit: the cleaner and the scheduler stop, `ScanPool.close()` (cancels the running scans and drops the waiting ones before the HTTP client goes), closes HTTP client, writes the last log records (for at most `SECONDS_FOR_LAST_WRITES`, 5), disposes engine. An error that ends the application is logged by `main()` after that, so it is in the console only.
 
 No module-level `settings`, service, client or repository singletons. No import-time side effects anywhere.
 
@@ -61,7 +61,7 @@ No module-level `settings`, service, client or repository singletons. No import-
 
 1. `configure_logging(level=BOOTSTRAP_LOGGING_LEVEL)` (`INFO`); build `Settings()` inside `error_context("loading settings")`; `configure_logging(level=settings.LOGGING_LEVEL)`.
 2. `asyncio.run(...)` a coroutine that enters `build_app(settings=settings)` and runs the bot.
-3. Top-level guard: any `Exception` → `handle_error` + `sys.exit(1)`; `KeyboardInterrupt` exits quietly.
+3. Top-level guard: any `Exception` → `handle_error` + `sys.exit(1)`; `KeyboardInterrupt` exits quietly. SIGTERM (Docker's stop) is raised again as SIGINT, for which `asyncio.run` cancels only the main task: `build_app` takes everything down in its order. A second one cancels all tasks at once.
 
 ## Dependency Injection
 
@@ -130,16 +130,16 @@ No module-level `settings`, service, client or repository singletons. No import-
 | New service | Module in `app/`; Protocols + `session_factory` keyword-only; DTOs in `app/dto.py`; wire in `build_app` |
 | New slash command / cog | Command on existing cog or new module in `discord_bot/cogs/`, registered in `OverwatchBot.setup_hook` (`discord_bot/bot.py`); calls a service |
 | New view (message with components) | Module in `discord_bot/`, like `filter_view.py` or, for a list or its details, a `BoxView` like `scan_view.py`; state in the view, a button acting on a stored row holds its id, rules and matching in an `app` module; a reused view takes its final action as a callback (`FilterPrompt(submit_filters=...)`) |
-| New setting the owner changes from Discord | A `SettingKey` and its `SettingDeclaration` in `app/setting_declarations.py`, with a new `SettingKind` when it is no duration; a migration that inserts its default; a method of `SettingsService` that gives it to who needs it |
+| New setting the owner changes from Discord | A `SettingKey` and its `SettingDeclaration` in `app/setting_declarations.py`, with a new `SettingKind` when it is neither a duration nor a number of days; a migration that inserts its default; a method of `SettingsService` that gives it to who needs it |
 | New runtime config knob | Field on `Settings` in `configs/settings.py` + `.env.template` (+ compose `environment:` if host and container differ) |
 | New outbound Discord message | Protocol in `app/protocols.py`, implemented in `discord_bot` (like `ChannelNotifier`), injected into service by `build_app` |
 | New error type | `BaseAppError` subclass in owning package's `exceptions.py` |
 | New wiring step | `build_app` in `composition.py`, wrapped in `error_context` |
 | When a target is scanned | `due_scan_kind` in `app/scan_schedule.py` |
-| New scheduled job / crawl loop | Not decided, except the log cleaner of chunk 7; ask the owner |
+| New scheduled job / crawl loop | Ask the owner; then a `repeated_action`, as `ScanScheduler` and `LogCleaner` use |
 
 ## Not Decided
 
 Ask the owner before adding any of: alert rules, multi-store routing (choosing a scraper per URL).
 
-Not built yet but decided in `docs/superpowers/specs/` (build from the chunk's spec, do not ask again): logs in the database (chunk 7). Raw HTML is never stored (overview).
+Raw HTML of ss.lv is never stored (overview).

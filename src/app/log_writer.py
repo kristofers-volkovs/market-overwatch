@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import threading
 from collections import deque
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
@@ -10,7 +11,7 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.active_scan import current_scan_id
-from src.app.error_service import storable_text
+from src.app.storable_text import storable_text
 from src.configs import collect_chain, describe_exception
 from src.db import StoredLogRecord
 from src.db.repositories.protocols import LogRepositoryProtocol
@@ -22,32 +23,32 @@ console_only_logger = logging.getLogger(f"{__name__}.console_only")
 SECONDS_BETWEEN_LOG_WRITES = 2.0
 MAX_RECORDS_PER_WRITE = 100
 MAX_QUEUED_RECORDS = 10_000
+# At a stop; Docker kills the application 10 seconds after asking it to stop.
+SECONDS_FOR_LAST_WRITES = 5.0
 # SQLAlchemy's lines would come from the writes themselves.
-UNSAVED_LOGGER_NAMES = ("sqlalchemy", console_only_logger.name)
+UNSAVED_LOGS = (logging.Filter("sqlalchemy"), logging.Filter(console_only_logger.name))
 
 traceback_formatter = logging.Formatter()
 
 
-def is_saved(record: logging.LogRecord) -> bool:
-    return not any(
-        record.name == name or record.name.startswith(f"{name}.")
-        for name in UNSAVED_LOGGER_NAMES
-    )
+def should_save(record: logging.LogRecord) -> bool:
+    return not any(unsaved.filter(record) for unsaved in UNSAVED_LOGS)
 
 
-def to_stored(*, record: logging.LogRecord, scan_id: int | None) -> StoredLogRecord:
-    trace = (
-        storable_text(traceback_formatter.formatException(record.exc_info))
-        if record.exc_info
-        else None
-    )
+def to_stored_log_record(
+    *, record: logging.LogRecord, scan_id: int | None
+) -> StoredLogRecord:
+    trace: str | None = None
+    if record.exc_info:
+        # The console's handler has left its text there.
+        trace = record.exc_text or traceback_formatter.formatException(record.exc_info)
     return StoredLogRecord(
         created_at=datetime.fromtimestamp(record.created, UTC),
         level=record.levelname,
         logger=record.name,
         location=f"{record.filename}:{record.lineno}",
         message=storable_text(record.getMessage()),
-        traceback=trace,
+        traceback=None if trace is None else storable_text(trace),
         scan_id=scan_id,
     )
 
@@ -57,30 +58,35 @@ class LogQueueHandler(logging.Handler):
 
     def __init__(self) -> None:
         super().__init__(level=logging.INFO)
-        self.addFilter(is_saved)
+        self.addFilter(should_save)
         self.__queue: deque[StoredLogRecord] = deque(maxlen=MAX_QUEUED_RECORDS)
         self.__dropped_count = 0
+        # discord.py's heartbeat logs from a thread of its own.
+        self.__queue_lock = threading.Lock()
 
     def emit(self, record: logging.LogRecord) -> None:
         # As every handler of the standard library: logging never raises.
         try:
-            stored = to_stored(record=record, scan_id=current_scan_id.get())
+            stored = to_stored_log_record(record=record, scan_id=current_scan_id.get())
         except Exception:
             self.handleError(record)
             return
-        if len(self.__queue) == MAX_QUEUED_RECORDS:
-            self.__dropped_count += 1
-        self.__queue.append(stored)
+        with self.__queue_lock:
+            if len(self.__queue) == MAX_QUEUED_RECORDS:
+                self.__dropped_count += 1
+            self.__queue.append(stored)
 
     def take_batch(self) -> list[StoredLogRecord]:
         """The oldest records, off the queue."""
-        batch_size = min(len(self.__queue), MAX_RECORDS_PER_WRITE)
-        return [self.__queue.popleft() for _ in range(batch_size)]
+        with self.__queue_lock:
+            batch_size = min(len(self.__queue), MAX_RECORDS_PER_WRITE)
+            return [self.__queue.popleft() for _ in range(batch_size)]
 
     def take_dropped_count(self) -> int:
         """How many were lost since this was last asked."""
-        dropped_count = self.__dropped_count
-        self.__dropped_count = 0
+        with self.__queue_lock:
+            dropped_count = self.__dropped_count
+            self.__dropped_count = 0
         return dropped_count
 
 
@@ -96,28 +102,35 @@ class LogWriter:
         self.__log_repository = log_repository
         self.__seconds_between_writes = seconds_between_writes
         self.__handler = LogQueueHandler()
-        self.__stopping = asyncio.Event()
 
     @asynccontextmanager
     async def running(self) -> AsyncGenerator[None]:
         """Save what is logged inside the block; its last lines before it ends."""
         root_logger = logging.getLogger()
         root_logger.addHandler(self.__handler)
-        writing = asyncio.create_task(self.__write_until_stopped(), name="log-writer")
+        stopping = asyncio.Event()
+        writing = asyncio.create_task(self.__write_until(stopping), name="log-writer")
         try:
             yield
         finally:
-            # Not cancelled: that would lose the batch being written.
-            self.__stopping.set()
-            await asyncio.wait({writing})
-            root_logger.removeHandler(self.__handler)
+            stopping.set()
+            try:
+                # A database that does not answer must not keep the application running.
+                async with asyncio.timeout(SECONDS_FOR_LAST_WRITES):
+                    await writing
+            except TimeoutError:
+                console_only_logger.error(
+                    "The last log records are not saved: the database did not answer"
+                )
+            finally:
+                root_logger.removeHandler(self.__handler)
 
-    async def __write_until_stopped(self) -> None:
+    async def __write_until(self, stopping: asyncio.Event) -> None:
         is_stopping = False
         while not is_stopping:
             with suppress(TimeoutError):
                 async with asyncio.timeout(self.__seconds_between_writes):
-                    is_stopping = await self.__stopping.wait()
+                    is_stopping = await stopping.wait()
             await self.__write_queued()
 
     async def __write_queued(self) -> None:
@@ -130,8 +143,7 @@ class LogWriter:
                     len(batch),
                     describe_exception(collect_chain(error)[-1]),
                 )
-                # The others stay queued: the database may be back at the next write.
-                return
+                continue
             # Only now is there room in the queue for this line itself.
             if dropped_count := self.__handler.take_dropped_count():
                 logger.warning(

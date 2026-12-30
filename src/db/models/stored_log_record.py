@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Text
+from sqlalchemy import DateTime, Identity, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.models.base import Base
@@ -11,7 +11,7 @@ from src.db.models.base import Base
 class StoredLogRecord(Base):
     __tablename__ = "logs"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     level: Mapped[str] = mapped_column(Text)
     logger: Mapped[str] = mapped_column(Text)
