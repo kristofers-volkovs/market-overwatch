@@ -64,7 +64,7 @@ The fixes of round 3 were never reviewed, so a branch whose third round found an
 - A reviewer sees the whole change, apart from it what nobody has reviewed yet, and every earlier finding with what became of it.
 - A critical or major finding that the change introduced blocks. Anything else is a note in the pull request and leads to no commit, or the check would never end.
 - The verdict follows from the findings and is not asked for: an answer cannot say "ready" and name a blocker.
-- Risks are what can go wrong although nothing is wrong with the code: a migration that cannot be undone, what the first start does to stored data, what was not tried on the real service. Each has a level, its consequence and a precaution. They never block (owner, 2026-12-30).
+- Risks are what can go wrong although nothing is wrong with the code: more load on ss.lv, what was not tried on the real service. Each has a level, its consequence and a precaution. They never block (owner, 2026-12-30). Other users, backups and upgrades are not risks: the owner is the only user, and the bot has no stored data yet (owner, 2026-12-30).
 - The builder fixes a blocker or rejects it with a reason; then the check runs once more. After two blocked checks in a row the pull request is a draft with what still blocks.
 - The builder cannot overrule a blocker. One that a reviewer keeps up after reading the reason goes to the owner.
 - One available reviewer is enough, as in the rounds, and the pull request names the missing one. With none, the pipeline stops.
