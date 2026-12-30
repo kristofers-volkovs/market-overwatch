@@ -27,6 +27,7 @@ from src.app import (
     ScanReportService,
     ScraperRegistry,
     ScrapeService,
+    SettingsService,
     StatusService,
     TargetResolver,
     TargetScanService,
@@ -41,6 +42,7 @@ from src.db import (
     ScanKind,
     ScanRepository,
     ScanStatus,
+    SettingRepository,
     SnapshotRepository,
 )
 from src.products import (
@@ -291,6 +293,20 @@ def error_service(session_factory: async_sessionmaker[AsyncSession]) -> ErrorSer
         error_repository=ErrorRepository(),
         now=lambda: FIXED_NOW,
     )
+
+
+@pytest.fixture
+async def settings_service(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> SettingsService:
+    """Loaded with what the migration stored: shallow 1h, deep 24h."""
+    service = SettingsService(
+        session_factory=session_factory,
+        setting_repository=SettingRepository(),
+        now=lambda: FIXED_NOW,
+    )
+    await service.load()
+    return service
 
 
 @pytest.fixture

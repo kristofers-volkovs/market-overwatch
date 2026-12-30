@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage
-from scenarios.harness.discord.rules import SEND_MESSAGE
+from scenarios.harness.ephemeral_command import run_ephemeral
 from scenarios.harness.filter_prompt import add_price_and_condition
 from scenarios.harness.overwatch_command import ADD_LABEL, run_overwatch_add
 from scenarios.harness.redraw import click_to_redraw
@@ -23,12 +23,6 @@ FAILING_AD, HELD_AD = FILTERED_ADS[1:3]
 SEARCHES = ["rtx 3060", "rtx 3070", "rtx 3080", "rtx 3090", "rx 6800"]
 CATEGORY_HEADING = f"### [Video card]({LIST_URL})"
 SHORT_ID = re.compile(r"`([0-9a-f]{8})`")
-
-
-async def run_workers(*, app: ScenarioApp, subcommand: str) -> ShownMessage:
-    reply = await app.owner.command(f"workers {subcommand}")
-    assert (reply.callback_type, reply.ephemeral) == (SEND_MESSAGE, True)
-    return reply
 
 
 def scan_texts(message: ShownMessage) -> list[str]:
@@ -68,7 +62,7 @@ async def test_workers(app: ScenarioApp) -> None:
             await app.owner.command("overwatch add", search=search)
 
     async with app.step("2. /workers running shows what each scan is doing"):
-        running = await run_workers(app=app, subcommand="running")
+        running = await run_ephemeral(app=app, command="workers running")
         category, scrape, second_search, *waiting = scan_texts(running)
         assert category.startswith(CATEGORY_HEADING)
         assert f"**Deep scan** · fetching details 3/{AD_COUNT} · " in category
@@ -116,7 +110,7 @@ async def test_workers(app: ScenarioApp) -> None:
         assert running.texts == ["No scan is running or waiting."]
 
     async with app.step("7. /workers history lists them, with their errors"):
-        history = await run_workers(app=app, subcommand="history")
+        history = await run_ephemeral(app=app, command="workers history")
         finished = scan_texts(history)
         assert len(finished) == 5
         assert all(" · finished · <t:" in shown for shown in finished)

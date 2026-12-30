@@ -52,8 +52,8 @@ The console output stays as it is.
 
 ### Cleaner
 
-- New setting `log_retention_days`, kind `days`, default 90, minimum 1, editable in `/settings`.
-- The cleaner runs once at every start and then every 24 hours while the app is up. No last-run time is stored; running it more often is harmless.
+- New setting `log_retention_days`, kind `days`, default 90, minimum 1, editable in `/settings`. (Since chunk 6: a `SettingKey`, a `SettingDeclaration` with a new `SettingKind` and a maximum in `app/setting_declarations.py`, and a migration that inserts the default. `SettingsService.load` fails at start when a declared setting has no row. `/settings` lists it without further work, but `test_settings.py` compares the whole text.)
+- The cleaner runs once at every start and then every 24 hours while the app is up. (`ScanScheduler.running()` shows how such a loop is started and stopped in `build_app`.) No last-run time is stored; running it more often is harmless.
 - It deletes log rows older than the retention and logs how many were removed.
 
 ## Tests

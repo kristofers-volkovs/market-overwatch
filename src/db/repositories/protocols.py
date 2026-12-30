@@ -1,6 +1,7 @@
 """Provider-owned repository Protocols, one per repository."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -16,6 +17,7 @@ from src.db.models import (
     Snapshot,
     StoredError,
     StoredProduct,
+    StoredSetting,
 )
 
 
@@ -67,6 +69,15 @@ class ReadRepositoryProtocol(RepositoryProtocol[Read], Protocol):
     ) -> datetime | None: ...
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LatestScanStarts:
+    """When a target's scans last started, by kind."""
+
+    any_kind: datetime
+    # None when no deep scan has started yet.
+    deep: datetime | None
+
+
 class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):
     """What changes one scan raises StorageError when the scan is gone or has ended."""
 
@@ -96,15 +107,36 @@ class ScanRepositoryProtocol(RepositoryProtocol[Scan], Protocol):
         self, *, session: AsyncSession, finished_at: datetime
     ) -> int: ...
 
-    async def count_ended(self, *, session: AsyncSession) -> int: ...
+    async def count_ended(
+        self, *, session: AsyncSession, include_shallow: bool
+    ) -> int: ...
 
     async def list_ended(
-        self, *, session: AsyncSession, offset: int, limit: int
+        self,
+        *,
+        session: AsyncSession,
+        include_shallow: bool,
+        offset: int,
+        limit: int,
     ) -> list[Scan]: ...
 
     async def last_finished_at_by_target(
         self, *, session: AsyncSession, target_ids: Sequence[int]
     ) -> dict[int, datetime]: ...
+
+    async def latest_starts_by_target(
+        self, *, session: AsyncSession, target_ids: Sequence[int]
+    ) -> dict[int, LatestScanStarts]: ...
+
+
+class SettingRepositoryProtocol(RepositoryProtocol[StoredSetting, str], Protocol):
+    async def list_all(self, *, session: AsyncSession) -> list[StoredSetting]: ...
+
+    async def change_value(
+        self, *, session: AsyncSession, key: str, value: int, updated_at: datetime
+    ) -> None:
+        """StorageError when no such setting is stored."""
+        ...
 
 
 class ErrorRepositoryProtocol(RepositoryProtocol[StoredError, UUID], Protocol):

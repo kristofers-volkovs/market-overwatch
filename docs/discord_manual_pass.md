@@ -52,7 +52,7 @@ Pictures in `test_scrape_with_filters_and_search/`: `03-Stāv-lietota-and-Cena-m
 
 ## 3. The command menu and a refused link
 
-1. Type `/` and look for the bot's commands, then type on to `/overwatch`. There is no picture of the menu. Expected: `/ping`, `/scrape`, `/overwatch add`, `/overwatch list`, `/workers running` and `/workers history`, each with its description.
+1. Type `/` and look for the bot's commands, then type on to `/overwatch`. There is no picture of the menu. Expected: `/ping`, `/scrape`, `/overwatch add`, `/overwatch list`, `/workers running`, `/workers history` and `/settings`, each with its description.
 2. Pick `/scrape`. Expected: `url`, `search` and `pages` are offered, none of them filled in for you. With `pages` at `99` Discord does not send the command.
 3. Send `/scrape url:https://example.com/lv/x/`. The bot answers `Cannot scrape that URL: not an https://www.ss.lv URL`.
 
@@ -88,7 +88,16 @@ Pictures in `test_workers/`. Look at:
 - The trace is in a grey box, or in an attached file when it is long. After **Back** the file is gone.
 - The second **Back** really removes a message that only you can see (nobody has checked that yet).
 
-## 6. An optional select (open question)
+## 6. A setting
+
+1. Send `/settings`. Pick **Shallow scan interval**: a window opens with `1h` in it. Type `soon` and submit. The bot answers `Shallow scan interval: give a time such as 90m, 2h or 1d.` in a message of its own.
+2. "Edit setting" is empty again. Pick the same setting once more, type `2h` and submit: the box shows `2h`.
+3. Pick it again, then close the window without submitting. Does "Edit setting" still show the setting, and does the window open when you pick it again? Nobody has checked; if nothing happens, send `/settings` again.
+4. Set it back to `1h`.
+
+Pictures in `test_settings/`.
+
+## 7. An optional select (open question)
 
 Nobody knows what Discord does here, and the look-alike refuses to guess, so there are no pictures of it. `test_scrape_typed_columns/01-rooms-from-2-to-4-are-picked-in-two-selects.png` shows the prompt after two plain picks and **Set**.
 
@@ -106,7 +115,7 @@ Nobody knows what Discord does here, and the look-alike refuses to guess, so the
 
 Anything else, such as an error under the message: write down what you saw.
 
-## 7. When the bot does not answer
+## 8. When the bot does not answer
 
 Only once the target is removed and nothing is being scanned. There are no pictures.
 

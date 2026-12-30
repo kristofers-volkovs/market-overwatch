@@ -254,6 +254,7 @@ async def test_commands_of_the_bot(app: ScenarioApp) -> None:
             "/overwatch list",
             "/workers running",
             "/workers history",
+            "/settings",
         ]
         assert menu["/ping"] == "Check the bot, database and migration state."
         narrowed = await owner.command_menu(typed="/over")

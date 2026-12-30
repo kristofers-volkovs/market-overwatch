@@ -191,17 +191,19 @@ def add_stored_scan(session: AsyncSession) -> AddStoredScan:
     async def add(
         *,
         target: OverwatchTarget | None,
+        kind: ScanKind = ScanKind.DEEP,
         status: ScanStatus = ScanStatus.RUNNING,
         finished_at: datetime | None = None,
         stats: dict[str, Any] | None = None,
+        started_at: datetime | None = FIXED_NOW,
     ) -> Scan:
         scan = Scan(
             target_id=None if target is None else target.id,
             label=TARGET_LABEL,
-            kind=ScanKind.DEEP,
+            kind=kind,
             status=status,
             stats=stats or {},
-            started_at=FIXED_NOW,
+            started_at=started_at,
             finished_at=finished_at,
         )
         session.add(scan)

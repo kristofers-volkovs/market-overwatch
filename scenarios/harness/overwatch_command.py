@@ -6,7 +6,8 @@ from sqlalchemy import text
 
 from scenarios.harness.app import ScenarioApp
 from scenarios.harness.discord.owner import ShownMessage
-from scenarios.harness.discord.rules import DEFER_MESSAGE, SEND_MESSAGE
+from scenarios.harness.discord.rules import DEFER_MESSAGE
+from scenarios.harness.ephemeral_command import run_ephemeral
 
 ADD_LABEL = "Add"
 DUPLICATE_TARGET_MESSAGE = "That target is already watched."
@@ -24,9 +25,7 @@ async def run_overwatch_add(*, app: ScenarioApp, url: str) -> ShownMessage:
 
 async def run_overwatch_list(*, app: ScenarioApp) -> ShownMessage:
     """Type /overwatch list; the ephemeral message it sent."""
-    reply = await app.owner.command("overwatch list")
-    assert (reply.callback_type, reply.ephemeral) == (SEND_MESSAGE, True)
-    return reply
+    return await run_ephemeral(app=app, command="overwatch list")
 
 
 async def table_counts(*, app: ScenarioApp) -> dict[str, int]:

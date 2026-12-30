@@ -1,6 +1,6 @@
 # Market Overwatch
 
-Personal ss.lv classifieds watcher driven by a Discord bot. Its `/scrape` command scrapes an ss.lv category or search on request and posts the ads in the channel as a CSV. Its `/overwatch` command watches categories and searches, keeping what each scan sees in PostgreSQL, and hands a target's ads back as a CSV.
+Personal ss.lv classifieds watcher driven by a Discord bot. Its `/scrape` command scrapes an ss.lv category or search on request and posts the ads in the channel as a CSV. Its `/overwatch` command watches categories and searches, keeping what each scan sees in PostgreSQL, and hands a target's ads back as a CSV. Each target is scanned again by itself, every hour and every day.
 
 ## What it is
 
@@ -61,15 +61,21 @@ make run
 ## Using `/overwatch`
 
 - `/overwatch add` takes `url` and `search` as `/scrape` does and shows the same filter message, with Add instead of Start. The target is stored and a scan of up to 20 pages is queued at once (if only that fails, the reply says so: press 🔄 in `/overwatch list`); it posts nothing, its result is in `/workers history`. A target equal to one already watched (same list URL and search words, same filter values in any order) is refused.
-- Each scan reads every list page, then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change, and neither is a row seen before another scan saw the same ad again.
+- Each scan reads its list pages (up to 20, a shallow scan only the first), then stores each ad: an ad not seen before gets its detail page fetched and is stored with a snapshot; a known ad whose list row is unchanged only gets a read; a changed list row (price or currency, or any cell when the row has the same columns) gets its detail page fetched again and a new snapshot. A change to the title or description alone is not a change, and neither is a row seen before another scan saw the same ad again.
 - `/overwatch list` shows the watched targets, 5 a page, with their filters, last scan time and product count, visible only to you. Each target has its own buttons: "CSV" posts its ads in the channel, each with its latest snapshot, typed as in `/scrape`; 🔄 queues another scan of it; 🗑️ asks first, then takes it off the list, keeping its rows in the database. The message stops working after 15 minutes without use.
 
 ## Using `/workers`
 
 - `/workers running` shows the scans that run or wait, 5 a page: what each is doing, for how long, and what it has found. "Refresh" brings the message up to date.
-- `/workers history` shows the scans that ended, the last one first. A scan that was running when the app stopped is `interrupted`.
+- `/workers history` shows the scans that ended, the last one first. A scan that was running when the app stopped is `interrupted`. "Hide shallow scans" leaves out the hourly ones, failed ones included; "Show shallow scans" brings them back.
 - A scan with errors has a button with their number, which lists them in a message of its own. "View" shows one in full with its stack trace; "Back" returns, and on the list closes that message. The id shown is the one in the log.
 - The messages are visible only to you and stop working after 15 minutes without use. Anyone who can see the command can open the stack traces.
+
+## Scheduled scans and `/settings`
+
+- While the app runs, every watched target gets a shallow scan (its first list page) each hour and a deep scan (up to 20 pages) each day. When both are due only the deep one runs. They post nothing; `/workers history` shows them.
+- Times count from the start of the target's last scan, 🔄 and the scan of `/overwatch add` included, as a deep scan. At a start each target gets the one scan it is due for by its earlier scans, however long the app was stopped; a scan the stop cut off (`interrupted`) does not count. A failed scan is not repeated before its next time.
+- `/settings` shows both intervals. Pick one in "Edit setting" and type `90m`, `2h`, `1d` or a number of minutes, from 1 minute to a year; it applies within half a minute. The deep interval must stay longer than the shallow one.
 
 ## Migrations
 

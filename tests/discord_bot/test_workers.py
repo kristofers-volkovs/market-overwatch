@@ -327,7 +327,67 @@ class TestHistory:
         view = await sent_list(cog=cog, command="history", interaction=interaction)
 
         assert texts(view)[0] == "## Finished scans"
-        assert button_labels(view=view) == ["2 errors"]
+        assert button_labels(view=view) == ["2 errors", "Hide shallow scans"]
+
+    async def test_hiding_the_shallow_scans_starts_at_page_1_and_lasts_while_paging(
+        self,
+        cog: WorkersCog,
+        scan_report_service_mock: AsyncMock,
+        interaction: MagicMock,
+        new_interaction: NewInteraction,
+    ) -> None:
+        list_ended = scan_report_service_mock.list_ended
+        list_ended.return_value = scan_page(RUNNING, page_number=2, page_count=3)
+        view = await sent_list(cog=cog, command="history", interaction=interaction)
+        list_ended.assert_awaited_with(page_number=1, include_shallow=True)
+        list_ended.return_value = scan_page(RUNNING, page_count=2)
+        hide_press, next_press, show_press = (new_interaction() for _ in range(3))
+
+        await press(view=view, label="Hide shallow scans", interaction=hide_press)
+
+        list_ended.assert_awaited_with(page_number=1, include_shallow=False)
+        hidden = replaced_by(interaction=hide_press)
+        await press(view=hidden, label="Next ▶", interaction=next_press)
+        list_ended.assert_awaited_with(page_number=2, include_shallow=False)
+        second_page = replaced_by(interaction=next_press)
+        await press(
+            view=second_page, label="Show shallow scans", interaction=show_press
+        )
+        list_ended.assert_awaited_with(page_number=1, include_shallow=True)
+
+    async def test_only_shallow_scans_can_be_shown_again(
+        self,
+        cog: WorkersCog,
+        scan_report_service_mock: AsyncMock,
+        interaction: MagicMock,
+        component_interaction: MagicMock,
+    ) -> None:
+        scan_report_service_mock.list_ended.return_value = scan_page(RUNNING)
+        view = await sent_list(cog=cog, command="history", interaction=interaction)
+        scan_report_service_mock.list_ended.return_value = scan_page(page_count=0)
+
+        await press(
+            view=view, label="Hide shallow scans", interaction=component_interaction
+        )
+
+        hidden = replaced_by(interaction=component_interaction)
+        assert texts(hidden) == [
+            "## Finished scans",
+            "Only shallow scans have finished so far.",
+        ]
+        assert button_labels(view=hidden) == ["Show shallow scans"]
+
+    async def test_nothing_has_ended(
+        self,
+        cog: WorkersCog,
+        scan_report_service_mock: AsyncMock,
+        interaction: MagicMock,
+    ) -> None:
+        scan_report_service_mock.list_ended.return_value = scan_page(page_count=0)
+
+        await invoke(cog=cog, command="history", interaction=interaction)
+
+        assert ephemeral_reply(interaction=interaction) == "No scan has finished yet."
 
 
 class TestErrors:

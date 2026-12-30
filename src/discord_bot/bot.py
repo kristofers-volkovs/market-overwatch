@@ -12,10 +12,12 @@ from src.app import (
     OverwatchService,
     ScanReportService,
     ScrapeService,
+    SettingsService,
     StatusService,
 )
 from src.discord_bot.cogs.overwatch import OverwatchCog
 from src.discord_bot.cogs.scrape import ScrapeCog
+from src.discord_bot.cogs.settings import SettingsCog
 from src.discord_bot.cogs.status import StatusCog
 from src.discord_bot.cogs.workers import WorkersCog
 from src.discord_bot.error_reply import answer_unexpected_error
@@ -33,6 +35,7 @@ class OverwatchBot(commands.Bot):
         scrape_service: ScrapeService,
         overwatch_service: OverwatchService,
         scan_report_service: ScanReportService,
+        settings_service: SettingsService,
         error_service: ErrorService,
         scrape_notifier: ChannelNotifier,
         guild_id: int | None,
@@ -48,6 +51,7 @@ class OverwatchBot(commands.Bot):
         self.__scrape_service = scrape_service
         self.__overwatch_service = overwatch_service
         self.__scan_report_service = scan_report_service
+        self.__settings_service = settings_service
         self.__error_service = error_service
         self.__guild_id = guild_id
         self.tree.error(self.__answer_command_error)
@@ -69,6 +73,12 @@ class OverwatchBot(commands.Bot):
         await self.add_cog(
             WorkersCog(
                 scan_report_service=self.__scan_report_service,
+                error_service=self.__error_service,
+            )
+        )
+        await self.add_cog(
+            SettingsCog(
+                settings_service=self.__settings_service,
                 error_service=self.__error_service,
             )
         )
@@ -109,6 +119,7 @@ def build_bot(
     scrape_service: ScrapeService,
     overwatch_service: OverwatchService,
     scan_report_service: ScanReportService,
+    settings_service: SettingsService,
     error_service: ErrorService,
     scrape_notifier: ChannelNotifier,
     guild_id: int | None,
@@ -122,6 +133,7 @@ def build_bot(
         scrape_service=scrape_service,
         overwatch_service=overwatch_service,
         scan_report_service=scan_report_service,
+        settings_service=settings_service,
         error_service=error_service,
         scrape_notifier=scrape_notifier,
         guild_id=guild_id,

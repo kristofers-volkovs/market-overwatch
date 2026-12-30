@@ -17,7 +17,7 @@ Every chunk ends with something the owner can do in Discord to see that it works
 | 3 | Typed products: typed classes, ss.lv mapping table, typed CSV columns. Built; as built: end of its doc | Same `/scrape`, CSV has typed columns |
 | 4 | Storage and overwatch: targets, products, snapshots, reads, scans; `/overwatch add`, `/overwatch list` with buttons for the CSV, a scan now and removal. Built; as built: end of its doc | Add a target, list it, download its CSV, scan again and see only reads written |
 | 5 | Workers and errors: pool of 3, live stats, errors with UUIDs, `/workers running`, `/workers history`. Built; as built: end of its doc | Watch two scans, open history, open an error |
-| 6 | Cron and settings: settings table, `/settings`, shallow and deep scans | Set the shallow interval to 2 minutes, see scans appear |
+| 6 | Cron and settings: settings table, `/settings`, shallow and deep scans, the shallow ones hidden from the history on request. Built; as built: end of its doc | Set the shallow interval to 2 minutes, see scans appear |
 | 7 | Logs in DB: log rows with scan id, daily cleaner | Query one scan's logs; lower retention, old rows go |
 
 One chunk is built per session. At the start of a session: read this file and the chunk's doc, compare the doc with the code as it then stands, correct the doc first if an earlier chunk changed something it relies on, then write the implementation plan and build. Implementation plans are written in that session, not ahead of time.

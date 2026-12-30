@@ -115,3 +115,16 @@ With six targets the schedule adds about 140 shallow scans a day, so a failed de
 ## Left to the builder
 
 How the loop is started and cancelled in `build_app` (it must stop before the pool is closed: `submit` on a closed `ScanPool` raises `RuntimeError`), the query shape for latest scan times, wording.
+
+## As built (2026-12-29)
+
+The code is described in `agent_docs/architecture.md`. What was left open, or differs from the text above (all calls):
+
+- A setting has a maximum too, a year: a longer one would not fit its column.
+- `settings.value` is a whole number, not text; the kind says what it counts.
+- `1440` shows as `24h`, never as days, and an interval that is no whole number of hours in minutes (`90m`).
+- Every submit draws the `/settings` message anew, a refused one too. Discord probably sends nothing when the option a select still shows is picked again, and the owner could not have tried the same setting a second time. A window closed without submitting is not covered: section 6 of `docs/discord_manual_pass.md` asks what happens then.
+- The scheduler wakes once right at the start, then every 30 seconds. It can find a target between `/overwatch add` storing it and queueing its first scan; that is no failure, Add reports the scan as queued.
+- The scheduler's task lives in `ScanScheduler.running()`, a context manager around the `yield` of `build_app`, so it has ended before the pool closes.
+- Add, 🔄 and the scheduler ask for a scan through one function, `target_scan_request`.
+- A history without its shallow scans and with nothing left says `Only shallow scans have finished so far.` above the button.

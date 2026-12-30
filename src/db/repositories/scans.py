@@ -4,12 +4,26 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.exceptions import StorageError
-from src.db.models import UNENDED_STATUSES, Scan, ScanStatus, StoredError
+from src.db.models import (
+    UNENDED_STATUSES,
+    Scan,
+    ScanKind,
+    ScanStatus,
+    StoredError,
+)
 from src.db.repositories.base import BaseRepository
+from src.db.repositories.protocols import LatestScanStarts
+
+
+def ended_scan_conditions(*, include_shallow: bool) -> list[ColumnElement[bool]]:
+    conditions: list[ColumnElement[bool]] = [Scan.finished_at.is_not(None)]
+    if not include_shallow:
+        conditions.append(Scan.kind != ScanKind.SHALLOW)
+    return conditions
 
 
 class ScanRepository(BaseRepository[Scan]):
@@ -94,17 +108,24 @@ class ScanRepository(BaseRepository[Scan]):
         )
         return len((await session.scalars(statement)).all())
 
-    async def count_ended(self, *, session: AsyncSession) -> int:
-        statement = select(func.count()).where(Scan.finished_at.is_not(None))
+    async def count_ended(self, *, session: AsyncSession, include_shallow: bool) -> int:
+        statement = select(func.count(Scan.id)).where(
+            *ended_scan_conditions(include_shallow=include_shallow)
+        )
         return (await session.scalars(statement)).one()
 
     async def list_ended(
-        self, *, session: AsyncSession, offset: int, limit: int
+        self,
+        *,
+        session: AsyncSession,
+        include_shallow: bool,
+        offset: int,
+        limit: int,
     ) -> list[Scan]:
         """Newest end first."""
         statement = (
             select(Scan)
-            .where(Scan.finished_at.is_not(None))
+            .where(*ended_scan_conditions(include_shallow=include_shallow))
             .order_by(Scan.finished_at.desc(), Scan.id.desc())
             .offset(offset)
             .limit(limit)
@@ -127,6 +148,31 @@ class ScanRepository(BaseRepository[Scan]):
         rows = (await session.execute(statement)).all()
         # The filters leave no scan without a target and no group without a finish.
         return dict(cast(Sequence[tuple[int, datetime]], rows))
+
+    async def latest_starts_by_target(
+        self, *, session: AsyncSession, target_ids: Sequence[int]
+    ) -> dict[int, LatestScanStarts]:
+        """Interrupted scans left out; a target none of whose scans has started is absent."""
+        statement = (
+            select(
+                Scan.target_id,
+                func.max(Scan.started_at),
+                func.max(Scan.started_at).filter(Scan.kind == ScanKind.DEEP),
+            )
+            .where(
+                Scan.target_id.in_(target_ids),
+                Scan.started_at.is_not(None),
+                Scan.status != ScanStatus.INTERRUPTED,
+            )
+            .group_by(Scan.target_id)
+        )
+        rows = (await session.execute(statement)).all()
+        # The filters leave no scan without a target and no group without a start.
+        starts = cast(Sequence[tuple[int, datetime, datetime | None]], rows)
+        return {
+            target_id: LatestScanStarts(any_kind=latest_start, deep=latest_deep_start)
+            for target_id, latest_start, latest_deep_start in starts
+        }
 
     async def __change_unended(
         self, *, session: AsyncSession, scan_id: int, values: dict[str, Any]

@@ -85,8 +85,12 @@ class TestListEnded:
             )
         await add_stored_scan(target=None)
 
-        first = await scan_report_service.list_ended(page_number=1)
-        second = await scan_report_service.list_ended(page_number=2)
+        first = await scan_report_service.list_ended(
+            page_number=1, include_shallow=True
+        )
+        second = await scan_report_service.list_ended(
+            page_number=2, include_shallow=True
+        )
 
         assert [scan.stats.pages_read for scan in first.scans] == [40, 30, 20, 10, 5]
         assert [scan.stats.pages_read for scan in second.scans] == [1]
@@ -94,6 +98,29 @@ class TestListEnded:
         assert first.scans[0].status is ScanStatus.PARTIAL
         assert first.scans[0].finished_at == FIXED_NOW + timedelta(minutes=40)
         assert first.scans[0].target.category_name == "Video card"
+
+    async def test_without_the_shallow_scans_the_pages_stay_full(
+        self, scan_report_service: ScanReportService, add_stored_scan: AddStoredScan
+    ) -> None:
+        kinds = [ScanKind.DEEP, ScanKind.SHALLOW, ScanKind.MANUAL] * 4
+        for minutes, kind in enumerate(kinds):
+            await add_stored_scan(
+                target=None,
+                kind=kind,
+                status=ScanStatus.FAILED,
+                finished_at=FIXED_NOW + timedelta(minutes=minutes),
+            )
+
+        first = await scan_report_service.list_ended(
+            page_number=1, include_shallow=False
+        )
+        second = await scan_report_service.list_ended(
+            page_number=2, include_shallow=False
+        )
+
+        assert (len(first.scans), len(second.scans), first.page_count) == (5, 3, 2)
+        shown_kinds = {scan.kind for scan in [*first.scans, *second.scans]}
+        assert shown_kinds == {ScanKind.DEEP, ScanKind.MANUAL}
 
     async def test_a_row_from_before_the_error_table(
         self, scan_report_service: ScanReportService, add_stored_scan: AddStoredScan
@@ -105,7 +132,9 @@ class TestListEnded:
             stats={"pages_read": 2, "errors": ["ScraperError: HTTP 404"]},
         )
 
-        [scan] = (await scan_report_service.list_ended(page_number=1)).scans
+        [scan] = (
+            await scan_report_service.list_ended(page_number=1, include_shallow=True)
+        ).scans
 
         assert scan.stats.pages_read == 2
         # It has no saved error that a button could open.
