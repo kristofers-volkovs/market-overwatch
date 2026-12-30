@@ -162,19 +162,27 @@ class TestMergeCheckSection:
         section = merge_check_section(verdict)
         assert "*Builder, rejected:* it is right" in section
 
-    def test_a_fixed_security_blocker_leaves_nothing_to_tell(self) -> None:
-        blocked = check_of(
-            make_finding(title="open door", area=Area.SECURITY),
-            decision=Decision(verdict=Verdict.FIXED),
+    def test_an_earlier_security_matter_keeps_later_text_private(self) -> None:
+        """Fixed or passed by a check: the same problem may still be there."""
+        fixed = Decision(verdict=Verdict.FIXED)
+        door = make_finding(title="open door", area=Area.SECURITY)
+        small_door = make_finding(
+            title="open door", area=Area.SECURITY, severity=Severity.MINOR
         )
-        verdict = verdict_of(blocked, check_of(number=2))
-        section = merge_check_section(verdict)
-        assert "open door" not in section
-        assert "Because of this." in section
-        assert verdict.standing_blockers() == []
-        assert not verdict.has_security_matter
-        # Not fixed for certain before a check has seen it.
-        assert verdict_of(blocked).has_security_matter
+        again = make_finding(title="still open", area=Area.DATA)
+        for earlier in (check_of(door, decision=fixed), check_of(small_door)):
+            section = merge_check_section(
+                verdict_of(earlier, check_of(again, number=2))
+            )
+            assert "still open" not in section
+            assert "Told to the owner only: 1 blocker(s)" in section
+
+    def test_a_settled_blocker_is_not_counted(self) -> None:
+        verdict = verdict_of(
+            check_of(make_finding()),
+            check_of(risks=[make_risk(area=Area.SECURITY)], number=2),
+        )
+        assert "only: 0 blocker(s), 1 risk(s)" in merge_check_section(verdict)
 
     @pytest.mark.parametrize(
         ("findings", "risks", "rounds"),
@@ -183,17 +191,11 @@ class TestMergeCheckSection:
             ([make_finding(area=Area.SECURITY, severity=Severity.MINOR)], [], []),
             ([], [make_risk(area=Area.SECURITY)], []),
             ([], [], summary_of(("left", Area.SECURITY, REJECTED)).rounds),
-            ([], [], summary_of(("left", Area.SECURITY, PRE_EXISTING)).rounds),
             (
                 [],
                 [],
                 summary_of(
-                    ("left", Area.DATA, REJECTED),
-                    (
-                        "same",
-                        Area.SECURITY,
-                        Decision(verdict=Verdict.DUPLICATE, reason="1-0"),
-                    ),
+                    ("left", Area.SECURITY, Decision(verdict=Verdict.FIXED))
                 ).rounds,
             ),
         ],
@@ -221,18 +223,11 @@ class TestMergeCheckSection:
         assert "`other-model`" in section
         assert "no reviewer has seen it" in section
         assert (
-            f"Told to the owner only: {len(verdict.standing_blockers())} blocker(s),"
+            f"Told to the owner only: {len(check.blockers.findings)} blocker(s),"
             f" {1 + len(risks)} risk(s)" in section
         )
         for private in ("Because of this", "open door", "wrong value", "old rows"):
             assert private not in section
-
-    def test_a_security_finding_that_was_fixed_hides_nothing(self) -> None:
-        rounds = summary_of(
-            ("open door", Area.SECURITY, Decision(verdict=Verdict.FIXED)),
-            ("same", Area.SECURITY, Decision(verdict=Verdict.DUPLICATE, reason="1-0")),
-        ).rounds
-        assert not verdict_of(check_of(), rounds=rounds).has_security_matter
 
     def test_what_a_blocked_check_noted_outlives_it(self) -> None:
         note = make_finding(title="a name", severity=Severity.MINOR)

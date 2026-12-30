@@ -25,8 +25,6 @@ REQUIRED_HEADINGS = (
     "## How it works",
     "## How to test it by hand",
 )
-# A duplicate goes the way of the finding it names.
-SETTLED_VERDICTS = (Verdict.FIXED, Verdict.DUPLICATE)
 PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 
 
@@ -106,29 +104,21 @@ class MergeVerdict:
 
     @property
     def has_security_matter(self) -> bool:
-        """Then the public text has no finding at all: any may be the same problem."""
-        decided_areas = [
-            finding.area
-            for result in [*self.rounds, *(check.blockers for check in self.checks)]
-            for finding in result.findings
-            if self.answer_to(finding.id).verdict is not Verdict.FIXED
-        ]
-        undecided_areas = [
-            *(finding.area for finding in self.last_check.blockers.findings),
-            *(note.area for note in self.notes),
-            *(risk.area for risk in self.risks),
-        ]
-        return Area.SECURITY in [*decided_areas, *undecided_areas]
+        """Then the public text has no finding at all: any may be the same problem.
 
-    def standing_blockers(self) -> list[NumberedFinding]:
-        """Those not settled by a fix that a later check has seen."""
-        return [
-            finding
-            for check in self.checks
-            for finding in check.blockers.findings
-            if check is self.last_check
-            or check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
+        Without exceptions, for a fixed one neither: the fix may not hold.
+        """
+        areas = [
+            *(finding.area for result in self.rounds for finding in result.findings),
+            *(
+                finding.area
+                for check in self.checks
+                for assessment in check.assessments
+                for finding in assessment.findings
+            ),
+            *(risk.area for check in self.checks for risk in check.risks),
         ]
+        return Area.SECURITY in areas
 
     def answer_to(self, finding_id: str) -> Decision:
         """The builder's decision; for a duplicate the one on its original."""
@@ -206,7 +196,7 @@ def merge_check_section(verdict: MergeVerdict) -> str:
     else:
         lines += [
             "",
-            f"Told to the owner only: {len(verdict.standing_blockers())} blocker(s),"
+            f"Told to the owner only: {len(verdict.last_check.blockers.findings)} blocker(s),"
             f" {len(verdict.risks)} risk(s) and {len(verdict.notes)} small finding(s)."
             " At least one matter is about security and this text is public, so it"
             " describes no finding.",
@@ -244,13 +234,12 @@ def merge_check_details(verdict: MergeVerdict) -> list[str]:
 
 
 def blocker_lines(verdict: MergeVerdict, *, check: MergeCheckResult) -> list[str]:
-    """Each blocker with both sides' arguments; a fixed security one is left out."""
+    """Each blocker with both sides' arguments."""
     return [
         f"- {finding.id} **{finding.severity} {finding.area}**"
         f" `{finding.file}:{finding.line}` {finding.title} ({finding.reviewer})."
         f" {finding.problem} {builder_answer(verdict.answer_to(finding.id))}"
         for finding in check.blockers.findings
-        if finding.area is not Area.SECURITY
     ]
 
 

@@ -177,7 +177,7 @@ def tell_the_owner(*, reviews: ReviewSummary, verdict: MergeVerdict) -> None:
         " no finding; tell the owner the risks above and what follows:"
     )
     for finding in [
-        *verdict.standing_blockers(),
+        *(finding for check in verdict.checks for finding in check.blockers.findings),
         *reviews.decided(Verdict.PRE_EXISTING),
         *reviews.decided(Verdict.REJECTED),
     ]:
