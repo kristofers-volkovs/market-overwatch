@@ -79,7 +79,7 @@ make run
 
 ## The log
 
-What the app logs to the console it also saves in the `logs` table, except DEBUG lines and those of the database library: time, level, logger, location, message, traceback and the scan the line belongs to. Lines older than the log retention (90 days, see `/settings`) are deleted at every start and once a day. In the console only are lines from before the database is ready or after it is closed, such as an error that ends the app, and lines that could not be written; a line in the console then says how many were lost.
+What the app logs to the console it also saves in the `logs` table, except DEBUG lines and those of the database library: time, level, logger, location, message, traceback and the scan the line belongs to. Lines older than the log retention (90 days, see `/settings`) are deleted at every start and once a day. In the console only are lines from before the database is ready or after it is closed, such as an error that ends the app, and lines that could not be written, which another line there then says.
 
 To see the lines of one scan, take its id from its `Scan started: scan_id=...` line:
 

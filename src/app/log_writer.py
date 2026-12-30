@@ -61,8 +61,9 @@ class LogQueueHandler(logging.Handler):
         self.addFilter(should_save)
         self.__queue: deque[StoredLogRecord] = deque(maxlen=MAX_QUEUED_RECORDS)
         self.__dropped_count = 0
-        # discord.py's heartbeat logs from a thread of its own.
-        self.__queue_lock = threading.Lock()
+        # discord.py's heartbeat logs from a thread of its own. Reentrant: the garbage
+        # collector can make something log while the lock is held.
+        self.__queue_lock = threading.RLock()
 
     def emit(self, record: logging.LogRecord) -> None:
         # As every handler of the standard library: logging never raises.
@@ -101,15 +102,17 @@ class LogWriter:
         self.__session_factory = session_factory
         self.__log_repository = log_repository
         self.__seconds_between_writes = seconds_between_writes
-        self.__handler = LogQueueHandler()
 
     @asynccontextmanager
     async def running(self) -> AsyncGenerator[None]:
         """Save what is logged inside the block; its last lines before it ends."""
         root_logger = logging.getLogger()
-        root_logger.addHandler(self.__handler)
+        handler = LogQueueHandler()
+        root_logger.addHandler(handler)
         stopping = asyncio.Event()
-        writing = asyncio.create_task(self.__write_until(stopping), name="log-writer")
+        writing = asyncio.create_task(
+            self.__write_until(stopping=stopping, handler=handler), name="log-writer"
+        )
         try:
             yield
         finally:
@@ -120,21 +123,24 @@ class LogWriter:
                     await writing
             except TimeoutError:
                 console_only_logger.error(
-                    "The last log records are not saved: the database did not answer"
+                    "The last log records are not saved: it took over %g seconds",
+                    SECONDS_FOR_LAST_WRITES,
                 )
             finally:
-                root_logger.removeHandler(self.__handler)
+                root_logger.removeHandler(handler)
 
-    async def __write_until(self, stopping: asyncio.Event) -> None:
+    async def __write_until(
+        self, *, stopping: asyncio.Event, handler: LogQueueHandler
+    ) -> None:
         is_stopping = False
         while not is_stopping:
             with suppress(TimeoutError):
                 async with asyncio.timeout(self.__seconds_between_writes):
                     is_stopping = await stopping.wait()
-            await self.__write_queued()
+            await self.__write_queued(handler)
 
-    async def __write_queued(self) -> None:
-        while batch := self.__handler.take_batch():
+    async def __write_queued(self, handler: LogQueueHandler) -> None:
+        while batch := handler.take_batch():
             try:
                 await self.__write(batch)
             except Exception as error:
@@ -143,9 +149,8 @@ class LogWriter:
                     len(batch),
                     describe_exception(collect_chain(error)[-1]),
                 )
-                continue
             # Only now is there room in the queue for this line itself.
-            if dropped_count := self.__handler.take_dropped_count():
+            if dropped_count := handler.take_dropped_count():
                 logger.warning(
                     "Log queue was full: %d records only in the console", dropped_count
                 )

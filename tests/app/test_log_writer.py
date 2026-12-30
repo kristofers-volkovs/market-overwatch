@@ -117,6 +117,8 @@ class TestSavedRecords:
     ) -> None:
         for run in ("first", "second"):
             async with log_writer.running():
+                # The writer's task has begun by then.
+                await asyncio.sleep(0)
                 logger.info(run)
 
         assert await read_log_messages(session) == ["first", "second"]
@@ -209,7 +211,7 @@ def stalled_commit(mocker: MockerFixture) -> asyncio.Event:
 
 class TestWrites:
     async def test_records_are_written_in_batches_while_the_block_runs(
-        self, session_factory: async_sessionmaker[AsyncSession], session: AsyncSession
+        self, session_factory: async_sessionmaker[AsyncSession]
     ) -> None:
         repository = ObservedLogRepository()
         log_writer = LogWriter(
@@ -223,8 +225,9 @@ class TestWrites:
             for message in messages:
                 logger.info(message)
             assert await repository.next_batch_sizes(3) == [100, 100, 50]
-
-        assert await read_log_messages(session) == messages
+            # Its turn comes once the last batch is committed.
+            async with session_factory() as reader:
+                assert await read_log_messages(reader) == messages
 
     async def test_a_failed_write_loses_only_its_batch_and_is_told_in_the_console_only(
         self,
@@ -258,7 +261,7 @@ class TestWrites:
             await stalled_commit.wait()
 
         assert caplog.messages[-1] == (
-            "The last log records are not saved: the database did not answer"
+            "The last log records are not saved: it took over 0.01 seconds"
         )
 
     async def test_a_stop_that_is_cut_off_leaves_nothing_behind(
@@ -299,4 +302,24 @@ class TestWrites:
             "line 3",
             "line 4",
             "Log queue was full: 2 records only in the console",
+        ]
+
+    async def test_what_a_full_queue_lost_is_told_also_when_the_write_fails(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("src.app.log_writer.MAX_QUEUED_RECORDS", 3)
+        log_writer = LogWriter(
+            session_factory=session_factory,
+            log_repository=ObservedLogRepository(fail_first_batch=True),
+        )
+
+        async with log_writer.running():
+            for number in range(5):
+                logger.info("line %d", number)
+
+        assert await read_log_messages(session) == [
+            "Log queue was full: 2 records only in the console"
         ]
