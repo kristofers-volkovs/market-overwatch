@@ -158,7 +158,7 @@ class TestRunPipeline:
         assert "By `fake-model`," in body
         assert "round 1, bugs by `absent-model`; round 1, quality by" in body
         assert body.startswith("## Merge check\n\n**Ready to merge.**")
-        assert "**Missing:** merge by `absent-model`." in body
+        assert "**Missing:** merge check 1, merge by `absent-model`." in body
 
         programs.names.clear()
         run(programs=programs, repository=repository, directory=directory)

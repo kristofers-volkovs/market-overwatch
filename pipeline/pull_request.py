@@ -16,7 +16,7 @@ from pipeline.findings import (
     describe_risk,
 )
 from pipeline.git_repository import GitRepository
-from pipeline.merge_check import MergeCheckResult
+from pipeline.merge_check import MergeCheckResult, last_blocked
 
 DESCRIPTION_FILENAME = "pull_request.md"
 REQUIRED_HEADINGS = (
@@ -24,6 +24,7 @@ REQUIRED_HEADINGS = (
     "## How it works",
     "## How to test it by hand",
 )
+SUMMARY_WITHHELD = "Its summary is told to the owner only."
 PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 
 
@@ -70,7 +71,6 @@ class MergeVerdict:
 
     checks: Sequence[MergeCheckResult]
     commit: str
-    missing_reviews: Sequence[str]
 
     @property
     def last_check(self) -> MergeCheckResult:
@@ -86,19 +86,18 @@ class MergeVerdict:
 
     @property
     def risks(self) -> list[Risk]:
-        return [
-            risk
-            for assessment in self.last_check.assessments
-            for risk in assessment.risks
-        ]
+        return [risk for check in self.__standing_checks() for risk in check.risks]
 
     @property
     def notes(self) -> list[NumberedFinding]:
+        return [note for check in self.__standing_checks() for note in check.notes]
+
+    @property
+    def missing_reviews(self) -> list[str]:
         return [
-            finding
-            for assessment in self.last_check.assessments
-            for finding in assessment.findings
-            if not finding.blocks_merge
+            f"merge check {check.blockers.number}, {missing}"
+            for check in self.__standing_checks()
+            for missing in check.missing_reviews
         ]
 
     def for_the_owner_only(self) -> list[NumberedFinding]:
@@ -117,6 +116,10 @@ class MergeVerdict:
         return [
             finding for finding in standing.values() if finding.area is Area.SECURITY
         ]
+
+    def __standing_checks(self) -> list[MergeCheckResult]:
+        """The last check and the blocked ones it followed: nobody repeats their risks."""
+        return [*last_blocked(self.checks[:-1]), self.last_check]
 
 
 def read_description(directory: Path) -> Description:
@@ -143,7 +146,9 @@ def pull_request_body(
     no_video_reason: str | None,
 ) -> str:
     sections = [
-        merge_check_section(verdict),
+        merge_check_section(
+            verdict, summaries_are_public=not reviews.for_the_owner_only()
+        ),
         description.text,
         pre_existing_section(reviews),
         review_section(reviews),
@@ -153,13 +158,19 @@ def pull_request_body(
     return "\n\n".join(sections)
 
 
-def merge_check_section(verdict: MergeVerdict) -> str:
+def merge_check_section(verdict: MergeVerdict, *, summaries_are_public: bool) -> str:
     """The verdict, what blocks and the risks: what the owner reads first."""
     last = verdict.last_check
+    # Free text: with a security matter around, a summary may give it away.
+    shows_summaries = (
+        summaries_are_public
+        and not verdict.for_the_owner_only()
+        and all(risk.area is not Area.SECURITY for risk in verdict.risks)
+    )
     lines = ["## Merge check", "", f"**{verdict.headline.capitalize()}.**", ""]
     lines += [
         f"- `{assessment.model}`: {'not ready' if assessment.blockers else 'ready'}."
-        f" {assessment.summary}"
+        f" {assessment.summary if shows_summaries else SUMMARY_WITHHELD}"
         for assessment in last.assessments
     ]
     if verdict.missing_reviews:

@@ -62,7 +62,6 @@ def run_pipeline(
     verdict = MergeVerdict(
         checks=merge_check_step.results(rounds=rounds),
         commit=commit,
-        missing_reviews=state.merge_checks[-1].missing_reviews,
     )
     print(f"merge check: {verdict.headline}", flush=True)
     videos = record_videos(

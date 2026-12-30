@@ -52,11 +52,11 @@ Once the rounds are settled, both reviewers get the whole change, apart from it 
 - **Blocker:** a `critical` or `major` finding that the change introduced. Any other finding is a note in the pull request: do not fix it, a new commit needs a new check.
 - **Ready:** no reviewer named a blocker. The pull request is opened as ready, or made ready.
 - **Blocked:** decide on the blockers in `merge-check-<n>/decisions.json` with the verdicts above, commit the fixes and nothing else, and run `make ship`. The checks run again and the reviewers judge your fix or your reason; no round of reviews runs for it. You cannot overrule a blocker yourself.
-- **Blocked twice in a row:** the pull request is a draft with each blocker, your answer to it, and whether a fix came after the last check. The owner decides.
+- **Blocked twice in a row:** the pull request is a draft with each blocker, your answer to it, and whether a fix came after the last check. The owner decides. Nothing committed after it is reviewed any more: when the owner asks for more work on such a branch, keep `pull_request.md`, remove the output directory and start over.
 
 A commit after a check that passed is new work: it gets a round, if one is left, and a new merge check.
 
-**Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. The pull request lists them at the top and `make ship` prints them: tell the owner the verdict and the risks. Security risks are handled as security findings are.
+**Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. What a blocked check noted, risks and small findings, is kept beside the answers of the next one, which is told not to repeat it. The pull request lists the risks at the top and `make ship` prints them: tell the owner the verdict and the risks. Security risks are handled as security findings are, and with either around the reviewers' summaries stay out of the pull request too: they are free text and could give it away.
 
 ## Issue classes
 

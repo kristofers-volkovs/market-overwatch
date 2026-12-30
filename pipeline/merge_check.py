@@ -51,10 +51,25 @@ class MergeCheckResult:
     commit: str
     assessments: list[ReviewerAssessment]
     blockers: RoundResult
+    missing_reviews: list[str]
 
     @property
     def is_blocked(self) -> bool:
         return bool(self.blockers.findings)
+
+    @property
+    def risks(self) -> list[Risk]:
+        return [risk for each in self.assessments for risk in each.risks]
+
+    @property
+    def notes(self) -> list[NumberedFinding]:
+        """The findings that do not block."""
+        return [
+            finding
+            for each in self.assessments
+            for finding in each.findings
+            if not finding.blocks_merge
+        ]
 
 
 class MergeCheckStep:
@@ -91,7 +106,7 @@ class MergeCheckStep:
                         f"merge check {last.blockers.number} is decided."
                         " Commit its fixes."
                     )
-            if blocked_in_a_row(results) >= MAXIMUM_BLOCKED_CHECKS:
+            if len(last_blocked(results)) >= MAXIMUM_BLOCKED_CHECKS:
                 return
         next_check = MergeCheck(
             number=len(results) + 1,
@@ -101,6 +116,7 @@ class MergeCheckStep:
         blockers = self.__check(
             next_check,
             earlier_rounds=[*rounds, *(result.blockers for result in results)],
+            standing_checks=last_blocked(results),
         )
         # Only now: a check nobody answered starts over.
         self.__state.merge_checks.append(next_check)
@@ -126,17 +142,30 @@ class MergeCheckStep:
                         ],
                         request=self.__ask_for_decisions(check),
                     ),
+                    missing_reviews=check.missing_reviews,
                 )
             )
         return results
 
     def __check(
-        self, check: MergeCheck, *, earlier_rounds: Sequence[RoundResult]
+        self,
+        check: MergeCheck,
+        *,
+        earlier_rounds: Sequence[RoundResult],
+        standing_checks: Sequence[MergeCheckResult],
     ) -> list[NumberedFinding]:
         """What blocks the merge; the check is told who gave an answer."""
         directory = self.__check_directory(check)
         directory.mkdir(parents=True, exist_ok=True)
-        prompt = self.__prompt(directory=directory, earlier_rounds=earlier_rounds)
+        prompt = merge_check_prompt(
+            difference_path=self.__write_whole_change(directory),
+            unreviewed_path=self.__write_unreviewed_change(directory),
+            earlier_rounds=earlier_rounds,
+            noted=[
+                *(risk.title for check in standing_checks for risk in check.risks),
+                *(note.title for check in standing_checks for note in check.notes),
+            ],
+        )
         answers = run_sessions(
             [
                 ReviewSession(reviewer=reviewer, pass_name="merge", prompt=prompt)
@@ -177,27 +206,47 @@ class MergeCheckStep:
         write_findings(directory=directory, findings=blockers)
         return blockers
 
-    def __prompt(
-        self, *, directory: Path, earlier_rounds: Sequence[RoundResult]
-    ) -> str:
-        """The prompt, the changes it names written to files."""
-        difference_path = directory / "change.diff"
-        difference_path.write_text(
+    def __write_whole_change(self, directory: Path) -> Path:
+        state = self.__state
+        changes = [
             self.__repository.required_difference(
-                since=self.__state.review_since, paths=self.__state.review_paths
-            ),
-            encoding="utf-8",
-        )
-        unreviewed = self.__repository.difference(
-            since=self.__state.last_reviewed_commit(), paths=[]
-        )
-        unreviewed_path = directory / "unreviewed.diff"
-        unreviewed_path.write_text(unreviewed, encoding="utf-8")
-        return merge_check_prompt(
-            difference_path=difference_path,
-            unreviewed_path=unreviewed_path if unreviewed else None,
-            earlier_rounds=earlier_rounds,
-        )
+                since=state.review_since, paths=state.review_paths
+            )
+        ]
+        if state.review_paths:
+            changes.append(
+                self.__repository.difference_outside(
+                    since=self.__branch_start(), until="HEAD", paths=state.review_paths
+                )
+            )
+        path = directory / "change.diff"
+        path.write_text("\n".join(changes), encoding="utf-8")
+        return path
+
+    def __write_unreviewed_change(self, directory: Path) -> Path | None:
+        """None when a reviewer has seen everything."""
+        state = self.__state
+        changes = [
+            self.__repository.difference(since=state.last_reviewed_commit(), paths=[])
+        ]
+        if state.review_paths and not state.merge_checks:
+            # The first round was not shown these.
+            changes.append(
+                self.__repository.difference_outside(
+                    since=self.__branch_start(),
+                    until=state.rounds[0].commit,
+                    paths=state.review_paths,
+                )
+            )
+        unreviewed = "\n".join(change for change in changes if change)
+        if not unreviewed:
+            return None
+        path = directory / "unreviewed.diff"
+        path.write_text(unreviewed, encoding="utf-8")
+        return path
+
+    def __branch_start(self) -> str:
+        return self.__repository.common_commit(self.__state.base)
 
     def __ask_for_decisions(self, check: MergeCheck) -> str:
         directory = self.__check_directory(check)
@@ -213,6 +262,7 @@ class MergeCheckStep:
         return self.__directory / f"merge-check-{check.number}"
 
 
-def blocked_in_a_row(results: Sequence[MergeCheckResult]) -> int:
-    """How many of the last checks were blocked, one after the other."""
-    return len(list(takewhile(lambda result: result.is_blocked, reversed(results))))
+def last_blocked(results: Sequence[MergeCheckResult]) -> list[MergeCheckResult]:
+    """The blocked checks since the last that passed, oldest first."""
+    newest_first = takewhile(lambda result: result.is_blocked, reversed(results))
+    return list(newest_first)[::-1]

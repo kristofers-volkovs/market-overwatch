@@ -123,6 +123,25 @@ class TestAdvance:
         [prompt] = branch.reviewer.prompts
         assert "No reviewer has seen" not in prompt
 
+    def test_limited_reviews_do_not_hide_the_rest_of_the_branch(
+        self, branch: CheckedBranch
+    ) -> None:
+        """The first round was shown `code.py` only."""
+        branch.state.review_paths = ["code.py"]
+        branch.repository.commit_file("other.py", text="other = True\n")
+        branch.state.rounds[0].commit = branch.repository.head_commit()
+        branch.block(verdict=Verdict.FIXED)
+        assert "+value = 2" in branch.written("change.diff")
+        assert "+other = True" in branch.written("change.diff")
+        assert "+value = 2" not in branch.written("unreviewed.diff")
+        assert "+other = True" in branch.written("unreviewed.diff")
+
+        branch.repository.commit_file("fix.py", text="fixed = True\n")
+        branch.reviewer.findings = []
+        branch.advance()
+        assert "+other = True" not in branch.written("unreviewed.diff")
+        assert "+fixed = True" in branch.written("unreviewed.diff")
+
     @pytest.mark.parametrize("severity", [Severity.CRITICAL, Severity.MAJOR])
     def test_one_reviewer_is_enough_to_block(
         self, branch: CheckedBranch, severity: Severity
@@ -171,6 +190,22 @@ class TestAdvance:
         assert len(branch.state.merge_checks) == 2
         assert not branch.last_result().is_blocked
         assert "[rejected] two is right" in branch.second_reviewer.prompts[-1]
+
+    def test_the_next_check_is_told_what_is_noted_already(
+        self, branch: CheckedBranch
+    ) -> None:
+        branch.second_reviewer.findings = [
+            make_finding(title="a name", severity=Severity.MINOR)
+        ]
+        branch.second_reviewer.risks = [make_risk()]
+        branch.block(verdict=Verdict.REJECTED)
+        assert "do not repeat them" not in branch.reviewer.prompts[-1]
+        branch.reviewer.findings = []
+        branch.advance()
+        assert (
+            "do not repeat them:\n\n- old rows\n- a name"
+            in (branch.reviewer.prompts[-1])
+        )
 
     def test_two_blocked_checks_in_a_row_are_the_last(
         self, branch: CheckedBranch

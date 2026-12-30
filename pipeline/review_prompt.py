@@ -56,8 +56,12 @@ def merge_check_prompt(
     difference_path: Path,
     unreviewed_path: Path | None,
     earlier_rounds: Sequence[RoundResult],
+    noted: Sequence[str],
 ) -> str:
-    """`unreviewed_path` has the part of the change no reviewer has seen, if any."""
+    """`unreviewed_path` has the part of the change no reviewer has seen, if any.
+
+    `noted` are the risks and small findings the owner is told of in any case.
+    """
     parts = [
         "You decide whether a finished branch of this repository can be merged. Only"
         " report: change no file.",
@@ -79,6 +83,12 @@ def merge_check_prompt(
             " only when it was not really fixed, or when the reason given is wrong and"
             " the problem still blocks the merge; then say what is wrong with the"
             f" reason.\n\n{earlier_lines}"
+        )
+    if noted:
+        parts.append(
+            "The merge check before this one was blocked. The owner is told of these"
+            " risks and small findings of it in any case; do not repeat them:\n\n"
+            + "\n".join(f"- {title}" for title in noted)
         )
     return "\n\n".join(parts)
 

@@ -66,6 +66,7 @@ def check_of(
     decision: Decision | None = None,
     risks: Sequence[Risk] = (),
     number: int = 1,
+    missing_reviews: Sequence[str] = (),
 ) -> MergeCheckResult:
     """One reviewer's merge check at commit "checked"."""
     numbered = [
@@ -88,20 +89,17 @@ def check_of(
             findings=blockers,
             decisions={finding.id: decision or REJECTED for finding in blockers},
         ),
+        missing_reviews=list(missing_reviews),
     )
 
 
-def verdict_of(
-    *checks: MergeCheckResult,
-    commit: str = "checked",
-    missing_reviews: Sequence[str] = (),
-) -> MergeVerdict:
-    return MergeVerdict(checks=checks, commit=commit, missing_reviews=missing_reviews)
+def verdict_of(*checks: MergeCheckResult, commit: str = "checked") -> MergeVerdict:
+    return MergeVerdict(checks=checks, commit=commit)
 
 
 class TestMergeCheckSection:
     def test_ready(self) -> None:
-        section = merge_check_section(verdict_of(check_of()))
+        section = merge_check_section(verdict_of(check_of()), summaries_are_public=True)
         assert "**Ready to merge.**" in section
         assert "- `fake-model`: ready. Because of this." in section
         assert "### Risks\n\nNone named." in section
@@ -109,7 +107,9 @@ class TestMergeCheckSection:
         assert "Missing" not in section
 
     def test_a_blocker_comes_with_both_arguments(self) -> None:
-        section = merge_check_section(verdict_of(check_of(make_finding())))
+        section = merge_check_section(
+            verdict_of(check_of(make_finding())), summaries_are_public=True
+        )
         assert "**Not ready, needs your decision.**" in section
         assert "- `fake-model`: not ready." in section
         assert "`code.py:1` wrong value (opus). the value is wrong" in section
@@ -118,12 +118,14 @@ class TestMergeCheckSection:
 
     def test_a_fix_after_the_last_check_is_said_to_be_unseen(self) -> None:
         blocked = check_of(make_finding(), decision=Decision(verdict=Verdict.FIXED))
-        section = merge_check_section(verdict_of(blocked, commit="later"))
+        section = merge_check_section(
+            verdict_of(blocked, commit="later"), summaries_are_public=True
+        )
         assert "no reviewer has seen it" in section
 
     def test_a_settled_blocker_is_kept_apart(self) -> None:
         verdict = verdict_of(check_of(make_finding()), check_of(number=2))
-        section = merge_check_section(verdict)
+        section = merge_check_section(verdict, summaries_are_public=True)
         assert "**Ready to merge.**" in section
         assert "Still blocks it" not in section
         _, settled = section.split("Blocked an earlier merge check")
@@ -137,13 +139,17 @@ class TestMergeCheckSection:
         ],
     )
     def test_what_does_not_block_is_a_note(self, note: Finding) -> None:
-        section = merge_check_section(verdict_of(check_of(note)))
+        section = merge_check_section(
+            verdict_of(check_of(note)), summaries_are_public=True
+        )
         assert "**Ready to merge.**" in section
         _, notes = section.split("Does not block, left as it is")
         assert "a name" in notes
 
     def test_risks(self) -> None:
-        section = merge_check_section(verdict_of(check_of(risks=[make_risk()])))
+        section = merge_check_section(
+            verdict_of(check_of(risks=[make_risk()])), summaries_are_public=True
+        )
         assert (
             "- **high** old rows. They are gone. Precaution: back up first" in section
         )
@@ -159,20 +165,58 @@ class TestMergeCheckSection:
             check_of(blocker, note, risks=[risk]),
             check_of(blocker, note, risks=[risk], number=2),
         )
-        section = merge_check_section(verdict)
+        section = merge_check_section(verdict, summaries_are_public=True)
         assert "open" not in section
-        assert "1 security risk(s), told to the owner only" in section
+        assert "2 security risk(s), told to the owner only" in section
         assert "1 security finding(s), told to the owner only" in section
         assert [finding.id for finding in verdict.for_the_owner_only()] == [
             "M1-0",
             "M2-0",
+            "M1-1",
             "M2-1",
         ]
 
-    def test_a_missing_reviewer_is_said(self) -> None:
-        verdict = verdict_of(check_of(), missing_reviews=["merge by `other-model`"])
-        section = merge_check_section(verdict)
-        assert "**Missing:** merge by `other-model`." in section
+    @pytest.mark.parametrize(
+        ("check", "summaries_are_public"),
+        [
+            (check_of(risks=[make_risk(area=Area.SECURITY)]), True),
+            (check_of(make_finding(area=Area.SECURITY)), True),
+            # One of the rounds left a security finding unfixed.
+            (check_of(), False),
+        ],
+    )
+    def test_a_summary_beside_a_security_matter_is_withheld(
+        self, check: MergeCheckResult, summaries_are_public: bool
+    ) -> None:
+        section = merge_check_section(
+            verdict_of(check), summaries_are_public=summaries_are_public
+        )
+        assert "Because of this." not in section
+        assert "Its summary is told to the owner only." in section
+
+    def test_what_a_blocked_check_noted_outlives_it(self) -> None:
+        note = make_finding(title="a name", severity=Severity.MINOR)
+        verdict = verdict_of(
+            check_of(risks=[make_risk(title="long gone")]),
+            check_of(
+                make_finding(),
+                note,
+                risks=[make_risk()],
+                number=2,
+                missing_reviews=["merge by `other-model`"],
+            ),
+            check_of(number=3, missing_reviews=["merge by `third-model`"]),
+        )
+        section = merge_check_section(verdict, summaries_are_public=True)
+        assert "**Ready to merge.**" in section
+        assert "old rows" in section
+        assert "a name" in section
+        # Said of a commit that new work and a whole new check came after.
+        assert "long gone" not in section
+        assert (
+            "**Missing:** merge check 2, merge by `other-model`;"
+            " merge check 3, merge by `third-model`." in section
+        )
 
 
 class TestReadDescription:
