@@ -19,6 +19,7 @@ EDIT_SELECT = "Edit setting"
 SHALLOW_INTERVAL = "Shallow scan interval"
 DEFAULT_SETTINGS = (
     "## Settings\n**Shallow scan interval:** 1h\n**Deep scan interval:** 24h"
+    "\n**Log retention:** 90d"
 )
 
 
@@ -71,7 +72,7 @@ def shown_scans(message: ShownMessage) -> list[str]:
 async def test_settings(app: ScenarioApp) -> None:
     """
     1. A search is watched; its first deep scan ends.
-    2. /settings: both intervals with their defaults, a select of them.
+    2. /settings: every setting with its default, a select of them.
     3. Half an hour later nothing is due. An interval that is no time is refused,
        nothing changes.
     4. The same setting again, now 20m: a shallow scan starts by itself.
@@ -86,12 +87,13 @@ async def test_settings(app: ScenarioApp) -> None:
         await app.wait_for_scans_to_end()
         assert await stored_scans(app=app) == [("deep", "finished")]
 
-    async with app.step("2. /settings shows both intervals"):
+    async with app.step("2. /settings shows every setting"):
         settings = await run_ephemeral(app=app, command="settings")
         assert settings.texts == [DEFAULT_SETTINGS]
         assert await settings.options(placeholder=EDIT_SELECT) == [
             SHALLOW_INTERVAL,
             "Deep scan interval",
+            "Log retention",
         ]
 
     async with app.step("3. a value that is no time is refused, nothing changes"):

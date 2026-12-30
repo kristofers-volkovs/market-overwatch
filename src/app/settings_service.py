@@ -85,6 +85,9 @@ class SettingsService:
             deep=timedelta(minutes=self.__values[SettingKey.DEEP_SCAN_INTERVAL]),
         )
 
+    def log_retention(self) -> timedelta:
+        return timedelta(days=self.__values[SettingKey.LOG_RETENTION])
+
     async def edit(self, *, key: SettingKey, text: str) -> None:
         """Store what the owner typed; SettingInputError, and no change, when it is refused."""
         value = parse_setting(declaration=SETTING_DECLARATIONS[key], text=text)

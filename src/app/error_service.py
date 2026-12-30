@@ -10,6 +10,7 @@ from src.app.clock import utc_now
 from src.app.dto import ErrorDetails, ErrorPage, ErrorSummary
 from src.app.exceptions import ErrorNotFoundError
 from src.app.paging import page_position
+from src.app.storable_text import storable_text
 from src.configs import (
     describe_exception,
     handle_error,
@@ -20,12 +21,6 @@ from src.db import StoredError
 from src.db.repositories.protocols import ErrorRepositoryProtocol
 
 ERRORS_PER_PAGE = 5
-
-
-def storable_text(text: str) -> str:
-    """The text without what PostgreSQL refuses: NUL characters and lone surrogates."""
-    encodable = text.encode("utf-8", errors="backslashreplace").decode("utf-8")
-    return encodable.replace("\x00", "\\x00")
 
 
 class ErrorService:

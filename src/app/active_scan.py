@@ -1,6 +1,7 @@
 """A scan from the moment it is asked for until it ends: what it is and how far it is."""
 
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -10,6 +11,9 @@ from src.db import ScanKind, ScanStatus
 from src.scrapers.protocols import ScanTarget
 
 type ScanWork = Callable[[ActiveScan], Awaitable[ScanStatus | None]]
+
+# The scan whose worker is running this code; None outside any.
+current_scan_id: ContextVar[int | None] = ContextVar("current_scan_id", default=None)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

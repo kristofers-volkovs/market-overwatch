@@ -13,6 +13,7 @@ from tests.conftest import FIXED_NOW
 
 DEEP_KEY = SettingKey.DEEP_SCAN_INTERVAL
 SHALLOW_KEY = SettingKey.SHALLOW_SCAN_INTERVAL
+RETENTION_KEY = SettingKey.LOG_RETENTION
 
 
 async def stored_value(*, session: AsyncSession, key: SettingKey) -> int:
@@ -30,11 +31,13 @@ class TestLoad:
         assert [(setting.name, setting.value) for setting in settings] == [
             ("Shallow scan interval", "1h"),
             ("Deep scan interval", "24h"),
+            ("Log retention", "90d"),
         ]
         assert all(setting.value == setting.default for setting in settings)
         assert settings_service.scan_intervals() == ScanIntervals(
             shallow=timedelta(hours=1), deep=timedelta(hours=24)
         )
+        assert settings_service.log_retention() == timedelta(days=90)
 
 
 class TestEdit:
@@ -75,6 +78,16 @@ class TestEdit:
 
         assert settings_service.scan_intervals().deep == timedelta(days=7)
 
+    @pytest.mark.parametrize("text", ["30", "30d", " 30 D "])
+    async def test_a_retention_is_a_number_of_days(
+        self, settings_service: SettingsService, session: AsyncSession, text: str
+    ) -> None:
+        await settings_service.edit(key=RETENTION_KEY, text=text)
+
+        assert settings_service.log_retention() == timedelta(days=30)
+        assert settings_service.get_setting(RETENTION_KEY).value == "30d"
+        assert await stored_value(session=session, key=RETENTION_KEY) == 30
+
     @pytest.mark.parametrize(
         ("key", "text", "reason"),
         [
@@ -84,6 +97,10 @@ class TestEdit:
             (SHALLOW_KEY, "-5", "give a time such as 90m, 2h or 1d"),
             (SHALLOW_KEY, "0", "at least 1m"),
             (DEEP_KEY, "366d", "at most 8760h"),
+            (RETENTION_KEY, "3m", "give a number of days such as 90d"),
+            (RETENTION_KEY, "", "give a number of days such as 90d"),
+            (RETENTION_KEY, "0", "at least 1d"),
+            (RETENTION_KEY, "3651", "at most 3650d"),
             (
                 SHALLOW_KEY,
                 "1d",
@@ -113,6 +130,7 @@ class TestEdit:
         assert settings_service.list_settings() == settings
         assert await stored_value(session=session, key=SHALLOW_KEY) == 60
         assert await stored_value(session=session, key=DEEP_KEY) == 1440
+        assert await stored_value(session=session, key=RETENTION_KEY) == 90
 
     async def test_an_edit_that_is_not_stored_does_not_apply(
         self, settings_service: SettingsService, session: AsyncSession

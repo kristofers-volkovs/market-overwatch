@@ -6,6 +6,7 @@ from src.db.models.read import Read
 from src.db.models.scan import UNENDED_STATUSES, Scan, ScanKind, ScanStatus
 from src.db.models.snapshot import Snapshot
 from src.db.models.stored_error import StoredError
+from src.db.models.stored_log_record import StoredLogRecord
 from src.db.models.stored_product import StoredProduct
 from src.db.models.stored_setting import StoredSetting
 
@@ -19,6 +20,7 @@ __all__ = [
     "ScanStatus",
     "Snapshot",
     "StoredError",
+    "StoredLogRecord",
     "StoredProduct",
     "StoredSetting",
 ]

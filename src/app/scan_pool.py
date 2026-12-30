@@ -4,7 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
-from src.app.active_scan import ActiveScan, ScanRequest
+from src.app.active_scan import ActiveScan, ScanRequest, current_scan_id
 from src.app.exceptions import ScanAlreadyQueuedError
 from src.app.scan_recorder import ScanRecorder
 from src.db import ScanStatus
@@ -130,6 +130,8 @@ class ScanPool:
         self.__start_waiting_scans()
 
     async def __run(self, scan: ActiveScan) -> None:
+        # Ends with the worker, a task of its own.
+        current_scan_id.set(scan.scan_id)
         await self.__recorder.start(scan)
         status: ScanStatus | None
         try:

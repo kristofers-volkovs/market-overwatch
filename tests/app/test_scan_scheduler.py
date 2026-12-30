@@ -268,33 +268,6 @@ class TestQueueDueScans:
 
 
 class TestRunning:
-    async def test_a_wake_that_fails_is_saved_and_the_next_one_comes(
-        self,
-        scan_scheduler: ScanScheduler,
-        scan_pool_mock: AsyncMock,
-        session_factory: async_sessionmaker[AsyncSession],
-        session: AsyncSession,
-        add_stored_target: AddStoredTarget,
-    ) -> None:
-        await add_stored_target()
-        second_wake = asyncio.Event()
-
-        def fail_once(**_: int) -> bool:
-            if scan_pool_mock.has_target.call_count == 1:
-                raise RuntimeError("broken wake")
-            second_wake.set()
-            return True
-
-        scan_pool_mock.has_target.side_effect = fail_once
-
-        async with running_until_idle(
-            scan_scheduler=scan_scheduler, session_factory=session_factory
-        ):
-            await asyncio.wait_for(second_wake.wait(), timeout=1)
-
-        [error] = await table_rows(session=session, table=StoredError.__table__)
-        assert error["message"] == "broken wake"
-
     async def test_nothing_is_queued_after_the_block(
         self,
         scan_scheduler: ScanScheduler,
@@ -311,4 +284,6 @@ class TestRunning:
         ):
             await asyncio.wait_for(first_scan.wait(), timeout=1)
 
-        assert "scan-scheduler" not in {task.get_name() for task in asyncio.all_tasks()}
+        assert "queueing the due scans" not in {
+            task.get_name() for task in asyncio.all_tasks()
+        }

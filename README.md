@@ -75,7 +75,22 @@ make run
 
 - While the app runs, every watched target gets a shallow scan (its first list page) each hour and a deep scan (up to 20 pages) each day. When both are due only the deep one runs. They post nothing; `/workers history` shows them.
 - Times count from the start of the target's last scan, 🔄 and the scan of `/overwatch add` included, as a deep scan. At a start each target gets the one scan it is due for by its earlier scans, however long the app was stopped; a scan the stop cut off (`interrupted`) does not count. A failed scan is not repeated before its next time.
-- `/settings` shows both intervals. Pick one in "Edit setting" and type `90m`, `2h`, `1d` or a number of minutes, from 1 minute to a year; it applies within half a minute. The deep interval must stay longer than the shallow one.
+- `/settings` shows both intervals and how long the log is kept. Pick one in "Edit setting" and type `90m`, `2h`, `1d` or a number of minutes for an interval, from 1 minute to a year; it applies within half a minute. The deep interval must stay longer than the shallow one. The log retention is a number of days (`90d`).
+
+## The log
+
+What the app logs to the console it also saves in the `logs` table, except DEBUG lines and those of the database library: time, level, logger, location, message, traceback and the scan the line belongs to. Lines older than the log retention (90 days, see `/settings`) are deleted at every start and once a day. In the console only are lines from before the database is ready or after it is closed, such as an error that ends the app, and lines that could not be written. An error there tells of a failed write, a warning of lines that came faster than they could be written.
+
+To see the lines of one scan, take its id from its `Scan started: scan_id=...` line:
+
+```bash
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+```
+
+```sql
+select created_at, message from logs where message like 'Scan started%' order by id desc limit 10;
+select created_at, level, message from logs where scan_id = 42 order by id;
+```
 
 ## Migrations
 

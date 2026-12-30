@@ -25,7 +25,11 @@ async def run(*, settings: Settings) -> None:
 
 
 def main() -> None:
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    # asyncio turns Ctrl+C into an orderly shutdown, but only with this handler, which a
+    # shell's background job lacks. SIGTERM goes the same way: a KeyboardInterrupt of our
+    # own would cancel every task at once, before the last log records are saved.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     # Logging works before settings load, so a settings failure is logged too.
     configure_logging(level=BOOTSTRAP_LOGGING_LEVEL)
     try:

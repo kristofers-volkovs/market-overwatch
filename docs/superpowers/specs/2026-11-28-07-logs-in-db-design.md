@@ -41,7 +41,7 @@ Indexed on `created_at` and on `scan_id`. `scan_id` is a plain number, not a for
 - The handler only puts the record on an in-memory queue and returns. A background task writes the queue to the database in batches, every 2 seconds or every 100 records, using its own session.
 - The queue is bounded at 10,000 records. When full, the oldest are dropped and one warning with the dropped count is written afterwards.
 - If a batch write fails, the batch is discarded and the failure is printed to the console only.
-- `message` and `traceback` go through `storable_text` (`app/error_service.py`): PostgreSQL refuses NUL characters and lone surrogates, and one such line would lose its whole batch.
+- `message` and `traceback` go through `storable_text` (`app/storable_text.py`): PostgreSQL refuses NUL characters and lone surrogates, and one such line would lose its whole batch.
 - Records from SQLAlchemy's own loggers are not saved, to avoid a write that logs a write.
 - A worker sets the current scan id in a context variable when it starts; the handler copies it onto each record. Records outside a scan have no scan id.
 - Since chunk 5 the id is made in `ScanRecorder.add`, before the scan starts, and each scan runs in a task of its own (`ScanPool`): a context variable set at the start of `ScanPool.__run` ends with that task and needs no reset. The start, page and finish lines already carry `scan_id=` in their text, and the finish line the ids of the scan's errors. An error's first line opens with the id it is saved under. `Scan refused` is logged before there is a scan and has no id.
@@ -76,3 +76,17 @@ The console output stays as it is.
 ## Left to the builder
 
 Batch sizes within the limits above, the exact shutdown order in `build_app`, whether the id shown in `/workers history` needs to be added there for step 1.
+
+## As built (2026-12-30)
+
+The code is described in `agent_docs/architecture.md`. What was left open, or differs from the text above (all calls):
+
+- The queue is written every 2 seconds, up to 100 records in one commit, one commit after another until it is empty. Reaching 100 does not start a write by itself: at two seconds the queue would need 5,000 records a second to overflow.
+- At the stop what is still queued is written, for at most 5 seconds, so that a database that does not answer cannot keep the application running.
+- Docker's stop signal (SIGTERM) used to cancel every task at once, the writer among them. It is now handled as Ctrl+C is, so the last lines are saved.
+- The handler turns the record into its row at once, as the console handler formats it at once: what a message was given may have changed by the time it is written.
+- The line about a failed write names only the root cause; it has a logger of its own, which is never saved.
+- The writer starts once the database is migrated and ends after the scans and the HTTP client are closed. `Database is reachable` and the migration's lines come before it, an error that ends the application after it: those are in the console only.
+- The retention may be 1 to 3650 days, typed as `90` or `90d`. A changed one applies at the next cleaning, at the latest a day later.
+- The scheduler's loop became `repeated_action`, which the cleaner uses too.
+- `/workers history` still shows no scan ids. The owner's check takes them from the `Scan started` lines, which are in `logs` as well.
