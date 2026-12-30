@@ -58,7 +58,7 @@ A commit after a check that passed is new work: it gets a round, if one is left,
 
 **Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. What a blocked check noted, risks and small findings, is kept beside the answers of the next one, which is told not to repeat it. The pull request lists the risks at the top and `make ship` prints them: tell the owner the verdict and the risks.
 
-**Security:** the repository is public. When any finding or risk of any round or check was about security, a fixed one included, the pull request has only the verdict and counts and describes no finding at all, as another one may be the same problem in other words. `make ship` prints everything: tell the owner.
+**Security:** the repository is public. When any finding or risk of any round or check was about security, a fixed one included, the pull request has only the verdict and counts and describes no finding at all, as another one may be the same problem in other words. `make ship` prints what the text leaves out, and every security finding of the rounds that was fixed: tell the owner.
 
 ## Issue classes
 

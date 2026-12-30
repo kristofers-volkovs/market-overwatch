@@ -276,6 +276,26 @@ class TestRunPipeline:
         body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
         assert "door" not in body
 
+    def test_the_owner_is_told_why_the_text_is_private(
+        self,
+        programs: FakePrograms,
+        repository: ThrowawayRepository,
+        directory: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A security finding that was fixed, and nothing else."""
+        programs.reviewer.findings = [make_finding(title="gate", area=Area.SECURITY)]
+        with pytest.raises(ActionNeededError):
+            run(programs=programs, repository=repository, directory=directory)
+        decide_all(directory / "round-1", verdict=Verdict.FIXED)
+        repository.commit_file("code.py", text="value = 3\n")
+        programs.reviewer.findings = []
+        capsys.readouterr()
+        run(programs=programs, repository=repository, directory=directory)
+        assert "gate" in capsys.readouterr().out
+        body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
+        assert "gate" not in body
+
     def test_the_owner_is_told_the_verdict_and_the_risks(
         self,
         programs: FakePrograms,

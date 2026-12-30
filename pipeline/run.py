@@ -6,6 +6,7 @@ from pathlib import Path
 from pipeline.checks import CHECK_NAMES, CheckRunner
 from pipeline.errors import ActionNeededError
 from pipeline.findings import (
+    Area,
     Verdict,
     describe_finding,
     describe_risk,
@@ -180,6 +181,11 @@ def tell_the_owner(*, reviews: ReviewSummary, verdict: MergeVerdict) -> None:
         *(finding for check in verdict.checks for finding in check.blockers.findings),
         *reviews.decided(Verdict.PRE_EXISTING),
         *reviews.decided(Verdict.REJECTED),
+        *(
+            finding
+            for finding in reviews.decided(Verdict.FIXED)
+            if finding.area is Area.SECURITY
+        ),
     ]:
         answer = builder_answer(verdict.answer_to(finding.id))
         print(f"\n{describe_finding(finding)}\n- {answer}")
