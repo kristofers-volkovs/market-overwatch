@@ -22,7 +22,7 @@ Every chunk ends with something the owner can do in Discord to see that it works
 
 One chunk is built per session. At the start of a session: read this file and the chunk's doc, compare the doc with the code as it then stands, correct the doc first if an earlier chunk changed something it relies on, then write the implementation plan and build. Implementation plans are written in that session, not ahead of time.
 
-Since 2026-12-28 a chunk ends with the review pipeline (`agent_docs/pipeline.md`) when the owner asks for it in the task: checks, two reviewers, a video and a pull request. So a chunk needs a branch named after what it changes, and a scenario that shows its commands from the owner's side, which is also what the video records.
+Since 2026-12-28 a chunk ends with the review pipeline (`agent_docs/pipeline.md`) when the owner asks for it in the task: checks, two reviewers, a merge check with the risks (since 2026-12-30), a video and a pull request. So a chunk needs a branch named after what it changes, and a scenario that shows its commands from the owner's side, which is also what the video records.
 
 Not built now: alerts, price statistics (average, median). Snapshots keep every price, so both can be added without a schema change.
 

@@ -1,6 +1,6 @@
 PYTHON_PATHS := src tests scenarios pipeline conftest.py
 
-.PHONY: run run-db stop-db check lint test browser scenarios ship discord-contract migrations build prod stop
+.PHONY: run run-db stop-db check lint test browser scenarios review-pipeline discord-contract migrations build prod stop
 
 MIGRATION_VERSIONS := src/db/migrations/versions
 
@@ -34,7 +34,7 @@ browser:
 scenarios: run-db
 	uv run pytest scenarios
 
-ship:
+review-pipeline:
 	uv run python -m pipeline
 
 # The artifacts are emptied: messages of a renamed scenario would be sent too.

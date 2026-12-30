@@ -49,6 +49,16 @@ class GitRepository:
     def difference(self, *, since: str, paths: Sequence[str]) -> str:
         return self.__git("diff", since, "HEAD", "--", *paths)
 
+    def required_difference(self, *, since: str, paths: Sequence[str]) -> str:
+        """The difference; raises when there is none, as nothing cannot be reviewed."""
+        difference = self.difference(since=since, paths=paths)
+        if not difference:
+            raise ActionNeededError(
+                f"nothing to review: no change since {since}"
+                f" in {', '.join(paths) or 'any file'}"
+            )
+        return difference
+
     def require_unchanged(self, *, commit: str) -> None:
         """What ran since `commit` was checked out counts for nothing else."""
         if self.head_commit() != commit or self.uncommitted_files():

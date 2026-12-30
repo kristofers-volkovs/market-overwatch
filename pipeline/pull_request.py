@@ -1,4 +1,4 @@
-"""Step 6: the pull request, with the video and what the reviews found."""
+"""Step 7: the pull request, with the verdict, the video and what the reviews found."""
 
 import re
 from collections.abc import Sequence
@@ -7,8 +7,17 @@ from pathlib import Path
 
 from pipeline.commands import run_command
 from pipeline.errors import ActionNeededError
-from pipeline.findings import Area, NumberedFinding, RoundResult, Verdict
+from pipeline.findings import (
+    Area,
+    Decision,
+    NumberedFinding,
+    Risk,
+    RoundResult,
+    Verdict,
+    describe_risk,
+)
 from pipeline.git_repository import GitRepository
+from pipeline.merge_check import MergeCheckResult, last_blocked
 
 DESCRIPTION_FILENAME = "pull_request.md"
 REQUIRED_HEADINGS = (
@@ -30,7 +39,6 @@ class Description:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ReviewSummary:
     rounds: Sequence[RoundResult]
-    has_unreviewed_commits: bool
     tests_failing_on_base: Sequence[str]
     reviewer_models: Sequence[str]
     missing_reviews: Sequence[str]
@@ -48,13 +56,88 @@ class ReviewSummary:
         ]
         return reason
 
-    def for_the_owner_only(self) -> list[NumberedFinding]:
-        """Security findings that were not fixed: the repository is public."""
-        unfixed = [
-            *self.decided(Verdict.PRE_EXISTING),
-            *self.decided(Verdict.REJECTED),
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MergeVerdict:
+    """What the merge checks say about `commit`; the last one counts."""
+
+    rounds: Sequence[RoundResult]
+    checks: Sequence[MergeCheckResult]
+    commit: str
+
+    @property
+    def last_check(self) -> MergeCheckResult:
+        return self.checks[-1]
+
+    @property
+    def standing_checks(self) -> list[MergeCheckResult]:
+        """The last check and the blocked ones it followed: nobody repeats their risks."""
+        return [*last_blocked(self.checks[:-1]), self.last_check]
+
+    @property
+    def is_ready(self) -> bool:
+        return not self.last_check.is_blocked
+
+    @property
+    def has_unseen_commits(self) -> bool:
+        return self.last_check.commit != self.commit
+
+    @property
+    def headline(self) -> str:
+        return "ready to merge" if self.is_ready else "not ready, needs your decision"
+
+    @property
+    def risks(self) -> list[Risk]:
+        return [risk for check in self.standing_checks for risk in check.risks]
+
+    @property
+    def notes(self) -> list[NumberedFinding]:
+        return [note for check in self.standing_checks for note in check.notes]
+
+    @property
+    def missing_reviews(self) -> list[str]:
+        return [
+            f"merge check {check.blockers.number}, {missing}"
+            for check in self.standing_checks
+            for missing in check.missing_reviews
         ]
-        return [finding for finding in unfixed if finding.area is Area.SECURITY]
+
+    @property
+    def has_security_matter(self) -> bool:
+        """Then the public text has no finding at all: any may be the same problem.
+
+        Without exceptions, for a fixed one neither: the fix may not hold.
+        """
+        areas = [
+            *(finding.area for result in self.rounds for finding in result.findings),
+            *(
+                finding.area
+                for check in self.checks
+                for assessment in check.assessments
+                for finding in assessment.findings
+            ),
+            *(risk.area for check in self.checks for risk in check.risks),
+        ]
+        return Area.SECURITY in areas
+
+    def answer_to(self, finding_id: str) -> Decision:
+        """The builder's decision; for a duplicate the one on its original."""
+        decisions = {
+            decided_id: decision
+            for result in [*self.rounds, *(check.blockers for check in self.checks)]
+            for decided_id, decision in result.decisions.items()
+        }
+        decision = decisions[finding_id]
+        if decision.verdict is Verdict.DUPLICATE:
+            return decisions[decision.reason.strip()]
+        return decision
+
+    def source_of(self, check: MergeCheckResult) -> str:
+        """Words to add to what an earlier check said: a fix may have settled it."""
+        if check is self.last_check:
+            return ""
+        number = check.blockers.number
+        return f" *(merge check {number}, before its blockers were settled)*"
 
 
 def read_description(directory: Path) -> Description:
@@ -74,19 +157,109 @@ def read_description(directory: Path) -> Description:
 
 
 def pull_request_body(
-    *, description: Description, reviews: ReviewSummary, no_video_reason: str | None
+    *,
+    description: Description,
+    reviews: ReviewSummary,
+    verdict: MergeVerdict,
+    no_video_reason: str | None,
 ) -> str:
     sections = [
+        merge_check_section(verdict),
         description.text,
-        pre_existing_section(reviews),
-        review_section(reviews),
+        pre_existing_section(reviews, is_public=not verdict.has_security_matter),
+        review_section(reviews, is_public=not verdict.has_security_matter),
     ]
     if no_video_reason is not None:
         sections.append(f"## Video\n\nNone: {no_video_reason}")
     return "\n\n".join(sections)
 
 
-def review_section(reviews: ReviewSummary) -> str:
+def merge_check_section(verdict: MergeVerdict) -> str:
+    """The verdict, what blocks and the risks: what the owner reads first."""
+    is_public = not verdict.has_security_matter
+    lines = ["## Merge check", "", f"**{verdict.headline.capitalize()}.**", ""]
+    lines += [
+        f"- `{assessment.model}`: {'not ready' if assessment.blockers else 'ready'}."
+        + (f" {assessment.summary}" if is_public else "")
+        for assessment in verdict.last_check.assessments
+    ]
+    if verdict.missing_reviews:
+        lines += ["", missing_line(verdict.missing_reviews)]
+    if verdict.has_unseen_commits:
+        lines += [
+            "",
+            "What was committed after this last check passed the tests, but no reviewer"
+            " has seen it.",
+        ]
+    if is_public:
+        lines += merge_check_details(verdict)
+    else:
+        lines += [
+            "",
+            f"Told to the owner only: {len(verdict.last_check.blockers.findings)} blocker(s),"
+            f" {len(verdict.risks)} risk(s) and {len(verdict.notes)} small finding(s)."
+            " At least one matter is about security and this text is public, so it"
+            " describes no finding.",
+        ]
+    return "\n".join(lines)
+
+
+def merge_check_details(verdict: MergeVerdict) -> list[str]:
+    lines: list[str] = []
+    if verdict.last_check.is_blocked:
+        blockers = blocker_lines(verdict, check=verdict.last_check)
+        lines += ["", "**Still blocks it:**", "", *blockers]
+    risks = [
+        f"{describe_risk(risk)}{verdict.source_of(check)}"
+        for check in verdict.standing_checks
+        for risk in check.risks
+    ]
+    lines += ["", "### Risks", "", *(risks or ["None named."])]
+    settled = [
+        line
+        for check in verdict.checks[:-1]
+        for line in blocker_lines(verdict, check=check)
+    ]
+    if settled:
+        lines += ["", *details("Blocked an earlier merge check", lines=settled)]
+    notes = [
+        f"- **{finding.severity} {finding.area}** `{finding.file}:{finding.line}`"
+        f" {finding.title}. {finding.problem}{verdict.source_of(check)}"
+        for check in verdict.standing_checks
+        for finding in check.notes
+    ]
+    if notes:
+        lines += ["", *details("Does not block, left as it is", lines=notes)]
+    return lines
+
+
+def blocker_lines(verdict: MergeVerdict, *, check: MergeCheckResult) -> list[str]:
+    """Each blocker with both sides' arguments."""
+    return [
+        f"- {finding.id} **{finding.severity} {finding.area}**"
+        f" `{finding.file}:{finding.line}` {finding.title} ({finding.reviewer})."
+        f" {finding.problem} {builder_answer(verdict.answer_to(finding.id))}"
+        for finding in check.blockers.findings
+    ]
+
+
+def builder_answer(decision: Decision) -> str:
+    return f"*Builder, {decision.verdict}:* {decision.reason}".strip()
+
+
+def details(title: str, *, lines: Sequence[str]) -> list[str]:
+    """The lines, folded away under the title."""
+    return [f"<details><summary>{title}</summary>", "", *lines, "", "</details>"]
+
+
+def missing_line(missing_reviews: Sequence[str]) -> str:
+    return (
+        f"**Missing:** {'; '.join(missing_reviews)}. The model was not available, so"
+        " the pipeline went on without it."
+    )
+
+
+def review_section(reviews: ReviewSummary, *, is_public: bool) -> str:
     models = " and ".join(f"`{model}`" for model in reviews.reviewer_models)
     headings = ["Round", "Findings", *(verdict.capitalize() for verdict in Verdict)]
     lines = [
@@ -101,69 +274,35 @@ def review_section(reviews: ReviewSummary) -> str:
         counts = [len(result.decided(verdict)) for verdict in Verdict]
         lines.append(table_row([result.number, len(result.findings), *counts]))
     if reviews.missing_reviews:
-        lines += [
-            "",
-            f"**Missing:** {'; '.join(reviews.missing_reviews)}. The model was not"
-            " available, so the pipeline went on without it.",
-        ]
-    if reviews.has_unreviewed_commits:
-        lines += [
-            "",
-            f"**Needs your decision:** round {len(reviews.rounds)}, the last one, still"
-            " led to fixes. They passed every check, but no reviewer has seen them.",
-        ]
-    rejected = public_lines(
-        [
-            (
-                finding,
-                f"- `{finding.file}` {finding.title} ({finding.reviewer},"
-                f" {finding.severity}): {reviews.reason(finding)}",
-            )
-            for finding in reviews.decided(Verdict.REJECTED)
-        ]
-    )
-    if rejected:
-        lines += [
-            "",
-            "<details><summary>Rejected findings, with the reason</summary>",
-            "",
-            *rejected,
-            "",
-            "</details>",
-        ]
+        lines += ["", missing_line(reviews.missing_reviews)]
+    rejected = [
+        f"- `{finding.file}` {finding.title} ({finding.reviewer},"
+        f" {finding.severity}): {reviews.reason(finding)}"
+        for finding in reviews.decided(Verdict.REJECTED)
+    ]
+    if rejected and is_public:
+        lines += ["", *details("Rejected findings, with the reason", lines=rejected)]
     return "\n".join(lines)
 
 
-def pre_existing_section(reviews: ReviewSummary) -> str:
+def pre_existing_section(reviews: ReviewSummary, *, is_public: bool) -> str:
+    findings = [
+        f"- **{finding.severity} {finding.area}** `{finding.file}:{finding.line}`"
+        f" {finding.title}. {finding.problem}"
+        for finding in reviews.decided(Verdict.PRE_EXISTING)
+    ]
+    if findings and not is_public:
+        findings = [f"- {len(findings)} finding(s), told to the owner only"]
     issues = [
         *(
             f"- **test** `{test}` fails on the base too"
             for test in reviews.tests_failing_on_base
         ),
-        *public_lines(
-            [
-                (
-                    finding,
-                    f"- **{finding.severity} {finding.area}**"
-                    f" `{finding.file}:{finding.line}` {finding.title}."
-                    f" {finding.problem}",
-                )
-                for finding in reviews.decided(Verdict.PRE_EXISTING)
-            ]
-        ),
+        *findings,
     ]
     return "\n".join(
         ["## Pre-existing issues, not fixed here", "", *(issues or ["None found."])]
     )
-
-
-def public_lines(described: Sequence[tuple[NumberedFinding, str]]) -> list[str]:
-    """The lines, without those of security findings, which are only counted."""
-    public = [line for finding, line in described if finding.area is not Area.SECURITY]
-    withheld_count = len(described) - len(public)
-    if withheld_count:
-        public.append(f"- {withheld_count} security finding(s), told to the owner only")
-    return public
 
 
 def table_row(cells: Sequence[object]) -> str:

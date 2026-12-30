@@ -29,16 +29,19 @@ def main() -> int:
         directory = output_directory(repository)
         if arguments.command == "start":
             start(arguments=arguments, repository=repository, directory=directory)
-            print("started. NEXT: make ship")
+            print("started. NEXT: make review-pipeline")
             return 0
         if not (directory / STATE_FILENAME).exists():
             raise ActionNeededError(HOW_TO_START)
         with only_pipeline_running(repository):
             url = run_pipeline(repository=repository, directory=directory)
     except ActionNeededError as needed:
-        print(f"\nNEXT: {needed}\n\nThen run `make ship` again.")
+        print(f"\nNEXT: {needed}\n\nThen run `make review-pipeline` again.")
         return 1
-    print(f"\nDONE: {url}\nTell the owner what was found and fixed. Do not merge.")
+    print(
+        f"\nDONE: {url}\nTell the owner what was found and fixed, whether it is ready"
+        " to merge, and the risks. Do not merge."
+    )
     return 0
 
 
@@ -84,6 +87,7 @@ def start(
         base=arguments.base,
         review_since=review_since,
         review_paths=arguments.review_path,
+        reviews_older_code=arguments.review_since is not None,
         # As pytest names it.
         video_scenario=arguments.video and arguments.video.removeprefix("./"),
         no_video_reason=arguments.no_video,

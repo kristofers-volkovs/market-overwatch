@@ -39,6 +39,12 @@ class Verdict(StrEnum):
     PRE_EXISTING = "pre-existing"
 
 
+class RiskLevel(StrEnum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
 class ReviewModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -56,11 +62,32 @@ class Finding(ReviewModel):
     evidence: str
     suggested_fix: str
 
+    @property
+    def blocks_merge(self) -> bool:
+        return self.origin is Origin.INTRODUCED and self.severity is not Severity.MINOR
+
 
 class Review(ReviewModel):
     """The whole answer of one reviewer."""
 
     findings: list[Finding]
+
+
+class Risk(ReviewModel):
+    """What can go wrong after the merge although nothing is wrong with the code."""
+
+    title: str
+    area: Area
+    level: RiskLevel
+    consequence: str
+    precaution: str
+
+
+class MergeAssessment(Review):
+    """The whole answer of one reviewer in a merge check."""
+
+    summary: str
+    risks: list[Risk]
 
 
 class NumberedFinding(Finding):
@@ -89,6 +116,13 @@ class RoundResult:
             for finding in self.findings
             if self.decisions[finding.id].verdict is verdict
         ]
+
+
+def describe_risk(risk: Risk) -> str:
+    return (
+        f"- **{risk.level} {risk.area}** {risk.title}. {risk.consequence}"
+        f" Precaution: {risk.precaution}"
+    )
 
 
 def describe_finding(finding: NumberedFinding) -> str:
