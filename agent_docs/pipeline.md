@@ -82,7 +82,7 @@ Every finding has all three. Nothing else is accepted.
 | `modularity` | code in the wrong place, parts to split or join |
 | `naming` | a name that does not say what it is; any shortening |
 
-What the reviewers look for is in `pipeline/checklists/`. Only they read it.
+What the reviewers look for is in `pipeline/checklists/`. Only they read it. `merge.md` says that the bot has never been in real use and has no stored data: once the owner uses it, change that paragraph, what blocks, and the first start under "Look at".
 
 ## Output
 
