@@ -29,14 +29,14 @@ def main() -> int:
         directory = output_directory(repository)
         if arguments.command == "start":
             start(arguments=arguments, repository=repository, directory=directory)
-            print("started. NEXT: make ship")
+            print("started. NEXT: make review-pipeline")
             return 0
         if not (directory / STATE_FILENAME).exists():
             raise ActionNeededError(HOW_TO_START)
         with only_pipeline_running(repository):
             url = run_pipeline(repository=repository, directory=directory)
     except ActionNeededError as needed:
-        print(f"\nNEXT: {needed}\n\nThen run `make ship` again.")
+        print(f"\nNEXT: {needed}\n\nThen run `make review-pipeline` again.")
         return 1
     print(
         f"\nDONE: {url}\nTell the owner what was found and fixed, whether it is ready"

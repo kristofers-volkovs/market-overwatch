@@ -71,7 +71,7 @@ Cover what unit tests do not: real `build_app()`, migrations at start, command s
 
 ### Recording one
 
-`uv run pytest scenarios/test_ping.py --record-video=ping.webm` records that one scenario, slowed down, with each step's title and each action named (`scenarios/harness/video.py`). `make ship` does this for the pull request. A long scenario takes over a minute this way; keep the file below 10 MB, GitHub's limit.
+`uv run pytest scenarios/test_ping.py --record-video=ping.webm` records that one scenario, slowed down, with each step's title and each action named (`scenarios/harness/video.py`). `make review-pipeline` does this for the pull request. A long scenario takes over a minute this way; keep the file below 10 MB, GitHub's limit.
 
 ### Writing one
 
