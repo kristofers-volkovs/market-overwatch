@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from src.app.setting_declarations import SettingKey
 from src.db import ScanKind, ScanStatus
 from src.products import FilterField
 
@@ -211,6 +212,19 @@ class ScanPage(BaseModel):
     page_number: int
     # 0 when there are no scans.
     page_count: int
+
+
+class SettingSummary(BaseModel):
+    """One setting as the owner reads and types it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    key: SettingKey
+    name: str
+    value: str
+    default: str
+    # What may be typed as its value.
+    input_hint: str
 
 
 class ErrorSummary(BaseModel):

@@ -3,7 +3,13 @@ from datetime import timedelta
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.db import ScanRepository, ScanStatus, StorageError
+from src.db import (
+    LatestScanStarts,
+    ScanKind,
+    ScanRepository,
+    ScanStatus,
+    StorageError,
+)
 from tests.conftest import FIXED_NOW, AddStoredError, AddStoredScan, AddStoredTarget
 
 
@@ -156,3 +162,62 @@ class TestLastFinishedAtByTarget:
         )
 
         assert last_finished == {}
+
+
+class TestLatestStartsByTarget:
+    async def test_latest_start_of_any_kind_and_of_the_deep_ones(
+        self,
+        session: AsyncSession,
+        scan_repository: ScanRepository,
+        add_stored_target: AddStoredTarget,
+        add_stored_scan: AddStoredScan,
+    ) -> None:
+        both_kinds = await add_stored_target()
+        only_shallow = await add_stored_target()
+        never_started = await add_stored_target()
+        later = FIXED_NOW + timedelta(hours=1)
+        await add_stored_scan(target=both_kinds)
+        await add_stored_scan(
+            target=both_kinds, started_at=FIXED_NOW - timedelta(days=1)
+        )
+        await add_stored_scan(
+            target=both_kinds, kind=ScanKind.SHALLOW, started_at=later
+        )
+        await add_stored_scan(target=only_shallow, kind=ScanKind.SHALLOW)
+        await add_stored_scan(
+            target=never_started, status=ScanStatus.QUEUED, started_at=None
+        )
+        await add_stored_scan(target=None, started_at=later)
+
+        latest_starts = await scan_repository.latest_starts_by_target(
+            session=session,
+            target_ids=[both_kinds.id, only_shallow.id, never_started.id],
+        )
+
+        assert latest_starts == {
+            both_kinds.id: LatestScanStarts(any_kind=later, deep=FIXED_NOW),
+            only_shallow.id: LatestScanStarts(any_kind=FIXED_NOW, deep=None),
+        }
+
+    async def test_an_interrupted_scan_does_not_count(
+        self,
+        session: AsyncSession,
+        scan_repository: ScanRepository,
+        add_stored_target: AddStoredTarget,
+        add_stored_scan: AddStoredScan,
+    ) -> None:
+        target = await add_stored_target()
+        await add_stored_scan(target=target, status=ScanStatus.FAILED)
+        await add_stored_scan(
+            target=target,
+            status=ScanStatus.INTERRUPTED,
+            started_at=FIXED_NOW + timedelta(hours=1),
+        )
+
+        latest_starts = await scan_repository.latest_starts_by_target(
+            session=session, target_ids=[target.id]
+        )
+
+        assert latest_starts == {
+            target.id: LatestScanStarts(any_kind=FIXED_NOW, deep=FIXED_NOW)
+        }

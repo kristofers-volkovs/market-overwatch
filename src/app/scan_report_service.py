@@ -45,16 +45,21 @@ class ScanReportService:
             page_count=position.page_count,
         )
 
-    async def list_ended(self, *, page_number: int) -> ScanPage:
+    async def list_ended(self, *, page_number: int, include_shallow: bool) -> ScanPage:
         """Ended scans from the database, the one that ended last first."""
         async with self.__session_factory() as session:
             position = page_position(
-                item_count=await self.__scan_repository.count_ended(session=session),
+                item_count=await self.__scan_repository.count_ended(
+                    session=session, include_shallow=include_shallow
+                ),
                 page_size=SCANS_PER_PAGE,
                 page_number=page_number,
             )
             stored_scans = await self.__scan_repository.list_ended(
-                session=session, offset=position.offset, limit=SCANS_PER_PAGE
+                session=session,
+                include_shallow=include_shallow,
+                offset=position.offset,
+                limit=SCANS_PER_PAGE,
             )
         return ScanPage(
             scans=tuple(self.__summary_of_stored(scan) for scan in stored_scans),

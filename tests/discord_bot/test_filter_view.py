@@ -1,5 +1,4 @@
 import logging
-from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -22,12 +21,9 @@ from tests.discord_bot.conftest import (
     button_labeled,
     button_labels,
     ephemeral_reply,
+    pick,
 )
 from tests.scrapers.sslv.conftest import read_fixture
-
-if TYPE_CHECKING:
-    # Importing it at run time hits a circular import inside discord.py.
-    from discord.types.interactions import SelectMessageComponentInteractionData
 
 TARGET_URL = "https://www.ss.lv/lv/real-estate/flats/riga/centre/sell/"
 VIDEO_URL = "https://www.ss.lv/lv/electronics/computers/completing-pc/video/sell/"
@@ -114,16 +110,6 @@ def text_inputs(
 
 def selects(*, view: discord.ui.View) -> list[discord.ui.Select[discord.ui.View]]:
     return [child for child in view.children if isinstance(child, discord.ui.Select)]
-
-
-def pick(*, select: discord.ui.Select[discord.ui.View], values: list[str]) -> None:
-    """Hold `values` as picked, the way discord.py does when a select interaction arrives."""
-    data: SelectMessageComponentInteractionData = {
-        "component_type": 3,
-        "custom_id": select.custom_id,
-        "values": values,
-    }
-    select._refresh_state(MagicMock(spec=discord.Interaction), data)
 
 
 def assert_redrawn(*, interaction: MagicMock, prompt: FilterPrompt) -> None:

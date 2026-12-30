@@ -28,9 +28,10 @@ Where: `page.js` and `page.css` are in `scenarios/harness/discord/page/`, `look_
 
 - Nothing happens, and the select still showed Cena: the first row is confirmed. The bot then has a bug, since a refused price cannot be tried again that way.
 - The price window opens again: Discord does send it. In `drawOptions` change `if (option === shown) return;` to `if (option === shown && select.min_values === 0) return;`, and turn step 3 of `test_modals` in `scenarios/test_look_alike.py` round; no other test fails (tried 2026-12-24). Do not remove the line: it also stops the optional selects, which stay UNKNOWN. `SAME_OPTION_PICKED` in `owner.py` and the line on it in `testing.md` "Writing one" then go. So does the row "The same after `This interaction failed`", which follows from the first.
+- `/settings` does not depend on the answer after a submit: it draws its select anew, with a new `custom_id`, also when the value was refused. After a closed window it does.
 - Cena still shown after the refusal confirms "keeps showing" for a refused modal only. For an edit that keeps the `custom_id`, look at section 2 of the pass, where Cena is shown after the accepted price. A cancelled modal stays ASSUMED until someone looks at one: split the row when you record it. Cena not shown: that row is wrong, and the pick that followed says nothing about the first row.
 
-**The owner's check of the optional select:** section 6 of `docs/discord_manual_pass.md`; its table says what each answer means.
+**The owner's check of the optional select:** section 7 of `docs/discord_manual_pass.md`; its table says what each answer means.
 
 ## Replies
 

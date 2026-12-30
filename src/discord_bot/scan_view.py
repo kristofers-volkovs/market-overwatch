@@ -1,6 +1,6 @@
 """The /workers messages: a page of scans, each with a button for its errors."""
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Protocol
@@ -46,7 +46,16 @@ class ScanListing:
     heading: str
     empty_message: str
     load_page: LoadPage
-    has_refresh: bool
+    # In place of "Refresh".
+    switch: ListingSwitch | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ListingSwitch:
+    """A button that shows another listing in the same message."""
+
+    label: str
+    other_listing: Callable[[], ScanListing]
 
 
 def duration_text(seconds: float) -> str:
@@ -107,7 +116,6 @@ class ScanListView(BoxView):
     def __init__(
         self, *, listing: ScanListing, page: ScanPage, error_service: ErrorService
     ) -> None:
-        self.__listing = listing
         items: list[BoxItem] = [discord.ui.TextDisplay(listing.heading)]
         for scan in page.scans:
             items += [
@@ -116,20 +124,30 @@ class ScanListView(BoxView):
             ]
             if scan.stats.error_count:
                 items.append(self.__errors_button(scan=scan))
+        if not page.scans:
+            items.append(discord.ui.TextDisplay(listing.empty_message))
         buttons = paging_buttons(
             page_number=page.page_number,
             page_count=page.page_count,
-            show_page=self.__show_page,
+            show_page=partial(self.__show_page, listing=listing),
         )
-        if listing.has_refresh:
-            refresh = partial(self.__show_page, page_number=page.page_number)
+        if listing.switch is None:
+            refresh = partial(
+                self.__show_page, listing=listing, page_number=page.page_number
+            )
             buttons.append(CallbackButton(label=REFRESH_LABEL, on_click=refresh))
-        if buttons:
-            items += [
-                discord.ui.Separator(),
-                *page_line(page_number=page.page_number, page_count=page.page_count),
-                discord.ui.ActionRow(*buttons),
-            ]
+        else:
+            show_other = partial(
+                self.__show_page, listing=listing.switch.other_listing(), page_number=1
+            )
+            buttons.append(
+                CallbackButton(label=listing.switch.label, on_click=show_other)
+            )
+        items += [
+            discord.ui.Separator(),
+            *page_line(page_number=page.page_number, page_count=page.page_count),
+            discord.ui.ActionRow(*buttons),
+        ]
         super().__init__(items=items, error_service=error_service)
 
     def __errors_button(self, *, scan: ScanSummary) -> discord.ui.ActionRow[Any]:
@@ -141,15 +159,18 @@ class ScanListView(BoxView):
         )
 
     async def __show_page(
-        self, *, interaction: discord.Interaction[discord.Client], page_number: int
+        self,
+        *,
+        interaction: discord.Interaction[discord.Client],
+        listing: ScanListing,
+        page_number: int,
     ) -> None:
-        page = await self.__listing.load_page(page_number=page_number)
+        page = await listing.load_page(page_number=page_number)
+        # An empty list keeps its switch, or the choice could not be taken back.
         view = (
-            ScanListView(
-                listing=self.__listing, page=page, error_service=self._error_service
-            )
-            if page.scans
-            else text_only_view(self.__listing.empty_message)
+            ScanListView(listing=listing, page=page, error_service=self._error_service)
+            if page.scans or listing.switch is not None
+            else text_only_view(listing.empty_message)
         )
         await self.replace_with(interaction=interaction, view=view)
 

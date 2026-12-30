@@ -3,15 +3,19 @@
 from src.db.repositories.errors import ErrorRepository
 from src.db.repositories.overwatch_targets import OverwatchTargetRepository
 from src.db.repositories.products import ProductRepository
+from src.db.repositories.protocols import LatestScanStarts
 from src.db.repositories.reads import ReadRepository
 from src.db.repositories.scans import ScanRepository
+from src.db.repositories.settings import SettingRepository
 from src.db.repositories.snapshots import SnapshotRepository
 
 __all__ = [
     "ErrorRepository",
+    "LatestScanStarts",
     "OverwatchTargetRepository",
     "ProductRepository",
     "ReadRepository",
     "ScanRepository",
+    "SettingRepository",
     "SnapshotRepository",
 ]

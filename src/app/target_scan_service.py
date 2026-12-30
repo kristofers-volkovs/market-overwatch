@@ -7,14 +7,14 @@ from weakref import WeakValueDictionary
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.app.active_scan import ActiveScan
+from src.app.active_scan import ActiveScan, ScanRequest
 from src.app.clock import utc_now
 from src.app.dto import ScanCounts
-from src.app.listing import SeenRow, read_listing
+from src.app.listing import MAX_PAGES, SeenRow, read_listing
 from src.app.row_change import row_changed
 from src.app.scan_recorder import ScanRecorder
 from src.configs import error_context
-from src.db import Read, ScanStatus, Snapshot, StoredProduct
+from src.db import Read, ScanKind, ScanStatus, Snapshot, StoredProduct
 from src.db.repositories.protocols import (
     OverwatchTargetRepositoryProtocol,
     ProductRepositoryProtocol,
@@ -22,7 +22,9 @@ from src.db.repositories.protocols import (
     SnapshotRepositoryProtocol,
 )
 from src.products import ListingRow, RawField, ScrapedProduct
-from src.scrapers.protocols import ScraperProtocol
+from src.scrapers.protocols import ScanTarget, ScraperProtocol
+
+SHALLOW_SCAN_PAGES = 1
 
 
 class TargetScanService:
@@ -242,3 +244,20 @@ class TargetScanService:
         await self.__recorder.write_counts(session=session, scan=scan, counts=counts)
         await session.commit()
         scan.counts = counts
+
+
+def target_scan_request(
+    *,
+    target: ScanTarget,
+    target_id: int,
+    kind: ScanKind,
+    target_scan_service: TargetScanService,
+) -> ScanRequest:
+    """A scan of a stored target: page 1 when shallow, else every page up to the cap."""
+    return ScanRequest(
+        target=target,
+        target_id=target_id,
+        kind=kind,
+        page_limit=SHALLOW_SCAN_PAGES if kind is ScanKind.SHALLOW else MAX_PAGES,
+        work=target_scan_service.scan_stored_target,
+    )
