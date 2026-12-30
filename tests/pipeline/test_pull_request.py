@@ -176,6 +176,18 @@ class TestMergeCheckSection:
             "M2-1",
         ]
 
+    def test_a_fixed_security_blocker_leaves_nothing_to_tell(self) -> None:
+        blocked = check_of(
+            make_finding(title="open door", area=Area.SECURITY),
+            decision=Decision(verdict=Verdict.FIXED),
+        )
+        verdict = verdict_of(blocked, check_of(number=2))
+        section = merge_check_section(verdict, summaries_are_public=True)
+        assert "told to the owner only" not in section
+        assert verdict.for_the_owner_only() == []
+        # Not fixed for certain before a check has seen it.
+        assert verdict_of(blocked).for_the_owner_only() != []
+
     @pytest.mark.parametrize(
         ("check", "summaries_are_public"),
         [
@@ -211,6 +223,7 @@ class TestMergeCheckSection:
         assert "**Ready to merge.**" in section
         assert "old rows" in section
         assert "a name" in section
+        assert section.count("*(merge check 2, before its blockers were settled)*") == 2
         # Said of a commit that new work and a whole new check came after.
         assert "long gone" not in section
         assert (

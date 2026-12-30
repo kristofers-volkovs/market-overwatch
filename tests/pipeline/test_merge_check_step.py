@@ -142,6 +142,41 @@ class TestAdvance:
         assert "+other = True" not in branch.written("unreviewed.diff")
         assert "+fixed = True" in branch.written("unreviewed.diff")
 
+    def test_a_file_put_back_as_it_was_is_a_change_of_the_branch(
+        self, branch: CheckedBranch
+    ) -> None:
+        """Compared with the older version alone, nothing would show."""
+        older_commit = branch.repository.commit_of("main")
+        branch.repository.run_git("switch", "main")
+        branch.repository.commit_file("code.py", text="value = 5\n")
+        branch.repository.run_git("switch", "--create", "restoring")
+        branch.repository.commit_file("code.py", text="value = 1\n")
+        branch.state.review_since = older_commit
+        branch.state.review_paths = ["code.py"]
+        branch.state.rounds[0].commit = branch.repository.head_commit()
+        branch.advance()
+        assert "-value = 5\n+value = 1" in branch.written("change.diff")
+
+    def test_older_code_under_review_is_shown_too(self, branch: CheckedBranch) -> None:
+        older_commit = branch.repository.commit_of("main")
+        branch.repository.run_git("switch", "main")
+        branch.repository.commit_file("older.py", text="older = True\n")
+        branch.repository.run_git("switch", "--create", "later")
+        branch.repository.commit_file("code.py", text="value = 7\n")
+        branch.state.review_since = older_commit
+        branch.state.rounds[0].commit = branch.repository.head_commit()
+        branch.advance()
+        assert "+older = True" in branch.written("change.diff")
+        assert "+value = 7" in branch.written("change.diff")
+
+    def test_a_branch_without_a_change_is_not_ready(
+        self, branch: CheckedBranch
+    ) -> None:
+        branch.repository.commit_file("code.py", text="value = 1\n")
+        with pytest.raises(ActionNeededError, match="nothing to review"):
+            branch.advance()
+        assert branch.reviewer.prompts == []
+
     @pytest.mark.parametrize("severity", [Severity.CRITICAL, Severity.MAJOR])
     def test_one_reviewer_is_enough_to_block(
         self, branch: CheckedBranch, severity: Severity

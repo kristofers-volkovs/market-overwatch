@@ -161,8 +161,9 @@ def tell_the_owner(*, reviews: ReviewSummary, verdict: MergeVerdict) -> None:
     for assessment in verdict.last_check.assessments:
         print(f"- `{assessment.model}`: {assessment.summary}")
     print("\nrisks of the merge:")
-    for risk in verdict.risks:
-        print(describe_risk(risk))
+    for check in verdict.standing_checks:
+        for risk in check.risks:
+            print(f"{describe_risk(risk)}{verdict.source_of(check)}")
     if not verdict.risks:
         print("none named")
     private_findings = [*reviews.for_the_owner_only(), *verdict.for_the_owner_only()]

@@ -207,20 +207,25 @@ class MergeCheckStep:
         return blockers
 
     def __write_whole_change(self, directory: Path) -> Path:
+        """All the branch changed, and the older code under review if there is any."""
         state = self.__state
-        changes = [
-            self.__repository.required_difference(
-                since=state.review_since, paths=state.review_paths
-            )
-        ]
-        if state.review_paths:
-            changes.append(
-                self.__repository.difference_outside(
-                    since=self.__branch_start(), until="HEAD", paths=state.review_paths
+        branch_start = self.__branch_start()
+        parts = {
+            "The branch": self.__repository.difference(since=branch_start, paths=[])
+        }
+        if state.review_since != branch_start:
+            parts["Also under review, compared with an older version"] = (
+                self.__repository.difference(
+                    since=state.review_since, paths=state.review_paths
                 )
             )
+        if not any(parts.values()):
+            raise ActionNeededError("nothing to review: the branch changes nothing")
         path = directory / "change.diff"
-        path.write_text("\n".join(changes), encoding="utf-8")
+        path.write_text(
+            "\n\n".join(f"# {title}\n\n{part}" for title, part in parts.items()),
+            encoding="utf-8",
+        )
         return path
 
     def __write_unreviewed_change(self, directory: Path) -> Path | None:

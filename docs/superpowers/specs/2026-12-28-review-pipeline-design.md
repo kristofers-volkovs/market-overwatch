@@ -68,9 +68,9 @@ The fixes of round 3 were never reviewed, so a branch whose third round found an
 - The builder fixes a blocker or rejects it with a reason; then the check runs once more. After two blocked checks in a row the pull request is a draft with what still blocks.
 - The builder cannot overrule a blocker. One that a reviewer keeps up after reading the reason goes to the owner.
 - One available reviewer is enough, as in the rounds, and the pull request names the missing one. With none, the pipeline stops.
-- With `--review-path` the check gets the rest of the branch too, as the first round was not shown it.
+- The check always gets everything the branch changed. Older code under review (`--review-since`, `--review-path`) comes on top of it.
 - Security findings and risks stay out of the public text, as before. With one of them around the summaries do too.
 
 ### Tried on real branches
 
-On chunk 6's branch, whose third round had left fixes nobody had seen, both models said ready within two minutes and named eight risks. On the merge check's own code Astra blocked with two real mistakes: `--review-path` hid the rest of the branch, and a second check dropped the risks the first had named.
+On chunk 6's branch, whose third round had left fixes nobody had seen, both models said ready within two minutes and named eight risks. On the merge check's own code Astra blocked with two real mistakes: `--review-path` hid the rest of the branch, and a second check dropped the risks the first had named. The second check blocked again, as the first fix still missed a file put back to an older version.
