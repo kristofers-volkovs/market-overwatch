@@ -56,7 +56,7 @@ Once the rounds are settled, both reviewers get the whole change, apart from it 
 
 A commit after a check that passed is new work: it gets a round, if one is left, and a new merge check.
 
-**Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. What a blocked check noted, risks and small findings, is kept beside the answers of the next one, which is told not to repeat it. The pull request lists the risks at the top and `make ship` prints them: tell the owner the verdict and the risks. A finding that duplicates a security finding is kept private with it, whatever area its reviewer named. Security risks are handled as security findings are, and with either around the reviewers' summaries stay out of the pull request too: they are free text and could give it away.
+**Risks** are what can go wrong after the merge although nothing is wrong with the code, each with a level (`high`, `medium`, `low`), its consequence and a precaution. They never block. What a blocked check noted, risks and small findings, is kept beside the answers of the next one, which is told not to repeat it. The pull request lists the risks at the top and `make ship` prints them: tell the owner the verdict and the risks. A finding that duplicates a security finding is kept private with it, whatever area its reviewer named. Security risks are handled as security findings are, and with either around the reviewers' summaries and small findings stay out of the pull request too: they could describe the same problem in other words. `make ship` prints all of them.
 
 ## Issue classes
 

@@ -103,7 +103,7 @@ def verdict_of(
 
 class TestMergeCheckSection:
     def test_ready(self) -> None:
-        section = merge_check_section(verdict_of(check_of()), summaries_are_public=True)
+        section = merge_check_section(verdict_of(check_of()))
         assert "**Ready to merge.**" in section
         assert "- `fake-model`: ready. Because of this." in section
         assert "### Risks\n\nNone named." in section
@@ -111,9 +111,7 @@ class TestMergeCheckSection:
         assert "Missing" not in section
 
     def test_a_blocker_comes_with_both_arguments(self) -> None:
-        section = merge_check_section(
-            verdict_of(check_of(make_finding())), summaries_are_public=True
-        )
+        section = merge_check_section(verdict_of(check_of(make_finding())))
         assert "**Not ready, needs your decision.**" in section
         assert "- `fake-model`: not ready." in section
         assert "`code.py:1` wrong value (opus). the value is wrong" in section
@@ -122,14 +120,12 @@ class TestMergeCheckSection:
 
     def test_a_fix_after_the_last_check_is_said_to_be_unseen(self) -> None:
         blocked = check_of(make_finding(), decision=Decision(verdict=Verdict.FIXED))
-        section = merge_check_section(
-            verdict_of(blocked, commit="later"), summaries_are_public=True
-        )
+        section = merge_check_section(verdict_of(blocked, commit="later"))
         assert "no reviewer has seen it" in section
 
     def test_a_settled_blocker_is_kept_apart(self) -> None:
         verdict = verdict_of(check_of(make_finding()), check_of(number=2))
-        section = merge_check_section(verdict, summaries_are_public=True)
+        section = merge_check_section(verdict)
         assert "**Ready to merge.**" in section
         assert "Still blocks it" not in section
         _, settled = section.split("Blocked an earlier merge check")
@@ -143,17 +139,13 @@ class TestMergeCheckSection:
         ],
     )
     def test_what_does_not_block_is_a_note(self, note: Finding) -> None:
-        section = merge_check_section(
-            verdict_of(check_of(note)), summaries_are_public=True
-        )
+        section = merge_check_section(verdict_of(check_of(note)))
         assert "**Ready to merge.**" in section
         _, notes = section.split("Does not block, left as it is")
         assert "a name" in notes
 
     def test_risks(self) -> None:
-        section = merge_check_section(
-            verdict_of(check_of(risks=[make_risk()])), summaries_are_public=True
-        )
+        section = merge_check_section(verdict_of(check_of(risks=[make_risk()])))
         assert (
             "- **high** old rows. They are gone. Precaution: back up first" in section
         )
@@ -169,16 +161,12 @@ class TestMergeCheckSection:
             check_of(blocker, note, risks=[risk]),
             check_of(blocker, note, risks=[risk], number=2),
         )
-        section = merge_check_section(verdict, summaries_are_public=True)
+        section = merge_check_section(verdict)
         assert "open" not in section
         assert "2 security risk(s), told to the owner only" in section
         assert "1 security finding(s), told to the owner only" in section
-        assert [finding.id for finding in verdict.for_the_owner_only()] == [
-            "M1-0",
-            "M2-0",
-            "M1-1",
-            "M2-1",
-        ]
+        assert [each.id for each in verdict.private_blockers()] == ["M1-0", "M2-0"]
+        assert [each.id for each in verdict.private_notes()] == ["M1-1", "M2-1"]
 
     def test_a_duplicate_shows_the_answer_to_its_original(self) -> None:
         rounds = summary_of(("same", Area.DATA, REJECTED)).rounds
@@ -186,7 +174,7 @@ class TestMergeCheckSection:
         verdict = verdict_of(
             check_of(make_finding(), decision=duplicate), rounds=rounds
         )
-        section = merge_check_section(verdict, summaries_are_public=True)
+        section = merge_check_section(verdict)
         assert "*Builder, the same as 1-0, rejected:* it is right" in section
 
     def test_a_fixed_security_blocker_leaves_nothing_to_tell(self) -> None:
@@ -195,29 +183,39 @@ class TestMergeCheckSection:
             decision=Decision(verdict=Verdict.FIXED),
         )
         verdict = verdict_of(blocked, check_of(number=2))
-        section = merge_check_section(verdict, summaries_are_public=True)
+        section = merge_check_section(verdict)
         assert "told to the owner only" not in section
-        assert verdict.for_the_owner_only() == []
+        assert verdict.private_blockers() == []
+        assert not verdict.has_security_matter
         # Not fixed for certain before a check has seen it.
-        assert verdict_of(blocked).for_the_owner_only() != []
+        assert verdict_of(blocked).private_blockers() != []
 
     @pytest.mark.parametrize(
-        ("check", "summaries_are_public"),
+        ("findings", "risks", "rounds"),
         [
-            (check_of(risks=[make_risk(area=Area.SECURITY)]), True),
-            (check_of(make_finding(area=Area.SECURITY)), True),
-            # One of the rounds left a security finding unfixed.
-            (check_of(), False),
+            ([make_finding(area=Area.SECURITY)], [], []),
+            ([make_finding(area=Area.SECURITY, severity=Severity.MINOR)], [], []),
+            ([], [make_risk(area=Area.SECURITY)], []),
+            ([], [], summary_of(("left", Area.SECURITY, REJECTED)).rounds),
         ],
     )
-    def test_a_summary_beside_a_security_matter_is_withheld(
-        self, check: MergeCheckResult, summaries_are_public: bool
+    def test_free_text_beside_a_security_matter_is_withheld(
+        self,
+        findings: list[Finding],
+        risks: list[Risk],
+        rounds: Sequence[RoundResult],
     ) -> None:
-        section = merge_check_section(
-            verdict_of(check), summaries_are_public=summaries_are_public
+        """The note may be the same problem, which its reviewer called data."""
+        note = make_finding(
+            title="unlocked door", area=Area.DATA, severity=Severity.MINOR
         )
+        verdict = verdict_of(check_of(*findings, note, risks=risks), rounds=rounds)
+        section = merge_check_section(verdict)
         assert "Because of this." not in section
         assert "Its summary is told to the owner only." in section
+        assert "unlocked door" not in section
+        assert "finding(s), told to the owner only" in section
+        assert "unlocked door" in [each.title for each in verdict.private_notes()]
 
     def test_what_a_blocked_check_noted_outlives_it(self) -> None:
         note = make_finding(title="a name", severity=Severity.MINOR)
@@ -232,7 +230,7 @@ class TestMergeCheckSection:
             ),
             check_of(number=3, missing_reviews=["merge by `third-model`"]),
         )
-        section = merge_check_section(verdict, summaries_are_public=True)
+        section = merge_check_section(verdict)
         assert "**Ready to merge.**" in section
         assert "old rows" in section
         assert "a name" in section

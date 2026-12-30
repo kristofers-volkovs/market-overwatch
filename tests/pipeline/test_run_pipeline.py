@@ -263,7 +263,9 @@ class TestRunPipeline:
         capsys.readouterr()
         run(programs=programs, repository=repository, directory=directory)
 
-        assert "unlocked door" in capsys.readouterr().out
+        printed = capsys.readouterr().out
+        assert "unlocked door" in printed
+        assert "- *Builder, pre-existing:* older" in printed
         body = (directory / "pull_request_body.md").read_text(encoding="utf-8")
         assert "door" not in body
 

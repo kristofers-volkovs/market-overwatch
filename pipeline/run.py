@@ -179,14 +179,16 @@ def tell_the_owner(*, reviews: ReviewSummary, verdict: MergeVerdict) -> None:
             print(f"{describe_risk(risk)}{verdict.source_of(check)}")
     if not verdict.risks:
         print("none named")
-    private_findings = [*reviews.for_the_owner_only(), *verdict.for_the_owner_only()]
     private_risks = [risk for risk in verdict.risks if risk.area is Area.SECURITY]
-    if private_findings or private_risks:
+    private_findings = [*reviews.for_the_owner_only(), *verdict.private_notes()]
+    if private_risks or private_findings or verdict.private_blockers():
         print("\nnot in the pull request, which is public; tell the owner:")
     for private_risk in private_risks:
         print(f"- the risk: {private_risk.title}")
     for finding in private_findings:
         print(f"\n{describe_finding(finding)}")
+    for blocker in verdict.private_blockers():
+        print(f"\n{describe_finding(blocker)}\n- {verdict.builder_answer(blocker)}")
 
 
 def require_committed(repository: GitRepository) -> None:

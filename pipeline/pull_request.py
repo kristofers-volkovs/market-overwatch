@@ -59,12 +59,18 @@ class ReviewSummary:
         return reason
 
     def for_the_owner_only(self) -> list[NumberedFinding]:
-        """Security findings that were not fixed: the repository is public."""
-        unfixed = [
-            *self.decided(Verdict.PRE_EXISTING),
-            *self.decided(Verdict.REJECTED),
-        ]
-        return [finding for finding in unfixed if finding.area is Area.SECURITY]
+        return unfixed_security_findings(self.rounds)
+
+
+def unfixed_security_findings(rounds: Sequence[RoundResult]) -> list[NumberedFinding]:
+    """What only the owner is told: the repository is public."""
+    return [
+        finding
+        for verdict in (Verdict.PRE_EXISTING, Verdict.REJECTED)
+        for result in rounds
+        for finding in result.decided(verdict)
+        if finding.area is Area.SECURITY
+    ]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -108,22 +114,39 @@ class MergeVerdict:
             for missing in check.missing_reviews
         ]
 
-    def for_the_owner_only(self) -> list[NumberedFinding]:
-        """Security findings that stand: the repository is public."""
-        overruled = [
+    @property
+    def has_security_matter(self) -> bool:
+        """Then no summary or note is public: nobody says whether it repeats it."""
+        standing_findings = [
+            *unfixed_security_findings(self.rounds),
+            *self.standing_blockers(),
+            *self.notes,
+        ]
+        areas = [
+            *(finding.area for finding in standing_findings),
+            *(risk.area for risk in self.risks),
+        ]
+        return Area.SECURITY in areas
+
+    def standing_blockers(self) -> list[NumberedFinding]:
+        """Those not settled by a fix that a later check has seen."""
+        return [
             finding
             for check in self.checks
             for finding in check.blockers.findings
-            if check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
+            if check is self.last_check
+            or check.blockers.decisions[finding.id].verdict not in SETTLED_VERDICTS
         ]
-        still_blocking = self.last_check.blockers.findings
-        standing = {
-            finding.id: finding
-            for finding in [*overruled, *still_blocking, *self.notes]
-        }
+
+    def private_blockers(self) -> list[NumberedFinding]:
         return [
-            finding for finding in standing.values() if finding.area is Area.SECURITY
+            finding
+            for finding in self.standing_blockers()
+            if finding.area is Area.SECURITY
         ]
+
+    def private_notes(self) -> list[NumberedFinding]:
+        return self.notes if self.has_security_matter else []
 
     def builder_answer(self, finding: NumberedFinding) -> str:
         decisions = {
@@ -171,9 +194,7 @@ def pull_request_body(
     no_video_reason: str | None,
 ) -> str:
     sections = [
-        merge_check_section(
-            verdict, summaries_are_public=not reviews.for_the_owner_only()
-        ),
+        merge_check_section(verdict),
         description.text,
         pre_existing_section(reviews),
         review_section(reviews),
@@ -183,19 +204,14 @@ def pull_request_body(
     return "\n\n".join(sections)
 
 
-def merge_check_section(verdict: MergeVerdict, *, summaries_are_public: bool) -> str:
+def merge_check_section(verdict: MergeVerdict) -> str:
     """The verdict, what blocks and the risks: what the owner reads first."""
     last = verdict.last_check
-    # Free text: with a security matter around, a summary may give it away.
-    shows_summaries = (
-        summaries_are_public
-        and not verdict.for_the_owner_only()
-        and all(risk.area is not Area.SECURITY for risk in verdict.risks)
-    )
+    is_public = not verdict.has_security_matter
     lines = ["## Merge check", "", f"**{verdict.headline.capitalize()}.**", ""]
     lines += [
         f"- `{assessment.model}`: {'not ready' if assessment.blockers else 'ready'}."
-        f" {assessment.summary if shows_summaries else SUMMARY_WITHHELD}"
+        f" {assessment.summary if is_public else SUMMARY_WITHHELD}"
         for assessment in last.assessments
     ]
     if verdict.missing_reviews:
@@ -221,18 +237,14 @@ def merge_check_section(verdict: MergeVerdict, *, summaries_are_public: bool) ->
     ]
     if settled:
         lines += ["", *details("Blocked an earlier merge check", lines=settled)]
-    notes = public_lines(
-        [
-            (
-                finding,
-                f"- **{finding.severity} {finding.area}**"
-                f" `{finding.file}:{finding.line}` {finding.title}."
-                f" {finding.problem}{verdict.source_of(check)}",
-            )
-            for check in verdict.standing_checks
-            for finding in check.notes
-        ]
-    )
+    notes = [
+        f"- **{finding.severity} {finding.area}** `{finding.file}:{finding.line}`"
+        f" {finding.title}. {finding.problem}{verdict.source_of(check)}"
+        for check in verdict.standing_checks
+        for finding in check.notes
+    ]
+    if notes and not is_public:
+        notes = [f"- {len(notes)} finding(s), told to the owner only"]
     if notes:
         lines += ["", *details("Does not block, left as it is", lines=notes)]
     return "\n".join(lines)
