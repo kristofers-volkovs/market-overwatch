@@ -1,0 +1,25 @@
+# How the review pipeline checks, tests and records this project.
+code = ["src/", "tests/", "scenarios/", "*.py", "pyproject.toml", "uv.lock"]
+review_notes = "agent_docs/review_notes.md"
+
+[[checks]]
+name = "lint"
+command = "make lint"
+fix = "make check"
+
+[[checks]]
+name = "database"
+command = "make run-db"
+
+# `tests/scenarios` and `scenarios` share a database, so they are one group.
+[[tests]]
+name = "tests"
+command = "uv run pytest tests --ignore=tests/scenarios --junitxml={report}"
+
+[[tests]]
+name = "scenarios"
+command = "uv run pytest tests/scenarios scenarios --junitxml={report}"
+
+[video]
+command = "uv run pytest {scenario} --record-video={video} --junitxml={report}"
+files = ["scenarios", "tests", "conftest.py", "pyproject.toml", "uv.lock"]

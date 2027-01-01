@@ -12,12 +12,12 @@ Python 3.14, uv, asyncio, discord.py, httpx, selectolax, SQLAlchemy 2 (async) + 
 
 - `make run-db` — start PostgreSQL in Docker
 - `make run` — run app on host (needs `run-db`)
-- `make check` — lint-fix + format + type-check on `src/`, `tests/`, `scenarios/`, `pipeline/` and root `conftest.py`, import contracts on `src`. Must pass before work done.
+- `make check` — lint-fix + format + type-check on `src/`, `tests/`, `scenarios/` and root `conftest.py`, import contracts on `src`. Must pass before work done.
 - `make test` — run test suite in `tests/`, harness tests included (starts db first)
 - `make browser` — install Chromium for the scenarios, once
 - `make scenarios` — run whole-application scenario tests in `scenarios/`: a browser at a look-alike of Discord (starts db first; never beside `make test`). Look at the screenshots in `scenarios/artifacts/` after touching one.
 - `make discord-contract` — run the scenarios, then compare the fake Discord's rules with real Discord; the only check that contacts it
-- `make review-pipeline` — run the review pipeline for the branch: checks, two reviewers, merge check with risks, video, pull request. Only when the owner asks for the pipeline; read `agent_docs/pipeline.md` first
+- `review-pipeline` — installed for all projects, reads `review-pipeline.toml`: checks, two reviewers, merge check with risks, video, pull request. Only when the owner asks for the pipeline; read the skill `review-pipeline` first
 - `make migrations title="..."` — autogenerate migration; app applies pending migrations at start
 - `make prod` — full stack (app + db) in Docker
 
@@ -37,5 +37,5 @@ Read all relevant agent docs before non-trivial work:
 - `agent_docs/testing.md` — before writing or changing tests
 - `agent_docs/ux_guide.md` — before designing or changing anything people see and click, messages and button texts included
 - `agent_docs/sslv_site.md` — before anything that fetches or parses ss.lv
-- `agent_docs/pipeline.md` — when the owner asks for the pipeline, or before changing `pipeline/`
+- `agent_docs/review_notes.md` — what the review pipeline tells the reviewers about this project; change it when the bot comes into real use
 - `agent_docs/discord_client.md` — before changing the look-alike page, or relying on how the Discord client behaves
