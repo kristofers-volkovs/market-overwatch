@@ -1,5 +1,6 @@
 # How the review pipeline checks, tests and records this project.
-code = ["src/", "tests/", "scenarios/", "*.py", "pyproject.toml", "uv.lock"]
+# Settings of a tool in the root count too: a new `pytest.ini` would replace pyproject.toml.
+code = ["src/", "tests/", "scenarios/", "*.py", "*.toml", "*.ini", "setup.cfg", "uv.lock"]
 review_notes = "agent_docs/review_notes.md"
 
 [[checks]]
@@ -22,4 +23,4 @@ command = "uv run pytest tests/scenarios scenarios --junitxml={report}"
 
 [video]
 command = "uv run pytest {scenario} --record-video={video} --junitxml={report}"
-files = ["scenarios", "tests", "conftest.py", "pyproject.toml", "uv.lock"]
+files = ["scenarios", "tests/scrapers/sslv/fixtures", "conftest.py", "pyproject.toml", "uv.lock"]

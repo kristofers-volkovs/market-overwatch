@@ -1,6 +1,6 @@
 # Review pipeline
 
-Stands apart from the numbered build chunks. How to use it: `agent_docs/pipeline.md`.
+Stands apart from the numbered build chunks. Since 2027-01-01 it has a repository of its own, shared by all projects. How to use it: the skill `review-pipeline`. What it runs here: `review-pipeline.toml`.
 
 ## Intent
 

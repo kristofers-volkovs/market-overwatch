@@ -37,5 +37,5 @@ Read all relevant agent docs before non-trivial work:
 - `agent_docs/testing.md` — before writing or changing tests
 - `agent_docs/ux_guide.md` — before designing or changing anything people see and click, messages and button texts included
 - `agent_docs/sslv_site.md` — before anything that fetches or parses ss.lv
-- `agent_docs/review_notes.md` — what the review pipeline tells the reviewers about this project; change it when the bot comes into real use
+- `agent_docs/review_notes.md` — what the review pipeline tells the reviewers about this project; once the bot is in real use, change what it says of users and stored data, what not to raise, and what blocks
 - `agent_docs/discord_client.md` — before changing the look-alike page, or relying on how the Discord client behaves

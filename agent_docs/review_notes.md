@@ -19,5 +19,3 @@ The owner is the only user of the application and always will be. The bot has no
 - the first start: an empty database, the settings it needs, the scheduler with nothing to scan
 
 **Risks** worth naming are for example more load on ss.lv, and behaviour that only the look-alike of Discord or the fake ss.lv was tried on.
-
-Once the owner uses the bot, change the second paragraph, the list of what not to raise, and what blocks.
