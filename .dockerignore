@@ -19,6 +19,7 @@ scenarios/
 conftest.py
 docs/
 agent_docs/
+AGENTS.md
 CLAUDE.md
 .pre-commit-config.yaml
 Makefile

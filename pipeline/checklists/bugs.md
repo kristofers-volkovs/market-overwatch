@@ -5,4 +5,4 @@
 - **Security:** secrets in code or logs, input that reaches SQL, a URL or a file unchecked.
 - **Performance:** a query or request per row where one would do, work that blocks the event loop.
 - **Tests:** changed behaviour without a test, a test that passes when the code is wrong.
-- **Documentation:** `agent_docs/`, `README.md` or `CLAUDE.md` says something the code no longer does.
+- **Documentation:** `agent_docs/`, `README.md` or `AGENTS.md` says something the code no longer does.

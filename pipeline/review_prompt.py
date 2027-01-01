@@ -25,7 +25,7 @@ def review_prompt(
 ) -> str:
     parts = [
         "You review a change in this repository. Only report: change no file.",
-        "Read CLAUDE.md, agent_docs/architecture.md, agent_docs/conventions.md and"
+        "Read AGENTS.md, agent_docs/architecture.md, agent_docs/conventions.md and"
         ' "Issue classes" in agent_docs/pipeline.md, then the change in'
         f" {difference_path}. Read all of it, in parts if it is long. The working"
         " tree has the files as they are after the change: read what is around a"
@@ -65,7 +65,7 @@ def merge_check_prompt(
     parts = [
         "You decide whether a finished branch of this repository can be merged. Only"
         " report: change no file.",
-        "Read CLAUDE.md, agent_docs/architecture.md, agent_docs/conventions.md and"
+        "Read AGENTS.md, agent_docs/architecture.md, agent_docs/conventions.md and"
         ' "Issue classes" in agent_docs/pipeline.md, then the whole change in'
         f" {difference_path}, in parts if it is long. The working tree has the files as"
         " they are after the change.",
