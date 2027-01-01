@@ -35,6 +35,7 @@ Read all relevant agent docs before non-trivial work:
 - `agent_docs/architecture.md` — packages, dependency rules, wiring, Protocols, where a change goes
 - `agent_docs/conventions.md` — before writing code: models, settings, storage, repositories, exceptions, logging, style
 - `agent_docs/testing.md` — before writing or changing tests
+- `agent_docs/ux_guide.md` — before designing or changing anything people see and click, messages and button texts included
 - `agent_docs/sslv_site.md` — before anything that fetches or parses ss.lv
 - `agent_docs/pipeline.md` — when the owner asks for the pipeline, or before changing `pipeline/`
 - `agent_docs/discord_client.md` — before changing the look-alike page, or relying on how the Discord client behaves
