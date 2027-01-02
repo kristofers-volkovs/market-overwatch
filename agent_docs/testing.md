@@ -6,7 +6,7 @@
 - Real PostgreSQL always. Never SQLite, never mocked database.
 - No test contacts ss.lv or Discord. Ever. ss.lv HTTP faked with `httpx.MockTransport` (in scenarios, `FakeSslvSite`); Discord via mocked `Interaction` or, in scenarios, `FakeDiscordServer`, a local server with its own gateway. `make discord-contract` does contact Discord; it is a command, not a test.
 - Mock only boundary Protocols, never internal implementation details.
-- Fixtures and tests fully typed; `make check` covers `tests/`, `scenarios/`, `pipeline/` and the root `conftest.py`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
+- Fixtures and tests fully typed; `make check` covers `tests/`, `scenarios/` and the root `conftest.py`. pytest-mock factories return `Any`: assign to annotated variable (`mock: AsyncMock = mocker.AsyncMock(spec=...)`) before returning.
 - `pytest-asyncio` in auto mode, session-scoped loop: write `async def test_...`, no marker needed.
 
 ## Database Fixtures
@@ -71,7 +71,7 @@ Cover what unit tests do not: real `build_app()`, migrations at start, command s
 
 ### Recording one
 
-`uv run pytest scenarios/test_ping.py --record-video=ping.webm` records that one scenario, slowed down, with each step's title and each action named (`scenarios/harness/video.py`). `make review-pipeline` does this for the pull request. A long scenario takes over a minute this way; keep the file below 10 MB, GitHub's limit.
+`uv run pytest scenarios/test_ping.py --record-video=ping.webm` records that one scenario, slowed down, with each step's title and each action named (`scenarios/harness/video.py`). `review-pipeline` does this for the pull request. A long scenario takes over a minute this way; keep the file below 10 MB, GitHub's limit.
 
 ### Writing one
 
@@ -177,7 +177,6 @@ Mirrors `src/`:
 | `tests/scrapers/sslv/` | client, parsers, URL rules, scraper; `fixtures/` for saved HTML |
 | `tests/app/` | services, scan pool, recorder and scheduler, settings, saved errors, saved log records and their cleaning, listing, row comparison, stored rows (own `conftest.py` for services and scraper mocks) |
 | `tests/discord_bot/` | cog callbacks, filter view, list views, error views, settings, notifier |
-| `tests/pipeline/` | the review pipeline on a throwaway git repository, reviewers and `gh` faked |
 | `tests/scenarios/` | the scenario harness without a browser: boot, steps and ss.lv fake (`test_harness.py`), fake Discord (`test_fake_discord.py`), its rules (`test_discord_rules.py`), `make discord-contract` against a mock (`test_discord_contract.py`) |
 
 Every test directory has `__init__.py`.

@@ -37,11 +37,12 @@ make run
 | `make browser` | Installs the Chromium that `make scenarios` drives. Needed once. |
 | `make scenarios` | Starts PostgreSQL if needed and uses the whole bot through a local look-alike of Discord, in a real browser. Screenshots go to `scenarios/artifacts/`. Do not run it beside `make test`. |
 | `make discord-contract` | Runs `make scenarios`, then checks against real Discord that the look-alike refuses and accepts the same messages. Posts to the channel in `DISCORD_CONTRACT_CHANNEL_ID`, whose name must end in `spam-1`, and deletes what it posted. |
-| `make review-pipeline` | Runs the review pipeline for the current branch and opens its pull request. See `agent_docs/pipeline.md`. |
 | `make migrations title="..."` | Brings the dev database to head, then autogenerates the next numbered revision. |
 | `make build` | Builds the Docker images. |
 | `make prod` | Builds and starts the full stack (app and database) in the background. |
 | `make stop` | Stops and removes the containers. The data volume is kept. |
+
+A finished branch goes through the review pipeline: the command `review-pipeline`, which has a repository of its own and is installed once for all projects. What it runs here is in `review-pipeline.toml`.
 
 ## Discord bot
 
